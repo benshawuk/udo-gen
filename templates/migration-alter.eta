@@ -10,7 +10,7 @@ use Illuminate\Support\Facades\Schema;
  * Auto-generated ALTER migration from the <%= it.resource %> UDO diff by udo-gen.
  *
  * Only added/dropped columns are emitted automatically. Type and constraint
- * changes are flagged as warnings — fill those in by hand before running.
+ * changes are flagged as warnings - fill those in by hand before running.
  */
 return new class extends Migration
 {

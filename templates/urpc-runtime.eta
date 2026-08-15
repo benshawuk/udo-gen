@@ -1,4 +1,4 @@
-// URPC runtime — installed once by udo-gen (scaffold-once). You own this file.
+// URPC runtime - installed once by udo-gen (scaffold-once). You own this file.
 // Generated per-resource `*.urpc.ts` clients import ONLY from here, never your
 // HTTP client directly, so they stay portable. Wire configureUrpc() to your
 // app's transport (base URL, auth, CSRF) and unwrap its response envelope.

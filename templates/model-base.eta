@@ -17,7 +17,7 @@ use Illuminate\Database\Eloquent\Model;
  *
  * To add scopes, accessors, mutators, or override the relationship methods
  * below with custom logic (scopes, ordering, custom keys), edit
- * App\Models\<%= it.resource %> — that file is yours forever.
+ * App\Models\<%= it.resource %> - that file is yours forever.
  */
 abstract class <%= it.resource %>Base extends Model
 {

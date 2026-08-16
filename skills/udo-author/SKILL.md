@@ -10,15 +10,15 @@ description: Author Unified Data Object (UDO) files that drive code generation f
 **Invoke when** the user is creating a new CRUD-shaped resource (a thing with a table, fields, and an HTTP API), or asks to "scaffold X" / "add a Y resource" / "create the data layer for Z" in a project that uses udo-gen.
 
 **Do NOT invoke when**:
-- The change is to existing application logic (controllers' business logic, custom scopes, accessors) — those live in PHP files, not in the UDO.
-- The user wants a one-off endpoint, dashboard, chart, or non-CRUD UI — those aren't UDOs.
-- The user wants to refactor or rename an existing field — use `udo migrate` after editing the UDO; don't author a new one.
+- The change is to existing application logic (controllers' business logic, custom scopes, accessors) - those live in PHP files, not in the UDO.
+- The user wants a one-off endpoint, dashboard, chart, or non-CRUD UI - those aren't UDOs.
+- The user wants to refactor or rename an existing field - use `udo migrate` after editing the UDO; don't author a new one.
 
 ## The 5 rules that override everything else
 
 1. **Facts only, never code.** The UDO declares *what exists* (fields, types, validation, relationships). It never expresses *behavior* (method bodies, scopes, business rules, accessors). If you'd need an `if`, loop, or function call to express it in JSON, it does not belong in the UDO. Use the `validation.backend` escape hatch for declarative rules; write actual logic in the `App\Models\{Resource}.php` extension class (which the generator never overwrites).
 
-2. **No raw human strings.** The UDO contains no English labels, help text, placeholders, or error messages. Translation keys are *auto-derived by convention* — `products.fields.title`, `products.fields.status_values.draft`, etc. Override only via `label: "translation.key.path"` when convention isn't enough.
+2. **No raw human strings.** The UDO contains no English labels, help text, placeholders, or error messages. Translation keys are *auto-derived by convention* - `products.fields.title`, `products.fields.status_values.draft`, etc. Override only via `label: "translation.key.path"` when convention isn't enough.
 
 3. **Convention over configuration.** Most fields need only `type` plus maybe one of `required` / `nullable` / `max` / `format`. Don't add `ui:` blocks unless overriding a sensible default. Don't add `views:` blocks unless customizing layout. Most resources need no `relationships` block at all.
 
@@ -91,12 +91,12 @@ UDO file naming: `{PascalCaseResource}.udo.json`. PascalCase. Always `.udo.json`
                                     // object form: { key, parentValidation }
 
   "fields": {
-    // field declarations — one entry per column
+    // field declarations - one entry per column
   },
 
   "relationships": {
     // optional: hasMany, belongsToMany, morphMany, etc.
-    // belongsTo is INFERRED from foreignId fields — don't declare here
+    // belongsTo is INFERRED from foreignId fields - don't declare here
   },
 
   "indexes": [
@@ -110,7 +110,7 @@ UDO file naming: `{PascalCaseResource}.udo.json`. PascalCase. Always `.udo.json`
 }
 ```
 
-## Field declaration — the core of the UDO
+## Field declaration - the core of the UDO
 
 Every field has a `type` (storage primitive). Most fields have at most 3-4 properties.
 
@@ -164,7 +164,7 @@ binary
 | `precision` | number | Decimal: total digits. |
 | `scale` | number | Decimal: digits after the point. |
 | `values` | array | Enum allowed values (string or number). |
-| `references` | string | `foreignId` only: `'table.column'` — implies `belongsTo` + `exists:` rule. |
+| `references` | string | `foreignId` only: `'table.column'` - implies `belongsTo` + `exists:` rule. |
 | `onDelete` | string | `foreignId` only: `cascade` / `restrict` / `set null` / `no action`. |
 | `displayField` | string | `foreignId` only: which field of the related model to show in pickers. |
 | `validation` | object | Backend/frontend rule escape hatches (see below). |
@@ -173,7 +173,7 @@ binary
 
 ### Validation escape hatches
 
-Semantic facets (`required`, `max`, `format`, etc.) are *shared* between frontend and backend by default. Use `validation` ONLY when they diverge — typically when backend has DB-aware rules the browser can't run.
+Semantic facets (`required`, `max`, `format`, etc.) are *shared* between frontend and backend by default. Use `validation` ONLY when they diverge - typically when backend has DB-aware rules the browser can't run.
 
 ```jsonc
 "slug": {
@@ -182,7 +182,7 @@ Semantic facets (`required`, `max`, `format`, etc.) are *shared* between fronten
   "max": 255,
   "format": "slug",
   "validation": {
-    "backend": ["unique:products,slug"]   // DB check — backend only
+    "backend": ["unique:products,slug"]   // DB check - backend only
   }
 }
 
@@ -192,7 +192,7 @@ Semantic facets (`required`, `max`, `format`, etc.) are *shared* between fronten
   "validation": {
     "backend": ["unique:users,email"],
     "frontend": []
-    // Frontend skips the unique check — async-verify on blur in your UI instead.
+    // Frontend skips the unique check - async-verify on blur in your UI instead.
   }
 }
 
@@ -208,9 +208,9 @@ Semantic facets (`required`, `max`, `format`, etc.) are *shared* between fronten
 
 **Use `validation.backend` for:** `unique:`, `exists:`, `required_if:`, `prohibited_unless:`, custom rule classes, any DB- or app-state-dependent rule.
 
-**Use `validation.frontend` for:** anything you want to enforce in the browser that doesn't fit a semantic facet (rare — most cases are about *excluding* a backend rule, not adding a frontend one).
+**Use `validation.frontend` for:** anything you want to enforce in the browser that doesn't fit a semantic facet (rare - most cases are about *excluding* a backend rule, not adding a frontend one).
 
-**Do NOT** add a rule to *both* sides — that's what semantic facets are for.
+**Do NOT** add a rule to *both* sides - that's what semantic facets are for.
 
 ### UI hints (optional, per field)
 
@@ -226,7 +226,7 @@ Semantic facets (`required`, `max`, `format`, etc.) are *shared* between fronten
 }
 ```
 
-All ui values that are strings are *translation keys*, never raw text. Most fields don't need a `ui` block at all — widget defaults are inferred from `type` + `format`.
+All ui values that are strings are *translation keys*, never raw text. Most fields don't need a `ui` block at all - widget defaults are inferred from `type` + `format`.
 
 ## Relationships block
 
@@ -258,7 +258,7 @@ Only declare relationships that *can't* be inferred from a `foreignId` field. `b
 
 **Supported relationship types**: `hasOne`, `hasMany`, `belongsToMany`, `morphTo`, `morphMany`.
 
-**Out of v1**: `hasOneThrough`, `hasManyThrough`, `morphedByMany`. For these, write the method by hand in the model extension class — generator will leave it alone.
+**Out of v1**: `hasOneThrough`, `hasManyThrough`, `morphedByMany`. For these, write the method by hand in the model extension class - generator will leave it alone.
 
 **Customizing a relationship's method body** (eager loads, ordering, custom keys): override in `App\Models\{Resource}.php`:
 
@@ -278,7 +278,7 @@ The base class's method is replaced at runtime via PHP method override. Clean an
 // Default: stock RESTful CRUD with all defaults
 "controller": "auto"
 
-// Skip controller generation entirely — you write it by hand
+// Skip controller generation entirely - you write it by hand
 "controller": "custom"
 
 // Auto with knobs
@@ -423,7 +423,7 @@ Only declare `views` when overriding the default "show all fields, declared orde
 ]
 ```
 
-For single-column indexes, use field-level `index: true` (non-unique) or `unique: true` (unique) — don't put single-column indexes in the `indexes` block.
+For single-column indexes, use field-level `index: true` (non-unique) or `unique: true` (unique) - don't put single-column indexes in the `indexes` block.
 
 ## Authoring checklist (decision rules for an agent)
 
@@ -450,7 +450,7 @@ For single-column indexes, use field-level `index: true` (non-unique) or `unique
    - Both → must supply on create but can be null (rare)
    - Neither → can be omitted on create (treated as optional, may have a default)
 
-4. **Pick a format when one applies** — drives the right widget and validation default. Don't force a format if none fits.
+4. **Pick a format when one applies** - drives the right widget and validation default. Don't force a format if none fits.
 
 5. **Add `validation.backend` for DB-aware rules** like `unique:` or `exists:`. These can't run in the browser.
 
@@ -462,7 +462,7 @@ For single-column indexes, use field-level `index: true` (non-unique) or `unique
 
 9. **Use `controller: "custom"`** for non-CRUD resources (auth tokens, webhook receivers, log records). Use the knobs object for CRUD with minor tweaks.
 
-10. **Always check**: does the user's request fit a CRUD shape? If not (custom flow, multi-step wizard, dashboard, chart), the UDO is the wrong tool — write code instead.
+10. **Always check**: does the user's request fit a CRUD shape? If not (custom flow, multi-step wizard, dashboard, chart), the UDO is the wrong tool - write code instead.
 
 ## Anti-patterns to refuse
 
@@ -471,10 +471,10 @@ For single-column indexes, use field-level `index: true` (non-unique) or `unique
 - **Re-declaring `belongsTo`** in the relationships block when a `foreignId` field already implies it. Pick one.
 - **Sprawling `ui` blocks** on every field. Defaults are deliberate; trust them.
 - **Adding both `validation.backend` AND `validation.frontend`** with the same rule when a semantic facet covers it. Use the facet.
-- **Putting business rules in the UDO.** "Discount can't exceed retail" is logic — it goes in the model or a custom rule class referenced via `validation.backend`.
-- **Generating a UDO for something non-CRUD.** Dashboards, charts, multi-step flows, auth pages — write code, not a UDO.
+- **Putting business rules in the UDO.** "Discount can't exceed retail" is logic - it goes in the model or a custom rule class referenced via `validation.backend`.
+- **Generating a UDO for something non-CRUD.** Dashboards, charts, multi-step flows, auth pages - write code, not a UDO.
 
-## Worked example 1 — simple resource
+## Worked example 1 - simple resource
 
 ```jsonc
 {
@@ -490,7 +490,7 @@ For single-column indexes, use field-level `index: true` (non-unique) or `unique
 
 Generates: model base + extension, migration, FormRequest, transformer, factory, controller base + extension, TS module with Zod, route entry, lang starter, scaffold page. ~7 lines of UDO → 13 artifacts.
 
-## Worked example 2 — moderately complex
+## Worked example 2 - moderately complex
 
 ```jsonc
 {
@@ -552,7 +552,7 @@ Recognize when something is genuinely not a UDO problem:
 
 ## What gets generated (so you know what NOT to write by hand after)
 
-When you author a valid UDO and the user runs `udo gen <path>`, these are produced. *Never write any of these by hand once a UDO exists* — they're regenerated:
+When you author a valid UDO and the user runs `udo gen <path>`, these are produced. *Never write any of these by hand once a UDO exists* - they're regenerated:
 
 - `app/Models/Generated/{Resource}Base.php`
 - `app/Http/Controllers/Generated/{Resource}ControllerBase.php`
@@ -563,7 +563,7 @@ When you author a valid UDO and the user runs `udo gen <path>`, these are produc
 - `resources/js/udo/index.ts` (manifest)
 - `routes/api.php` (apiResource line in udo-gen's managed block, unless `controller: "custom"`)
 
-These are scaffold-once — created on first gen, NEVER overwritten. Edit them freely:
+These are scaffold-once - created on first gen, NEVER overwritten. Edit them freely:
 
 - `app/Models/{Resource}.php` (add scopes, accessors, mutators, relationship overrides)
 - `app/Http/Controllers/{Resource}Controller.php` (add custom endpoints, override CRUD methods)

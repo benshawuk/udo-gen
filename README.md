@@ -117,7 +117,10 @@ udo-gen always has.
   // Multi-tenancy. A resource is tenant-scoped when it declares this column.
   "tenant": {
     "key": "organisation_id",
-    "trait": "App\\Models\\Concerns\\BelongsToOrganisation"
+    "trait": "App\\Models\\Concerns\\BelongsToOrganisation",
+    // Optional, default true. False keeps plain `exists:` rules for parent
+    // keys - see "Tenancy" below for when that is the right call.
+    "parentValidation": true
   }
 }
 ```
@@ -184,6 +187,41 @@ unscoped path) it degrades to an ordinary existence check, it also excludes
 soft-deleted parents, and it is not a database constraint. The trait owns
 tenancy; udo-gen only stops generating code that undermines it.
 
+#### Opting out of the parent check: `tenant.parentValidation`
+
+```jsonc
+"tenant": { "key": "organisation_id", "trait": "...", "parentValidation": false }
+```
+
+The flag defaults to `true`, so leaving it out is the behaviour described above.
+Setting it to `false` turns off **only** the parent-key half: the tenant key is
+still dropped from `$fillable`, the FormRequest and the TS write payloads, the
+trait is still applied, and parent keys go back to the plain
+`exists:request_cases,id` rule, byte for byte as before the tenant fact existed.
+
+It exists because the scoped check is not always an addition - in some projects
+it is a change. A project that already enforces tenancy at the model layer (route
+model binding through the global scope, a saving hook that refuses a foreign
+parent) answers **404** for a parent belonging to another tenant, which is the
+right answer: from that client's side the row does not exist, and saying so
+reveals nothing. `existsInTenant` fires earlier, at validation, and turns the
+same request into a **422**. That is a contract change on every endpoint with a
+parent key, and if the project's tests pin the 404 - as they should - the
+generator would be rewriting a decision the project has already made and covered.
+So `parentValidation: false` says "tenancy is enforced below me, leave the
+request layer alone", and the generated FormRequest stops competing with it.
+
+Use it only when that enforcement genuinely exists. With no model-layer scoping,
+turning the check off leaves a bare `exists:` rule that accepts another tenant's
+parent, which is the hole the fact was added to close.
+
+A single resource can override the project either way, with the object form of
+its own `tenant` fact:
+
+```jsonc
+"tenant": { "parentValidation": false }   // key still inherited from the project
+```
+
 ### Write policy
 
 `writes` is a per-resource fact, for pipeline-owned resources whose state must not
@@ -240,7 +278,9 @@ Most real UDOs are a fraction of this size; this one is a tour.
   "writes": "open",
 
   // Tenant key. Omit to inherit the project config's tenant.key; false opts
-  // this resource out; a string names the column outright.
+  // this resource out; a string names the column outright. The object form,
+  // { "key": "...", "parentValidation": false }, names the key and/or
+  // overrides the project's parent-key check for this resource alone.
   "tenant": false,
 
   // Sidebar/navigation hint consumed by the React scaffold.
@@ -430,7 +470,7 @@ class Product extends Resource
     protected ?string $table = 'products';   // optional; defaults to snake_case plural
     protected bool $softDeletes = true;
     protected string $writes = 'open';       // 'open' | 'readonly' | 'custom'
-    // protected string|false|null $tenant = false;   // opt out of the project tenant key
+    // protected string|false|array|null $tenant = false;   // opt out of the project tenant key
 
     public function fields(Blueprint $table): void
     {

@@ -88,6 +88,7 @@ UDO file naming: `{PascalCaseResource}.udo.json`. PascalCase. Always `.udo.json`
   "factory": "auto",                // "auto" | false
   "writes": "open",                 // "open" | "readonly" | "custom"
   "tenant": false,                  // omit to inherit the project tenant key
+                                    // object form: { key, parentValidation }
 
   "fields": {
     // field declarations — one entry per column
@@ -333,7 +334,8 @@ If the project declares a tenant key in `udo/config.json`:
   "routes": { "middleware": ["auth:sanctum"] },
   "tenant": {
     "key": "organisation_id",
-    "trait": "App\\Models\\Concerns\\BelongsToOrganisation"
+    "trait": "App\\Models\\Concerns\\BelongsToOrganisation",
+    "parentValidation": true          // optional, default true
   }
 }
 ```
@@ -346,7 +348,9 @@ then **declaring the column is all a UDO has to do**. Any resource with an
 - apply the configured trait to the generated model base;
 - validate parent foreign keys through the parent model
   (`$this->existsInTenant(\App\Models\RequestCase::class)`) instead of a
-  tenant-blind `exists:` rule.
+  tenant-blind `exists:` rule - unless the project sets
+  `"parentValidation": false`, in which case parent keys keep the plain
+  `exists:` rule and the model layer catches a foreign parent (see below).
 
 Rules for authoring:
 
@@ -359,6 +363,27 @@ Rules for authoring:
   they need no opt-out. Use `"tenant": false` only where the column exists but is
   not a tenancy key.
 - `"tenant": "column"` names a key in a project with no config.
+- Read `parentValidation` from the project config; never set it per resource
+  without being asked. It is a statement about where the project enforces
+  tenancy, and mixing the two answers across resources is how a contract drifts.
+
+### Why a project turns `parentValidation` off
+
+`existsInTenant` runs at validation time, so a create hung off another tenant's
+parent answers **422**. A project that already enforces tenancy at the model
+layer answers **404** for the same request, because from that client's side the
+parent does not exist. Both are defensible; they are not interchangeable, and
+the 404 is usually the one a test suite pins. `"parentValidation": false` lets
+such a project take the rest of the tenant fact (key out of `$fillable`, out of
+the FormRequest, trait on the model base) without the generator rewriting a
+contract it did not author.
+
+If the project sets it, you do nothing differently: keep declaring parent keys
+as plain `foreignId` + `references`, and add no `exists:` rule of your own. A
+single resource can override the project with the object form,
+`"tenant": { "parentValidation": false }`, which still inherits the key - but
+that is a decision for the person who owns the project config, not an authoring
+choice.
 
 ## Views block (optional)
 

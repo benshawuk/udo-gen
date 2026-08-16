@@ -25,6 +25,13 @@ export interface TenantConfig {
   key?: string;
   /** Fully qualified trait applied to every tenant-scoped model base. */
   trait?: string;
+  /**
+   * Whether a tenant-scoped resource's parent keys are validated through the
+   * parent model rather than its table. Default true. Set false in a project
+   * that already enforces tenancy at the model layer and wants to keep the
+   * 404 that enforcement produces, instead of a 422 from validation.
+   */
+  parentValidation?: boolean;
 }
 
 export interface ProjectConfig {

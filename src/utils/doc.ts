@@ -17,7 +17,8 @@ export function ownedByColumn(doc: UdoDocument): string | null {
  *
  * Resolution order:
  *  1. `tenant: false` in the UDO - never tenant-scoped.
- *  2. `tenant: "column"` in the UDO - that column (which must be declared).
+ *  2. a key named by the UDO, as `tenant: "column"` or `tenant: { key: ... }` -
+ *     that column, which must be declared.
  *  3. the project config's `tenant.key`, but only when this resource declares
  *     a field of that name. A project-wide key is a fact about the schema, so
  *     resources that simply have no such column (the tenant table itself,
@@ -26,19 +27,47 @@ export function ownedByColumn(doc: UdoDocument): string | null {
 export function tenantColumn(doc: UdoDocument, config?: ProjectConfig): string | null {
   if (doc.tenant === false) return null;
 
-  if (typeof doc.tenant === 'string') {
-    if (!Object.prototype.hasOwnProperty.call(doc.fields, doc.tenant)) {
+  const declared =
+    typeof doc.tenant === 'string'
+      ? doc.tenant
+      : typeof doc.tenant === 'object' && doc.tenant !== null
+        ? doc.tenant.key
+        : undefined;
+
+  if (declared !== undefined) {
+    if (!Object.prototype.hasOwnProperty.call(doc.fields, declared)) {
       throw new Error(
-        `${doc.resource}: tenant key '${doc.tenant}' is not a declared field. ` +
+        `${doc.resource}: tenant key '${declared}' is not a declared field. ` +
           `Declare the column, or set tenant: false.`,
       );
     }
-    return doc.tenant;
+    return declared;
   }
 
   const key = config?.tenant?.key;
   if (key && Object.prototype.hasOwnProperty.call(doc.fields, key)) return key;
   return null;
+}
+
+/**
+ * Whether parent keys on this tenant-scoped resource are validated through the
+ * parent model rather than its table. Default true, which is what the tenant
+ * fact has always done.
+ *
+ * A project that already enforces tenancy at the model layer (route model
+ * binding through a global scope, a saving hook) answers 404 for a foreign
+ * parent. The scoped check fires earlier, at validation, and answers 422, so
+ * turning it off is how such a project keeps its own contract: the parent key
+ * falls back to the plain `exists:` rule and the model layer does the rest.
+ *
+ * Resolution: the UDO's `tenant: { parentValidation: ... }`, else the project
+ * config's `tenant.parentValidation`, else true.
+ */
+export function tenantParentValidation(doc: UdoDocument, config?: ProjectConfig): boolean {
+  if (typeof doc.tenant === 'object' && doc.tenant !== null && doc.tenant.parentValidation !== undefined) {
+    return doc.tenant.parentValidation;
+  }
+  return config?.tenant?.parentValidation ?? true;
 }
 
 /**

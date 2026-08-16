@@ -7,7 +7,7 @@ import { renderModelBase, buildModelBaseContext } from '../../src/generate/model
 import { renderFormRequest } from '../../src/generate/form-request.js';
 import { renderTsModule } from '../../src/generate/ts-module.js';
 import { renderAutoformConfig } from '../../src/generate/autoform.js';
-import { tenantColumn } from '../../src/utils/doc.js';
+import { tenantColumn, tenantParentValidation } from '../../src/utils/doc.js';
 import type { ProjectConfig } from '../../src/config.js';
 import type { UdoDocument } from '../../src/types.js';
 
@@ -83,8 +83,21 @@ describe('tenantColumn resolution', () => {
     expect(tenantColumn(invoice({ tenant: 'organisation_id' }))).toBe('organisation_id');
   });
 
+  it('reads the key out of the object form too', () => {
+    expect(tenantColumn(invoice({ tenant: { key: 'organisation_id' } }))).toBe('organisation_id');
+  });
+
+  it('inherits the project key when the object form only overrides a flag', () => {
+    expect(tenantColumn(invoice({ tenant: { parentValidation: false } }), TENANT_CONFIG)).toBe(
+      'organisation_id',
+    );
+  });
+
   it('refuses a tenant key that is not a declared field', () => {
     expect(() => tenantColumn(invoice({ tenant: 'tenant_id' }))).toThrow(
+      /tenant key 'tenant_id' is not a declared field/,
+    );
+    expect(() => tenantColumn(invoice({ tenant: { key: 'tenant_id' } }))).toThrow(
       /tenant key 'tenant_id' is not a declared field/,
     );
   });
@@ -160,6 +173,75 @@ describe('form request under tenancy', () => {
 
   conditional('emits valid PHP', async () => {
     assertValidPhp('InvoiceRequest', await renderFormRequest(invoice(), TENANT_CONFIG));
+  });
+});
+
+describe('tenant.parentValidation', () => {
+  const NO_PARENT_VALIDATION: ProjectConfig = {
+    tenant: { ...TENANT_CONFIG.tenant, parentValidation: false },
+  };
+
+  it('defaults to true, so the scoped check is what a bare tenant config gets', () => {
+    expect(tenantParentValidation(invoice(), TENANT_CONFIG)).toBe(true);
+    expect(tenantParentValidation(invoice())).toBe(true);
+  });
+
+  it('is off when the project turns it off, and back on per resource', () => {
+    expect(tenantParentValidation(invoice(), NO_PARENT_VALIDATION)).toBe(false);
+    expect(
+      tenantParentValidation(invoice({ tenant: { parentValidation: true } }), NO_PARENT_VALIDATION),
+    ).toBe(true);
+    expect(tenantParentValidation(invoice({ tenant: { parentValidation: false } }), TENANT_CONFIG)).toBe(
+      false,
+    );
+  });
+
+  it('keeps the plain exists rule when the project opts out', async () => {
+    const php = await renderFormRequest(invoice(), NO_PARENT_VALIDATION);
+    expect(php).toContain("'exists:request_cases,id'");
+    expect(php).not.toContain('existsInTenant');
+    // No closures in the rule set, so the docblock stays a string array.
+    expect(php).toContain('array<int, string>');
+    expect(php).not.toContain('\\Closure|string');
+  });
+
+  it('still drops the tenant key and applies the trait when it opts out', async () => {
+    const request = await renderFormRequest(invoice(), NO_PARENT_VALIDATION);
+    expect(request).not.toContain("'organisation_id' =>");
+
+    const model = await renderModelBase(invoice(), NO_PARENT_VALIDATION);
+    expect(model).toContain('    use BelongsToOrganisation;');
+    expect(model).not.toMatch(/'organisation_id',/);
+  });
+
+  it('renders the parent rules exactly as an untenanted project would', async () => {
+    const optedOut = await renderFormRequest(invoice(), NO_PARENT_VALIDATION);
+    const untenanted = await renderFormRequest(invoice());
+    const parentRule = (php: string) =>
+      php.split('\n').find((line) => line.includes("'request_case_id' =>"));
+
+    expect(parentRule(optedOut)).toBe(parentRule(untenanted));
+    expect(parentRule(optedOut)).toBeDefined();
+  });
+
+  it('lets a single resource opt out of a project that validates', async () => {
+    const php = await renderFormRequest(invoice({ tenant: { parentValidation: false } }), TENANT_CONFIG);
+    expect(php).toContain("'exists:request_cases,id'");
+    expect(php).not.toContain('existsInTenant');
+    expect(php).not.toContain("'organisation_id' =>");
+  });
+
+  it('lets a single resource opt back in to a project that does not', async () => {
+    const php = await renderFormRequest(
+      invoice({ tenant: { parentValidation: true } }),
+      NO_PARENT_VALIDATION,
+    );
+    expect(php).toContain('$this->existsInTenant(\\App\\Models\\RequestCase::class)');
+    expect(php).not.toContain('exists:request_cases,id');
+  });
+
+  conditional('emits valid PHP with the check off', async () => {
+    assertValidPhp('InvoiceRequestUnscoped', await renderFormRequest(invoice(), NO_PARENT_VALIDATION));
   });
 });
 

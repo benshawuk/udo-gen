@@ -97,10 +97,25 @@
       "default": "auto"
     },
     "tenant": {
-      "description": "Tenant key: the column tying every row of this resource to its tenant. Omit to inherit the project config's tenant.key (which applies whenever this resource declares a field of that name); false opts this resource out. A tenant key is excluded from $fillable, from the FormRequest and from the TS write payloads, and turns parent-key existence checks into model-scoped ones.",
+      "description": "Tenant key: the column tying every row of this resource to its tenant. Omit to inherit the project config's tenant.key (which applies whenever this resource declares a field of that name); false opts this resource out; the object form names the key and/or overrides the project's tenant.parentValidation for this resource. A tenant key is excluded from $fillable, from the FormRequest and from the TS write payloads, and turns parent-key existence checks into model-scoped ones unless parentValidation is off.",
       "oneOf": [
         { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
-        { "const": false }
+        { "const": false },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "key": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]*$",
+              "description": "Tenant key for this resource. Omit to inherit the project config's tenant.key."
+            },
+            "parentValidation": {
+              "type": "boolean",
+              "description": "Overrides the project config's tenant.parentValidation for this resource. False keeps plain exists: rules for parent keys, leaving cross-tenant parents to the model layer."
+            }
+          }
+        }
       ]
     },
     "writes": {

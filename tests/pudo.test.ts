@@ -146,7 +146,7 @@ use Pudo\\Resource;
 
 class Widget extends Resource
 {
-    protected string|false|null $tenant = false;
+    protected string|false|array|null $tenant = false;
 
     public function fields(Blueprint $table): void
     {
@@ -294,7 +294,7 @@ class Everything extends Resource
     protected string $transformer = 'custom';
     protected string $request = 'custom';
     protected string|false $factory = false;
-    protected string|false|null $tenant = 'owner_id';
+    protected string|false|array|null $tenant = 'owner_id';
     protected string $writes = 'readonly';
     protected ?array $nav = ['section' => 'Admin', 'icon' => 'boxes', 'order' => 5];
     protected array $appends = [

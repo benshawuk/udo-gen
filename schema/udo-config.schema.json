@@ -36,6 +36,11 @@
         "trait": {
           "type": "string",
           "description": "Fully qualified trait applied to the generated model base of every tenant-scoped resource, e.g. 'App\\\\Models\\\\Concerns\\\\BelongsToOrganisation'. The trait owns the global scope and the fill-on-create behaviour; udo-gen only applies it."
+        },
+        "parentValidation": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether a tenant-scoped resource's parent keys are validated through the parent model ($this->existsInTenant(...)) rather than with a bare exists: rule. Default true. Set false in a project that already enforces tenancy at the model layer: the scoped check rejects a foreign parent at validation time (422), where model-layer enforcement answers 404, so opting out keeps that contract. A UDO can override this with tenant: { parentValidation: ... }."
         }
       }
     }

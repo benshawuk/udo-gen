@@ -53,8 +53,10 @@ abstract class Resource
      *         whenever this resource declares a field of that name.
      * 'x'   - this resource is tenant-scoped by column x.
      * false - this resource is not tenant-scoped, whatever the project says.
+     * array - ['key' => 'x', 'parentValidation' => false]: name the key and/or
+     *         override the project's tenant.parentValidation here.
      */
-    protected string|false|null $tenant = null;
+    protected string|false|array|null $tenant = null;
 
     /**
      * Which write endpoints the generated resource offers:

@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { Eta } from 'eta';
 import type { ProjectConfig } from '../config.js';
 import type { UdoDocument, UdoField, PrimitiveType } from '../types.js';
-import { serverManagedColumns, tenantColumn } from '../utils/doc.js';
+import { serverManagedColumns, tenantColumn, tenantParentValidation } from '../utils/doc.js';
 import { deriveBelongsTo } from '../utils/naming.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -140,8 +140,11 @@ export function buildFormRequestContext(
   const serverManaged = serverManagedColumns(doc, config);
   // On a tenant-scoped resource a bare `exists:` rule is tenant-blind: it
   // queries the parent table directly and happily accepts another tenant's
-  // row. Those checks go through the parent model instead.
-  const scopeParents = tenantColumn(doc, config) !== null;
+  // row. Those checks go through the parent model instead - unless the project
+  // turns parentValidation off, having chosen to catch a foreign parent at the
+  // model layer instead, where it is a 404 rather than a 422.
+  const scopeParents =
+    tenantColumn(doc, config) !== null && tenantParentValidation(doc, config);
   let tenantScopedExists = false;
 
   const rows = Object.entries(doc.fields)

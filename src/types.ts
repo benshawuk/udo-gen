@@ -139,6 +139,14 @@ export interface UdoNav {
   order?: number;
 }
 
+/** The object form of a UDO's `tenant` fact: a per-resource override. */
+export interface UdoTenant {
+  /** Tenant key for this resource. Omit to inherit the project's tenant.key. */
+  key?: string;
+  /** Overrides the project's tenant.parentValidation for this resource. */
+  parentValidation?: boolean;
+}
+
 export interface UdoDocument {
   $schema?: string;
   udoVersion: 1;
@@ -154,9 +162,10 @@ export interface UdoDocument {
   /**
    * Tenant key: the column tying every row to its tenant. Omit to inherit the
    * project config's `tenant.key` (which applies whenever this resource
-   * declares a field of that name); `false` opts the resource out.
+   * declares a field of that name); `false` opts the resource out. The object
+   * form names the key and/or overrides the project's `parentValidation`.
    */
-  tenant?: string | false;
+  tenant?: string | false | UdoTenant;
   /** Which write endpoints the generated resource offers. Default 'open'. */
   writes?: WritesPolicy;
   nav?: UdoNav;

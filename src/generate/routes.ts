@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
+import type { ProjectConfig } from '../config.js';
 import type { UdoDocument } from '../types.js';
 import { defaultTable } from '../utils/naming.js';
+import { offersWrites } from '../utils/doc.js';
 
 export interface RoutesInjection {
   /** Final contents of routes/api.php after injection. */
@@ -9,16 +11,36 @@ export interface RoutesInjection {
   changed: boolean;
   /** Human-readable reason when no change was made. */
   reason?: string;
+  /** Advice worth printing even when the injection succeeded. */
+  warning?: string;
 }
 
 const SENTINEL_PREFIX = '// >>> udo-gen:';
+const BLOCK_START = '// >>> udo-gen:routes';
+const BLOCK_END = '// <<< udo-gen:routes';
+
+const BLOCK_HEADER = [
+  BLOCK_START,
+  '//',
+  '// Managed block: `udo gen` maintains the apiResource lines below, inside the',
+  '// middleware declared in udo/config.json. Change that config rather than this',
+  '// block - hand edits between the markers are overwritten. Anything needing',
+  '// more than the group (extra endpoints, nested prefixes) belongs outside them.',
+].join('\n');
+
+const NO_MIDDLEWARE_WARNING =
+  'Route appended outside every middleware group. Declare routes.middleware in ' +
+  'udo/config.json (e.g. ["auth:sanctum"]) to have udo-gen maintain one guarded block.';
 
 function useStatement(resource: string): string {
   return `use App\\Http\\Controllers\\${resource}Controller;`;
 }
 
-function apiResourceLine(resource: string, routePath: string): string {
-  return `Route::apiResource('${routePath}', ${resource}Controller::class);`;
+function apiResourceLine(doc: UdoDocument, routePath: string): string {
+  const call = `Route::apiResource('${routePath}', ${doc.resource}Controller::class)`;
+  // A resource whose writes are not open registers the read half only; the
+  // write endpoints, if any, are registered by hand from the extension.
+  return offersWrites(doc) ? `${call};` : `${call}->only(['index', 'show']);`;
 }
 
 function sentinel(resource: string): string {
@@ -29,51 +51,182 @@ function tableToRoutePath(table: string): string {
   return table.replace(/_/g, '-');
 }
 
+interface BlockLocation {
+  /** Index of the first character of the start marker. */
+  start: number;
+  /** Index just past the end marker line. */
+  end: number;
+  /** Text between the markers, markers included. */
+  text: string;
+}
 
-export function injectRoutes(existing: string, doc: UdoDocument): RoutesInjection {
+function findBlock(contents: string): BlockLocation | null {
+  const start = contents.indexOf(BLOCK_START);
+  if (start === -1) return null;
+  const endMarker = contents.indexOf(BLOCK_END, start);
+  if (endMarker === -1) return null;
+  const lineEnd = contents.indexOf('\n', endMarker);
+  const end = lineEnd === -1 ? contents.length : lineEnd + 1;
+  return { start, end, text: contents.slice(start, end) };
+}
+
+interface RouteEntry {
+  resource: string;
+  line: string;
+}
+
+/** Pull the per-resource entries out of an existing managed block, in order. */
+function parseEntries(blockText: string): RouteEntry[] {
+  const lines = blockText.split('\n');
+  const entries: RouteEntry[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const match = /^\s*\/\/ >>> udo-gen:([A-Z][A-Za-z0-9]*)\s*$/.exec(lines[i] ?? '');
+    if (!match) continue;
+    for (let j = i + 1; j < lines.length; j++) {
+      const candidate = (lines[j] ?? '').trim();
+      if (candidate === '') continue;
+      if (candidate.startsWith('//')) break;
+      entries.push({ resource: match[1]!, line: candidate });
+      break;
+    }
+  }
+  return entries;
+}
+
+function renderBlock(entries: RouteEntry[], middleware: string[]): string {
+  const grouped = middleware.length > 0;
+  const indent = grouped ? '    ' : '';
+  const body = entries
+    .map((e) => `${indent}${sentinel(e.resource)}\n${indent}${e.line}`)
+    .join('\n\n');
+
+  if (!grouped) {
+    return `${BLOCK_HEADER}\n${body}\n${BLOCK_END}\n`;
+  }
+
+  const list = middleware.map((m) => `'${m}'`).join(', ');
+  return (
+    `${BLOCK_HEADER}\n` +
+    `Route::middleware([${list}])->group(function () {\n` +
+    `${body}\n` +
+    `});\n` +
+    `${BLOCK_END}\n`
+  );
+}
+
+/** Is this resource's route registered somewhere in `text` already? */
+function hasRoute(text: string, resource: string, routePath: string): boolean {
+  if (text.includes(sentinel(resource))) return true;
+  const escaped = routePath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`Route::apiResource\\(\\s*'${escaped}'`).test(text);
+}
+
+function addUseStatement(contents: string, use: string): string {
+  if (contents.includes(use)) return contents;
+
+  const useMatches = contents.match(/^use .+;$/gm);
+  if (useMatches && useMatches.length > 0) {
+    const lastUse = useMatches[useMatches.length - 1]!;
+    const idx = contents.lastIndexOf(lastUse) + lastUse.length;
+    return contents.slice(0, idx) + `\n${use}` + contents.slice(idx);
+  }
+
+  // Insert after <?php
+  const phpIdx = contents.indexOf('<?php');
+  if (phpIdx === -1) return `<?php\n\n${use}\n\n` + contents;
+  const nl = contents.indexOf('\n', phpIdx);
+  const insertAt = nl === -1 ? phpIdx + 5 : nl + 1;
+  return contents.slice(0, insertAt) + `\n${use}\n` + contents.slice(insertAt);
+}
+
+/**
+ * Register a resource's apiResource line in routes/api.php.
+ *
+ * With `routes.middleware` in the project config, udo-gen maintains ONE
+ * sentinel-delimited block wrapped in that middleware, and every new resource
+ * lands inside it. Without it, the historical behaviour applies: the line is
+ * appended at the end of the file, outside every group, and the caller gets a
+ * warning saying so.
+ *
+ * A route already registered anywhere outside the managed block is left
+ * exactly where it is. Consumers move lines behind their own middleware and
+ * add `->except(...)` by hand; silently relocating that is the one thing a
+ * generator must never do.
+ */
+export function injectRoutes(
+  existing: string,
+  doc: UdoDocument,
+  config?: ProjectConfig,
+): RoutesInjection {
   // Honour opt-out
   if (doc.controller === 'custom') {
-    return { contents: existing, changed: false, reason: 'controller: "custom" — routes not injected' };
+    return { contents: existing, changed: false, reason: 'controller: "custom" - routes not injected' };
   }
 
   const resource = doc.resource;
   const route = tableToRoutePath(doc.table ?? defaultTable(resource));
   const use = useStatement(resource);
-  const line = apiResourceLine(resource, route);
-  const tag = sentinel(resource);
+  const line = apiResourceLine(doc, route);
 
-  // Already present? Skip.
-  if (existing.includes(line) || existing.includes(tag)) {
-    return { contents: existing, changed: false, reason: 'Route already present' };
+  const block = findBlock(existing);
+  const outsideBlock = block
+    ? existing.slice(0, block.start) + existing.slice(block.end)
+    : existing;
+
+  if (hasRoute(outsideBlock, resource, route)) {
+    return {
+      contents: existing,
+      changed: false,
+      reason: block
+        ? 'Route already registered outside the managed block; left where it is.'
+        : 'Route already present',
+    };
   }
 
-  let contents = existing;
+  const middleware = config?.routes?.middleware;
 
-  // Add use-statement after the last `use` line (or after <?php if none).
-  if (!contents.includes(use)) {
-    const useMatches = contents.match(/^use .+;$/gm);
-    if (useMatches && useMatches.length > 0) {
-      const lastUse = useMatches[useMatches.length - 1]!;
-      const idx = contents.lastIndexOf(lastUse) + lastUse.length;
-      contents = contents.slice(0, idx) + `\n${use}` + contents.slice(idx);
-    } else {
-      // Insert after <?php
-      const phpIdx = contents.indexOf('<?php');
-      if (phpIdx === -1) {
-        contents = `<?php\n\n${use}\n\n` + contents;
-      } else {
-        const nl = contents.indexOf('\n', phpIdx);
-        const insertAt = nl === -1 ? phpIdx + 5 : nl + 1;
-        contents = contents.slice(0, insertAt) + `\n${use}\n` + contents.slice(insertAt);
-      }
+  // No routes config: keep the historical append, byte for byte, but say so.
+  if (middleware === undefined) {
+    if (block === null) {
+      const contents = `${addUseStatement(existing, use).replace(/\n+$/, '')}\n\n${sentinel(resource)}\n${line}\n`;
+      return { contents, changed: true, warning: NO_MIDDLEWARE_WARNING };
     }
+    // A block exists but the config that created it is gone: keep maintaining
+    // the block rather than scattering new lines around it.
+    return upsertIntoBlock(existing, block, { resource, line }, [], use);
   }
 
-  // Append the route line at end of file with a sentinel comment.
-  const trimmed = contents.replace(/\n+$/, '');
-  contents = `${trimmed}\n\n${tag}\n${line}\n`;
+  if (block === null) {
+    const withUse = addUseStatement(existing, use).replace(/\n+$/, '');
+    const rendered = renderBlock([{ resource, line }], middleware);
+    return { contents: `${withUse}\n\n${rendered}`, changed: true };
+  }
 
-  return { contents, changed: true };
+  return upsertIntoBlock(existing, block, { resource, line }, middleware, use);
+}
+
+function upsertIntoBlock(
+  existing: string,
+  block: BlockLocation,
+  entry: RouteEntry,
+  middleware: string[],
+  use: string,
+): RoutesInjection {
+  const entries = parseEntries(block.text);
+  const index = entries.findIndex((e) => e.resource === entry.resource);
+  if (index === -1) {
+    entries.push(entry);
+  } else {
+    entries[index] = entry;
+  }
+
+  const rendered = renderBlock(entries, middleware);
+  if (rendered === block.text) {
+    return { contents: existing, changed: false, reason: 'Route already present in the managed block' };
+  }
+
+  const rebuilt = existing.slice(0, block.start) + rendered + existing.slice(block.end);
+  return { contents: addUseStatement(rebuilt, use), changed: true };
 }
 
 export function loadRoutesFile(path: string): string {

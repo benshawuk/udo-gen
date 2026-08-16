@@ -226,6 +226,10 @@ program
       `${kleur.dim(`  ${wrote} written/patched, ${skipped} skipped`)}` +
         (options.dryRun ? kleur.dim(' (dry-run)') : ''),
     );
+
+    for (const action of plan) {
+      if (action.warning) console.log(`${kleur.yellow('!')} ${action.warning}`);
+    }
   });
 
 function labelFor(action: PlannedAction): string {

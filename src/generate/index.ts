@@ -47,6 +47,8 @@ export interface PlannedAction {
   path: string;
   contents?: string;
   reason?: string;
+  /** Something the caller should be told even though the action succeeded. */
+  warning?: string;
 }
 
 export interface GenOptions {
@@ -391,10 +393,16 @@ export async function planAndGenerate(
   {
     const routesPath = join(root, 'routes/api.php');
     const existing = loadRoutesFile(routesPath);
-    const result = injectRoutes(existing, doc);
+    const result = injectRoutes(existing, doc, config);
     if (result.changed) {
       writeIfNeeded(routesPath, result.contents, dryRun);
-      plan.push({ artifact: 'routes', kind: 'PATCH', path: routesPath, contents: result.contents });
+      plan.push({
+        artifact: 'routes',
+        kind: 'PATCH',
+        path: routesPath,
+        contents: result.contents,
+        warning: result.warning,
+      });
     } else {
       plan.push({
         artifact: 'routes',

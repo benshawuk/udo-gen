@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mkdtempSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseUdoFile } from '../src/parse.js';
@@ -173,6 +173,25 @@ describe('integration: planAndGenerate', () => {
 
     expect(plan.find((p) => p.artifact === 'model-extension')?.kind).toBe('WRITE');
     expect(readFileSync(scaffold, 'utf8')).not.toContain(marker);
+  });
+
+  it('reads udo/config.json from the project root', async () => {
+    const parsed = parseUdoFile(join(examplesDir, 'Product.udo.json'));
+    if (!parsed.ok) return;
+
+    const out = tmpRoot();
+    mkdirSync(join(out, 'udo'), { recursive: true });
+    writeFileSync(
+      join(out, 'udo/config.json'),
+      JSON.stringify({ routes: { middleware: ['auth:sanctum'] } }),
+      'utf8',
+    );
+
+    await planAndGenerate(parsed.document, { out, now: () => new Date('2026-01-01T12:00:00Z') });
+
+    const routes = readFileSync(join(out, 'routes/api.php'), 'utf8');
+    expect(routes).toContain("Route::middleware(['auth:sanctum'])->group(function () {");
+    expect(routes).toContain("    Route::apiResource('products', ProductController::class);");
   });
 
   it('frontendRoot relocates all frontend files (and leaves backend untouched)', async () => {

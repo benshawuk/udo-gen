@@ -2,6 +2,7 @@
 import { Command } from 'commander';
 import kleur from 'kleur';
 import { parseUdoFile } from './parse.js';
+import { loadProjectConfig, type ProjectConfig } from './config.js';
 import { defaultTable } from './utils/naming.js';
 import { renderModelBase } from './generate/model-base.js';
 import { renderModelExtension } from './generate/model-extension.js';
@@ -145,7 +146,16 @@ program
   .description('Generate all artifacts for a UDO into a Laravel project.')
   .option('-o, --out <dir>', 'Laravel project root (defaults to cwd)', process.cwd())
   .option('--dry-run', 'Print the plan without writing files', false)
-  .option('--force', 'Overwrite scaffold-once files (Model.php, Controller.php)', false)
+  .option(
+    '--force',
+    'Re-emit every generated-tier file, including the create migration and snapshot. Never touches scaffold-once files.',
+    false,
+  )
+  .option(
+    '--force-scaffold',
+    'Also overwrite scaffold-once files (Model.php, Controller.php, page, lang). DESTROYS hand-written code.',
+    false,
+  )
   .option('--target <target>', 'Frontend target: react (default) or autoform', 'react')
   .option(
     '--frontend-root <dir>',
@@ -159,6 +169,7 @@ program
         out: string;
         dryRun: boolean;
         force: boolean;
+        forceScaffold: boolean;
         target: string;
         frontendRoot: string;
       },
@@ -179,12 +190,22 @@ program
     }
     const target = options.target as FrontendTarget;
 
+    let config: ProjectConfig;
+    try {
+      config = loadProjectConfig(options.out);
+    } catch (e) {
+      console.error(`${kleur.red('✗')} ${e instanceof Error ? e.message : String(e)}`);
+      process.exit(2);
+    }
+
     const plan = await planAndGenerate(result.document, {
       out: options.out,
       dryRun: options.dryRun,
       force: options.force,
+      forceScaffold: options.forceScaffold,
       target,
       frontendRoot: options.frontendRoot,
+      config,
     });
 
     const header = options.dryRun

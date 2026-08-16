@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://udo-gen.dev/schema/udo-config.schema.json",
+  "title": "udo-gen project config",
+  "description": "Project-wide facts that apply to every UDO in this project. Lives at <laravel-root>/udo/config.json. Per-resource facts belong in the UDO file, never here.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Reference to this schema. Enables editor autocomplete and validation."
+    },
+    "routes": {
+      "type": "object",
+      "description": "How generated apiResource lines are registered in routes/api.php.",
+      "additionalProperties": false,
+      "properties": {
+        "middleware": {
+          "type": "array",
+          "description": "Middleware wrapped around the generated route block, e.g. ['auth:sanctum']. Declaring this (even as an empty array) switches udo-gen from appending loose lines at the end of the file to maintaining one sentinel-delimited block.",
+          "items": { "type": "string" }
+        }
+      },
+      "required": ["middleware"]
+    },
+    "tenant": {
+      "type": "object",
+      "description": "Multi-tenancy facts. A resource is tenant-scoped when it declares a field named `key` (or names one itself via the UDO's `tenant` property).",
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "description": "Column tying a row to its tenant, e.g. 'organisation_id'. Applied to every resource that declares a field of this name."
+        },
+        "trait": {
+          "type": "string",
+          "description": "Fully qualified trait applied to the generated model base of every tenant-scoped resource, e.g. 'App\\\\Models\\\\Concerns\\\\BelongsToOrganisation'. The trait owns the global scope and the fill-on-create behaviour; udo-gen only applies it."
+        }
+      }
+    }
+  }
+}

@@ -1,5 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import type { ProjectConfig } from '../config.js';
+import { loadProjectConfig } from '../config.js';
 import type { UdoDocument } from '../types.js';
 import { renderModelBase } from './model-base.js';
 import { renderModelExtension } from './model-extension.js';
@@ -50,8 +52,18 @@ export interface PlannedAction {
 export interface GenOptions {
   /** Laravel project root. Defaults to process.cwd(). */
   out: string;
-  /** When true, overwrite scaffold-once files. */
+  /**
+   * Re-emit every generated-tier file, including the create migration and the
+   * snapshot, which are otherwise written once. Scaffold-once files are never
+   * touched by this - that is what makes it safe to run.
+   */
   force?: boolean;
+  /**
+   * Overwrite scaffold-once files (Model.php, Controller.php, the page, the
+   * lang file) with fresh scaffolds. Destroys hand-written code, so it is
+   * deliberately separate from --force.
+   */
+  forceScaffold?: boolean;
   /** When true, do not write — just return the plan. */
   dryRun?: boolean;
   /** Used to make migration filenames deterministic in tests. */
@@ -64,6 +76,11 @@ export interface GenOptions {
    * 'frontend' or 'src'.
    */
   frontendRoot?: string;
+  /**
+   * Project-wide facts (route middleware, tenancy). Defaults to reading
+   * `<out>/udo/config.json`; pass one explicitly to override.
+   */
+  config?: ProjectConfig;
 }
 
 function migrationTimestamp(now: Date): string {
@@ -96,6 +113,8 @@ export async function planAndGenerate(
   const root = resolve(options.out);
   const dryRun = options.dryRun ?? false;
   const force = options.force ?? false;
+  const forceScaffold = options.forceScaffold ?? false;
+  const config = options.config ?? loadProjectConfig(root);
   const now = (options.now ?? (() => new Date()))();
   const plan: PlannedAction[] = [];
 
@@ -122,15 +141,15 @@ export async function planAndGenerate(
     'model-extension',
     join(root, 'app/Models', `${resource}.php`),
     await renderModelExtension(doc),
-    force,
+    forceScaffold,
     dryRun,
   );
 
-  // --- Migration (only if none exists for this table) ---
+  // --- Migration (only if none exists for this table, or --force) ---
   {
     const migrationsDir = join(root, 'database/migrations');
     const existing = existingMigrationForTable(migrationsDir, table);
-    if (existing) {
+    if (existing && !force) {
       plan.push({
         artifact: 'migration',
         kind: 'SKIP-MIGRATION-PRESENT',
@@ -138,11 +157,21 @@ export async function planAndGenerate(
         reason: 'Existing create migration found; use `udo migrate` for changes.',
       });
     } else {
-      const filename = `${migrationTimestamp(now)}_create_${table}_table.php`;
-      const path = join(migrationsDir, filename);
+      // --force re-emits in place, keeping the original timestamp so the
+      // migration keeps its position in the run order.
+      const path =
+        existing ?? join(migrationsDir, `${migrationTimestamp(now)}_create_${table}_table.php`);
       const contents = await renderMigration(doc);
       writeIfNeeded(path, contents, dryRun);
-      plan.push({ artifact: 'migration', kind: 'WRITE', path, contents });
+      plan.push({
+        artifact: 'migration',
+        kind: 'WRITE',
+        path,
+        contents,
+        reason: existing
+          ? 'Re-emitted in place (--force). Re-run it only if it has not been applied yet.'
+          : undefined,
+      });
 
       // Snapshot the UDO so future `udo migrate` calls can diff against it.
       if (!dryRun) {
@@ -233,7 +262,7 @@ export async function planAndGenerate(
       'controller-extension',
       join(root, 'app/Http/Controllers', `${resource}Controller.php`),
       await renderControllerExtension(doc),
-      force,
+      forceScaffold,
       dryRun,
     );
   }
@@ -246,7 +275,7 @@ export async function planAndGenerate(
       'lang-starter',
       join(root, 'lang/en', `${table}.php`),
       await renderLangStarter(doc),
-      force,
+      forceScaffold,
       dryRun,
     );
   }
@@ -269,7 +298,7 @@ export async function planAndGenerate(
     'urpc-runtime',
     join(root, frontendRoot, 'lib/urpc/client.ts'),
     await renderUrpcRuntime(),
-    force,
+    forceScaffold,
     dryRun,
   );
 
@@ -291,7 +320,7 @@ export async function planAndGenerate(
         'react-page',
         join(root, frontendRoot, 'features', featureDir, filename),
         await renderScaffoldPage(doc),
-        force,
+        forceScaffold,
         dryRun,
       );
     }
@@ -304,7 +333,7 @@ export async function planAndGenerate(
         'resource-page-runtime',
         runtimePath,
         await renderResourcePageRuntime(),
-        force,
+        forceScaffold,
         dryRun,
       );
     }
@@ -327,7 +356,7 @@ export async function planAndGenerate(
       'autoform-config',
       join(validationDir, 'autoform-config.ts'),
       renderAutoformConfig(doc),
-      force,
+      forceScaffold,
       dryRun,
     );
 
@@ -337,7 +366,7 @@ export async function planAndGenerate(
       'autoform-form',
       join(featurePath, filename.replace('-page.tsx', '-form.tsx')),
       renderAutoformForm(doc),
-      force,
+      forceScaffold,
       dryRun,
     );
   }

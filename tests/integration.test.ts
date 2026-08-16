@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mkdtempSync, existsSync, readFileSync } from 'node:fs';
+import { mkdtempSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseUdoFile } from '../src/parse.js';
@@ -115,6 +115,64 @@ describe('integration: planAndGenerate', () => {
     expect(existsSync(join(out, 'resources/js/lib/udo-ui/resource-page.tsx'))).toBe(false);
     // backend artifacts still present (shared across targets)
     expect(existsSync(join(out, 'app/Models/Product.php'))).toBe(true);
+  });
+
+  it('--force re-emits generated-tier files without touching scaffolds', async () => {
+    const parsed = parseUdoFile(join(examplesDir, 'Product.udo.json'));
+    if (!parsed.ok) return;
+
+    const out = tmpRoot();
+    await planAndGenerate(parsed.document, { out, now: () => new Date('2026-01-01T12:00:00Z') });
+
+    const migrationsDir = join(out, 'database/migrations');
+    const migrationName = readdirSync(migrationsDir)[0]!;
+    const migrationPath = join(migrationsDir, migrationName);
+    const scaffold = join(out, 'app/Models/Product.php');
+    const marker = '/* user-edit marker */';
+
+    // Mangle a generated file and a scaffold, and drop the snapshot.
+    writeFileSync(migrationPath, '<?php // hand-mangled\n', 'utf8');
+    writeFileSync(scaffold, readFileSync(scaffold, 'utf8') + '\n' + marker, 'utf8');
+
+    const plan = await planAndGenerate(parsed.document, {
+      out,
+      force: true,
+      now: () => new Date('2026-06-01T12:00:00Z'),
+    });
+
+    const migration = plan.find((p) => p.artifact === 'migration');
+    expect(migration?.kind).toBe('WRITE');
+    // Re-emitted in place: same filename, so its position in the run order holds.
+    expect(readdirSync(migrationsDir)).toEqual([migrationName]);
+    expect(readFileSync(migrationPath, 'utf8')).toContain('Schema::create');
+
+    // The snapshot is refreshed alongside it.
+    expect(plan.find((p) => p.artifact === 'snapshot')?.kind).toBe('WRITE');
+
+    // Scaffold-once files are untouched by --force. That is what makes it safe.
+    expect(plan.find((p) => p.artifact === 'model-extension')?.kind).toBe('SKIP-EXISTS');
+    expect(readFileSync(scaffold, 'utf8')).toContain(marker);
+  });
+
+  it('--force-scaffold is the only thing that overwrites hand-written files', async () => {
+    const parsed = parseUdoFile(join(examplesDir, 'Product.udo.json'));
+    if (!parsed.ok) return;
+
+    const out = tmpRoot();
+    await planAndGenerate(parsed.document, { out, now: () => new Date('2026-01-01T12:00:00Z') });
+
+    const scaffold = join(out, 'app/Models/Product.php');
+    const marker = '/* user-edit marker */';
+    writeFileSync(scaffold, readFileSync(scaffold, 'utf8') + '\n' + marker, 'utf8');
+
+    const plan = await planAndGenerate(parsed.document, {
+      out,
+      forceScaffold: true,
+      now: () => new Date('2026-06-01T12:00:00Z'),
+    });
+
+    expect(plan.find((p) => p.artifact === 'model-extension')?.kind).toBe('WRITE');
+    expect(readFileSync(scaffold, 'utf8')).not.toContain(marker);
   });
 
   it('frontendRoot relocates all frontend files (and leaves backend untouched)', async () => {

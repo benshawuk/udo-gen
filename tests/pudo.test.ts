@@ -119,7 +119,7 @@ describe('parseUdoFile with .pudo.php', () => {
     });
   });
 
-  conditional('omits writes when it is left at the default', () => {
+  conditional('omits tenant and writes when they are left at their defaults', () => {
     const path = tmpPudo(`<?php
 use Pudo\\Blueprint;
 use Pudo\\Resource;
@@ -134,7 +134,29 @@ class Widget extends Resource
 `);
     const result = parseUdoFile(path);
     expect(result.ok).toBe(true);
-    if (result.ok) expect(result.document).not.toHaveProperty('writes');
+    if (!result.ok) return;
+    expect(result.document).not.toHaveProperty('tenant');
+    expect(result.document).not.toHaveProperty('writes');
+  });
+
+  conditional('serializes an explicit tenant opt-out', () => {
+    const path = tmpPudo(`<?php
+use Pudo\\Blueprint;
+use Pudo\\Resource;
+
+class Widget extends Resource
+{
+    protected string|false|null $tenant = false;
+
+    public function fields(Blueprint $table): void
+    {
+        $table->string('name');
+    }
+}
+`);
+    const result = parseUdoFile(path);
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.document.tenant).toBe(false);
   });
 
   conditional('serializes transformer / request / factory opt-outs', () => {
@@ -272,6 +294,7 @@ class Everything extends Resource
     protected string $transformer = 'custom';
     protected string $request = 'custom';
     protected string|false $factory = false;
+    protected string|false|null $tenant = 'owner_id';
     protected string $writes = 'readonly';
     protected ?array $nav = ['section' => 'Admin', 'icon' => 'boxes', 'order' => 5];
     protected array $appends = [
@@ -376,9 +399,9 @@ class Everything extends Resource
       expect(doc.nav, `nav.${prop} not expressible from PUDO`).toHaveProperty(prop);
     }
 
-    expect(doc.writes).toBe('readonly');
-
     // Spot-check the two serialization-control additions round-trip correctly.
+    expect(doc.tenant).toBe('owner_id');
+    expect(doc.writes).toBe('readonly');
     expect(doc.fields.secret).toMatchObject({ hidden: true, cast: 'encrypted' });
     expect(doc.appends).toEqual({
       is_ready: { type: 'boolean' },

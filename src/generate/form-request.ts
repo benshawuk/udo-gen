@@ -1,8 +1,10 @@
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Eta } from 'eta';
+import type { ProjectConfig } from '../config.js';
 import type { UdoDocument, UdoField, PrimitiveType } from '../types.js';
-import { ownedByColumn } from '../utils/doc.js';
+import { serverManagedColumns, tenantColumn } from '../utils/doc.js';
+import { deriveBelongsTo } from '../utils/naming.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const templateDir = resolve(here, '..', '..', 'templates');
@@ -115,24 +117,35 @@ export function buildFieldRules(name: string, field: UdoField): FieldRule {
   return { field: name, rules: filtered };
 }
 
-function phpArrayLiteral(rules: string[], leadOption: string): string {
-  // Renders the inline ternary for required/sometimes, then the rest as PHP strings.
-  const tail = rules.map((r) => `'${r}'`).join(', ');
-  if (tail.length === 0) return `[${leadOption}]`;
-  return `[${leadOption}, ${tail}]`;
+function phpArrayLiteral(rules: string[], leadOption: string, expressions: string[]): string {
+  // Renders the inline ternary for required/sometimes, then the rest as PHP
+  // strings, then any raw PHP expressions (closures) verbatim.
+  const parts = [leadOption, ...rules.map((r) => `'${r}'`), ...expressions];
+  return `[${parts.join(', ')}]`;
 }
 
 export interface FormRequestContext {
   resource: string;
   rows: { field: string; expression: string }[];
+  /** True when at least one rule is a tenant-scoped existence closure. */
+  tenantScopedExists: boolean;
 }
 
-export function buildFormRequestContext(doc: UdoDocument): FormRequestContext {
-  // The ownedBy column is server-managed (forced from auth()->id() on store),
-  // so the client is never allowed to supply it.
-  const owned = ownedByColumn(doc);
+export function buildFormRequestContext(
+  doc: UdoDocument,
+  config?: ProjectConfig,
+): FormRequestContext {
+  // Server-managed columns (the ownedBy column, the tenant key) are set from
+  // the request context, never from its body, so the client may not send them.
+  const serverManaged = serverManagedColumns(doc, config);
+  // On a tenant-scoped resource a bare `exists:` rule is tenant-blind: it
+  // queries the parent table directly and happily accepts another tenant's
+  // row. Those checks go through the parent model instead.
+  const scopeParents = tenantColumn(doc, config) !== null;
+  let tenantScopedExists = false;
+
   const rows = Object.entries(doc.fields)
-    .filter(([name]) => name !== owned)
+    .filter(([name]) => !serverManaged.has(name))
     .map(([name, field]) => {
       const fr = buildFieldRules(name, field);
       const lead = field.required
@@ -141,14 +154,30 @@ export function buildFormRequestContext(doc: UdoDocument): FormRequestContext {
           ? `'nullable'`
           : `$isUpdate ? 'sometimes' : 'nullable'`;
       // Remove duplicates if lead already covers nullable
-      const dedup = fr.rules.filter((r) => r !== 'nullable' || !field.nullable);
-      return { field: name, expression: phpArrayLiteral(dedup, lead) };
+      let rules = fr.rules.filter((r) => r !== 'nullable' || !field.nullable);
+      const expressions: string[] = [];
+
+      const parent =
+        scopeParents && field.type === 'foreignId' && typeof field.references === 'string'
+          ? deriveBelongsTo(name, field.references)
+          : null;
+      if (parent) {
+        rules = rules.filter((r) => !r.startsWith('exists:'));
+        expressions.push(`$this->existsInTenant(\\App\\Models\\${parent.model}::class)`);
+        tenantScopedExists = true;
+      }
+
+      return { field: name, expression: phpArrayLiteral(rules, lead, expressions) };
     });
-  return { resource: doc.resource, rows };
+
+  return { resource: doc.resource, rows, tenantScopedExists };
 }
 
-export async function renderFormRequest(doc: UdoDocument): Promise<string> {
-  const ctx = buildFormRequestContext(doc);
+export async function renderFormRequest(
+  doc: UdoDocument,
+  config?: ProjectConfig,
+): Promise<string> {
+  const ctx = buildFormRequestContext(doc, config);
   const rendered = await eta.renderAsync('form-request', ctx);
   if (typeof rendered !== 'string') {
     throw new Error('Eta returned non-string output for form-request template.');

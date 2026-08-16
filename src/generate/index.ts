@@ -133,7 +133,7 @@ export async function planAndGenerate(
     plan,
     'model-base',
     join(root, 'app/Models/Generated', `${resource}Base.php`),
-    await renderModelBase(doc),
+    await renderModelBase(doc, config),
     dryRun,
   );
 
@@ -196,7 +196,7 @@ export async function planAndGenerate(
       plan,
       'form-request',
       join(root, 'app/Http/Requests', `${resource}Request.php`),
-      await renderFormRequest(doc),
+      await renderFormRequest(doc, config),
       dryRun,
     );
   }
@@ -290,7 +290,7 @@ export async function planAndGenerate(
     plan,
     'ts-module',
     join(root, frontendRoot, 'udo', `${resource}.ts`),
-    await renderTsModule(doc),
+    await renderTsModule(doc, config),
     dryRun,
   );
 
@@ -349,7 +349,7 @@ export async function planAndGenerate(
       plan,
       'autoform-generated',
       join(validationDir, 'generated.ts'),
-      renderAutoformGenerated(doc),
+      renderAutoformGenerated(doc, config),
       dryRun,
     );
 
@@ -357,7 +357,7 @@ export async function planAndGenerate(
       plan,
       'autoform-config',
       join(validationDir, 'autoform-config.ts'),
-      renderAutoformConfig(doc),
+      renderAutoformConfig(doc, config),
       forceScaffold,
       dryRun,
     );
@@ -367,7 +367,7 @@ export async function planAndGenerate(
       plan,
       'autoform-form',
       join(featurePath, filename.replace('-page.tsx', '-form.tsx')),
-      renderAutoformForm(doc),
+      renderAutoformForm(doc, config),
       forceScaffold,
       dryRun,
     );

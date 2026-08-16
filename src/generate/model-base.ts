@@ -1,8 +1,10 @@
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Eta } from 'eta';
+import type { ProjectConfig } from '../config.js';
 import type { UdoDocument, UdoField, UdoRelationship } from '../types.js';
 import { deriveBelongsTo, snakeToCamel, defaultTable } from '../utils/naming.js';
+import { tenantColumn, tenantTrait } from '../utils/doc.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const templateDir = resolve(here, '..', '..', 'templates');
@@ -133,15 +135,28 @@ export interface ModelBaseContext {
   casts: CastRow[];
   relations: RelationMethod[];
   uniqueRelationImports: string[];
+  /** Fully qualified tenancy trait applied to this base, or null. */
+  tenantTrait: string | null;
+  /** Short name of that trait, for the `use` inside the class body. */
+  tenantTraitShort: string | null;
 }
 
-export function buildModelBaseContext(doc: UdoDocument): ModelBaseContext {
+export function buildModelBaseContext(
+  doc: UdoDocument,
+  config?: ProjectConfig,
+): ModelBaseContext {
   const fillable: string[] = [];
   const hidden: string[] = [];
   const casts: CastRow[] = [];
 
+  // The tenant key is filled by the tenancy trait from the current tenant, so
+  // it must not be mass-assignable: a client that can post it can plant a row
+  // in someone else's tenant.
+  const tenant = tenantColumn(doc, config);
+  const trait = tenantTrait(doc, config);
+
   for (const [name, field] of Object.entries(doc.fields)) {
-    fillable.push(name);
+    if (name !== tenant) fillable.push(name);
     if (field.hidden) hidden.push(name);
     const cast = castFor(name, field);
     if (cast) casts.push(cast);
@@ -164,11 +179,16 @@ export function buildModelBaseContext(doc: UdoDocument): ModelBaseContext {
     casts,
     relations,
     uniqueRelationImports,
+    tenantTrait: trait,
+    tenantTraitShort: trait ? (trait.split('\\').pop() ?? trait) : null,
   };
 }
 
-export async function renderModelBase(doc: UdoDocument): Promise<string> {
-  const ctx = buildModelBaseContext(doc);
+export async function renderModelBase(
+  doc: UdoDocument,
+  config?: ProjectConfig,
+): Promise<string> {
+  const ctx = buildModelBaseContext(doc, config);
   const rendered = await eta.renderAsync('model-base', ctx);
   if (typeof rendered !== 'string') {
     throw new Error('Eta returned non-string output for model-base template.');

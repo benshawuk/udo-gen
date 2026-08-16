@@ -1,9 +1,10 @@
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Eta } from 'eta';
+import type { ProjectConfig } from '../config.js';
 import type { UdoDocument, UdoField, PrimitiveType } from '../types.js';
 import { defaultTable } from '../utils/naming.js';
-import { ownedByColumn, writesPolicy } from '../utils/doc.js';
+import { serverManagedColumns, writesPolicy } from '../utils/doc.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const templateDir = resolve(here, '..', '..', 'templates');
@@ -200,12 +201,15 @@ function fieldMetadataExpr(field: UdoField): string {
   return `{ ${props.join(', ')} }`;
 }
 
-export function buildTsModuleContext(doc: UdoDocument): TsModuleContext {
+export function buildTsModuleContext(
+  doc: UdoDocument,
+  config?: ProjectConfig,
+): TsModuleContext {
   const table = doc.table ?? defaultTable(doc.resource);
-  // The ownedBy column is server-managed: readable in the Shape, but never
-  // part of the Create/Update payloads or the form field metadata.
-  const owned = ownedByColumn(doc);
-  const writable = Object.entries(doc.fields).filter(([name]) => name !== owned);
+  // Server-managed columns (ownedBy, the tenant key) are readable in the
+  // Shape, but never part of the Create/Update payloads or the field metadata.
+  const serverManaged = serverManagedColumns(doc, config);
+  const writable = Object.entries(doc.fields).filter(([name]) => !serverManaged.has(name));
   const fields: TsField[] = writable.map(([name, field]) => ({
     name,
     zod: withModifiers(baseZodExpression(field), field),
@@ -239,8 +243,11 @@ export function buildTsModuleContext(doc: UdoDocument): TsModuleContext {
   };
 }
 
-export async function renderTsModule(doc: UdoDocument): Promise<string> {
-  const ctx = buildTsModuleContext(doc);
+export async function renderTsModule(
+  doc: UdoDocument,
+  config?: ProjectConfig,
+): Promise<string> {
+  const ctx = buildTsModuleContext(doc, config);
   const rendered = await eta.renderAsync('ts-module', ctx);
   if (typeof rendered !== 'string') {
     throw new Error('Eta returned non-string output for ts-module template.');

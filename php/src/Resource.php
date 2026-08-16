@@ -47,6 +47,16 @@ abstract class Resource
     protected string|false $factory = 'auto';
 
     /**
+     * Tenant key: the column tying every row to its tenant.
+     *
+     * null  - inherit the project's tenant.key (udo/config.json), which applies
+     *         whenever this resource declares a field of that name.
+     * 'x'   - this resource is tenant-scoped by column x.
+     * false - this resource is not tenant-scoped, whatever the project says.
+     */
+    protected string|false|null $tenant = null;
+
+    /**
      * Which write endpoints the generated resource offers:
      * 'open' (full CRUD), 'readonly' (index/show), or 'custom' (index/show,
      * with every write written by hand in the extension controller).
@@ -120,6 +130,7 @@ abstract class Resource
         if ($this->transformer !== 'auto') $doc['transformer'] = $this->transformer;
         if ($this->request !== 'auto') $doc['request'] = $this->request;
         if ($this->factory !== 'auto') $doc['factory'] = false;
+        if ($this->tenant !== null) $doc['tenant'] = $this->tenant;
         if ($this->writes !== 'open') $doc['writes'] = $this->writes;
         if ($this->nav !== null) $doc['nav'] = $this->nav;
 

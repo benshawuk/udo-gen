@@ -151,6 +151,12 @@ export interface UdoDocument {
   transformer?: 'auto' | 'custom';
   request?: 'auto' | 'custom';
   factory?: 'auto' | false;
+  /**
+   * Tenant key: the column tying every row to its tenant. Omit to inherit the
+   * project config's `tenant.key` (which applies whenever this resource
+   * declares a field of that name); `false` opts the resource out.
+   */
+  tenant?: string | false;
   /** Which write endpoints the generated resource offers. Default 'open'. */
   writes?: WritesPolicy;
   nav?: UdoNav;

@@ -96,6 +96,13 @@
       ],
       "default": "auto"
     },
+    "tenant": {
+      "description": "Tenant key: the column tying every row of this resource to its tenant. Omit to inherit the project config's tenant.key (which applies whenever this resource declares a field of that name); false opts this resource out. A tenant key is excluded from $fillable, from the FormRequest and from the TS write payloads, and turns parent-key existence checks into model-scoped ones.",
+      "oneOf": [
+        { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+        { "const": false }
+      ]
+    },
     "writes": {
       "description": "Which write endpoints the generated resource offers. 'open' is full CRUD. 'readonly' registers index/show only. 'custom' registers index/show only and leaves every write to the scaffolded extension controller.",
       "enum": ["open", "readonly", "custom"],

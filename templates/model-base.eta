@@ -4,7 +4,8 @@ declare(strict_types=1);
 
 namespace App\Models\Generated;
 
-use Illuminate\Database\Eloquent\Model;
+<% if (it.tenantTrait) { %>use <%= it.tenantTrait %>;
+<% } %>use Illuminate\Database\Eloquent\Model;
 <% if (it.hasFactory) { %>use Illuminate\Database\Eloquent\Factories\HasFactory;
 <% } %><% if (it.softDeletes) { %>use Illuminate\Database\Eloquent\SoftDeletes;
 <% } %><% it.uniqueRelationImports.forEach(function (r) { %>use Illuminate\Database\Eloquent\Relations\<%= r %>;
@@ -24,7 +25,8 @@ abstract class <%= it.resource %>Base extends Model
 <% if (it.hasFactory) { %>    /** @use HasFactory<\Database\Factories\<%= it.resource %>Factory> */
     use HasFactory;
 <% } %><% if (it.softDeletes) { %>    use SoftDeletes;
-<% } %><% if (it.hasFactory || it.softDeletes) { %>
+<% } %><% if (it.tenantTraitShort) { %>    use <%= it.tenantTraitShort %>;
+<% } %><% if (it.hasFactory || it.softDeletes || it.tenantTraitShort) { %>
 <% } %>    /**
      * @var string
      */

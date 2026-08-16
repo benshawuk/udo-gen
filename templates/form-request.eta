@@ -21,7 +21,7 @@ class <%= it.resource %>Request extends FormRequest
     }
 
     /**
-     * @return array<string, array<int, string>>
+     * @return array<string, array<int, <% if (it.tenantScopedExists) { %>\Closure|string<% } else { %>string<% } %>>>
      */
     public function rules(): array
     {
@@ -31,4 +31,27 @@ class <%= it.resource %>Request extends FormRequest
 <% it.rows.forEach(function (r) { %>            '<%= r.field %>' => <%= r.expression %>,
 <% }) %>        ];
     }
-}
+<% if (it.tenantScopedExists) { %>
+    /**
+     * Existence check that runs through the parent model rather than its
+     * table, so every global scope the model declares applies - including the
+     * tenancy scope, under which another tenant's row simply does not exist.
+     * A bare `exists:` rule queries the table directly and would accept it.
+     *
+     * It guarantees no more than the model's own scopes do: with no tenant
+     * context (console, queue, a scope that opts out) it is an ordinary
+     * existence check, and it is not a database constraint.
+     *
+     * @param  class-string<\Illuminate\Database\Eloquent\Model>  $model
+     */
+    protected function existsInTenant(string $model): \Closure
+    {
+        return function (string $attribute, mixed $value, \Closure $fail) use ($model): void {
+            if (! $model::query()->whereKey($value)->exists()) {
+                $fail('validation.exists')->translate([
+                    'attribute' => str_replace('_', ' ', $attribute),
+                ]);
+            }
+        };
+    }
+<% } %>}

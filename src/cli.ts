@@ -59,7 +59,8 @@ program
   .command('gen-preview <path>')
   .description('Render one artifact to stdout for a validated UDO. Proves the template path end-to-end.')
   .option('-a, --artifact <name>', 'Artifact to render', 'model-base')
-  .action(async (path: string, options: { artifact: string }) => {
+  .option('-o, --out <dir>', 'Laravel project root, read for udo/config.json', process.cwd())
+  .action(async (path: string, options: { artifact: string; out: string }) => {
     const result = parseUdoFile(path);
     if (!result.ok) {
       console.error(`${kleur.red('✗')} UDO is invalid; fix errors before previewing.`);
@@ -67,9 +68,17 @@ program
       process.exit(1);
     }
 
+    let config: ProjectConfig;
+    try {
+      config = loadProjectConfig(options.out);
+    } catch (e) {
+      console.error(`${kleur.red('✗')} ${e instanceof Error ? e.message : String(e)}`);
+      process.exit(2);
+    }
+
     switch (options.artifact) {
       case 'model-base': {
-        const output = await renderModelBase(result.document);
+        const output = await renderModelBase(result.document, config);
         process.stdout.write(output);
         break;
       }
@@ -84,12 +93,12 @@ program
         break;
       }
       case 'form-request': {
-        const output = await renderFormRequest(result.document);
+        const output = await renderFormRequest(result.document, config);
         process.stdout.write(output);
         break;
       }
       case 'ts-module': {
-        const output = await renderTsModule(result.document);
+        const output = await renderTsModule(result.document, config);
         process.stdout.write(output);
         break;
       }
@@ -102,15 +111,15 @@ program
         break;
       }
       case 'autoform-generated': {
-        process.stdout.write(renderAutoformGenerated(result.document));
+        process.stdout.write(renderAutoformGenerated(result.document, config));
         break;
       }
       case 'autoform-config': {
-        process.stdout.write(renderAutoformConfig(result.document));
+        process.stdout.write(renderAutoformConfig(result.document, config));
         break;
       }
       case 'autoform-form': {
-        process.stdout.write(renderAutoformForm(result.document));
+        process.stdout.write(renderAutoformForm(result.document, config));
         break;
       }
       case 'transformer': {

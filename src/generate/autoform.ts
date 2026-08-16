@@ -21,9 +21,10 @@
  * FieldErrorTemplate is expected to resolve these through the app's i18n layer.
  */
 
+import type { ProjectConfig } from '../config.js';
 import type { UdoDocument, UdoField, PrimitiveType } from '../types.js';
 import { defaultTable, snakeToCamel, snakeToPascal } from '../utils/naming.js';
-import { ownedByColumn } from '../utils/doc.js';
+import { serverManagedColumns } from '../utils/doc.js';
 
 /** autoform's ComponentType union (src/scripts/utils/field-type-mapper.ts). */
 export type AutoformComponentType =
@@ -218,11 +219,14 @@ export interface AutoformContext {
   }[];
 }
 
-export function buildAutoformContext(doc: UdoDocument): AutoformContext {
+export function buildAutoformContext(
+  doc: UdoDocument,
+  config?: ProjectConfig,
+): AutoformContext {
   const table = doc.table ?? defaultTable(doc.resource);
-  // The ownedBy column is server-managed and never appears in forms.
-  const owned = ownedByColumn(doc);
-  const entries = Object.entries(doc.fields).filter(([name]) => name !== owned);
+  // Server-managed columns (ownedBy, the tenant key) never appear in forms.
+  const serverManaged = serverManagedColumns(doc, config);
+  const entries = Object.entries(doc.fields).filter(([name]) => !serverManaged.has(name));
 
   const clientRules = entries.map(([name, field]) => clientRuleFor(table, name, field));
 
@@ -256,8 +260,8 @@ export function buildAutoformContext(doc: UdoDocument): AutoformContext {
 }
 
 /** Renders `generated.ts` (machine-owned, regenerated every run). */
-export function renderAutoformGenerated(doc: UdoDocument): string {
-  const ctx = buildAutoformContext(doc);
+export function renderAutoformGenerated(doc: UdoDocument, config?: ProjectConfig): string {
+  const ctx = buildAutoformContext(doc, config);
   const validationName = `${ctx.resourceCamel}Validation`;
 
   const rulesBody = ctx.clientRules
@@ -291,8 +295,8 @@ export type ${ctx.resource}FormData = Record<string, unknown>;
 }
 
 /** Renders `autoform-config.ts` (scaffold-once; write only if absent). */
-export function renderAutoformConfig(doc: UdoDocument): string {
-  const ctx = buildAutoformContext(doc);
+export function renderAutoformConfig(doc: UdoDocument, config?: ProjectConfig): string {
+  const ctx = buildAutoformContext(doc, config);
   const validationName = `${ctx.resourceCamel}Validation`;
   const rulesName = `${ctx.resourceCamel}Rules`;
 
@@ -395,8 +399,8 @@ function fieldJsx(f: AutoformContext['fields'][number]): string {
  * makes the autoform-config actually render. Autoform wires each named child to
  * React Hook Form and applies the generated rules, then POSTs to the endpoint.
  */
-export function renderAutoformForm(doc: UdoDocument): string {
-  const ctx = buildAutoformContext(doc);
+export function renderAutoformForm(doc: UdoDocument, config?: ProjectConfig): string {
+  const ctx = buildAutoformContext(doc, config);
   const componentName = `${ctx.resource}Form`;
   const fieldsJsx = ctx.fields.map(fieldJsx).join('\n');
 

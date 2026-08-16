@@ -96,6 +96,11 @@
       ],
       "default": "auto"
     },
+    "writes": {
+      "description": "Which write endpoints the generated resource offers. 'open' is full CRUD. 'readonly' registers index/show only. 'custom' registers index/show only and leaves every write to the scaffolded extension controller.",
+      "enum": ["open", "readonly", "custom"],
+      "default": "open"
+    },
     "nav": {
       "type": "object",
       "description": "Optional sidebar entry. If omitted, the resource isn't auto-added to nav.",

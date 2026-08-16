@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { Eta } from 'eta';
 import type { UdoDocument, UdoField, PrimitiveType } from '../types.js';
 import { defaultTable } from '../utils/naming.js';
-import { ownedByColumn } from '../utils/doc.js';
+import { ownedByColumn, writesPolicy } from '../utils/doc.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const templateDir = resolve(here, '..', '..', 'templates');
@@ -177,6 +177,8 @@ export interface TsModuleContext {
   appends: { name: string; shapeType: string }[];
   fieldsMetadata: { name: string; meta: string }[];
   timestamps: boolean;
+  /** False for `writes: "readonly"`: no create/update schemas or types. */
+  emitWriteSchemas: boolean;
 }
 
 function fieldMetadataExpr(field: UdoField): string {
@@ -233,6 +235,7 @@ export function buildTsModuleContext(doc: UdoDocument): TsModuleContext {
     appends,
     fieldsMetadata,
     timestamps: doc.timestamps ?? true,
+    emitWriteSchemas: writesPolicy(doc) !== 'readonly',
   };
 }
 

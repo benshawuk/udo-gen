@@ -119,6 +119,24 @@ describe('parseUdoFile with .pudo.php', () => {
     });
   });
 
+  conditional('omits writes when it is left at the default', () => {
+    const path = tmpPudo(`<?php
+use Pudo\\Blueprint;
+use Pudo\\Resource;
+
+class Widget extends Resource
+{
+    public function fields(Blueprint $table): void
+    {
+        $table->string('name');
+    }
+}
+`);
+    const result = parseUdoFile(path);
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.document).not.toHaveProperty('writes');
+  });
+
   conditional('serializes transformer / request / factory opt-outs', () => {
     const path = tmpPudo(`<?php
 use Pudo\\Blueprint;
@@ -254,6 +272,7 @@ class Everything extends Resource
     protected string $transformer = 'custom';
     protected string $request = 'custom';
     protected string|false $factory = false;
+    protected string $writes = 'readonly';
     protected ?array $nav = ['section' => 'Admin', 'icon' => 'boxes', 'order' => 5];
     protected array $appends = [
         'is_ready' => 'boolean',
@@ -356,6 +375,8 @@ class Everything extends Resource
     for (const prop of Object.keys(schema.properties.nav.properties)) {
       expect(doc.nav, `nav.${prop} not expressible from PUDO`).toHaveProperty(prop);
     }
+
+    expect(doc.writes).toBe('readonly');
 
     // Spot-check the two serialization-control additions round-trip correctly.
     expect(doc.fields.secret).toMatchObject({ hidden: true, cast: 'encrypted' });

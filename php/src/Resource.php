@@ -46,6 +46,13 @@ abstract class Resource
     /** 'auto' emits a factory; false skips it. */
     protected string|false $factory = 'auto';
 
+    /**
+     * Which write endpoints the generated resource offers:
+     * 'open' (full CRUD), 'readonly' (index/show), or 'custom' (index/show,
+     * with every write written by hand in the extension controller).
+     */
+    protected string $writes = 'open';
+
     /** Sidebar hint: ['section' => ..., 'icon' => ..., 'order' => ...]. */
     protected ?array $nav = null;
 
@@ -113,6 +120,7 @@ abstract class Resource
         if ($this->transformer !== 'auto') $doc['transformer'] = $this->transformer;
         if ($this->request !== 'auto') $doc['request'] = $this->request;
         if ($this->factory !== 'auto') $doc['factory'] = false;
+        if ($this->writes !== 'open') $doc['writes'] = $this->writes;
         if ($this->nav !== null) $doc['nav'] = $this->nav;
 
         $fields = $blueprint->fieldsToArray();

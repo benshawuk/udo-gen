@@ -5,11 +5,11 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Generated;
 
 use App\Http\Controllers\Controller;
-use App\Http\Requests\<%= it.resource %>Request;
-use App\Http\Resources\<%= it.resource %>Resource;
+<% if (it.emitWrites) { %>use App\Http\Requests\<%= it.resource %>Request;
+<% } %>use App\Http\Resources\<%= it.resource %>Resource;
 use App\Models\<%= it.resource %>;
-use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+<% if (it.emitWrites) { %>use Illuminate\Http\JsonResponse;
+<% } %>use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
 /**
  * DO NOT EDIT.
@@ -20,7 +20,11 @@ use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
  * To add custom endpoints or change CRUD behavior, edit
  * App\Http\Controllers\<%= it.resource %>Controller (the extension class
  * that extends this one).
- */
+<% if (!it.emitWrites) { %> *
+ * The UDO declares `writes: "<%= it.writes %>"`, so no store, update or
+ * destroy is generated and only index and show are routed<% if (it.writes === 'custom') { %>. Write endpoints
+ * belong in the extension class, which registers its own routes<% } %>.
+<% } %> */
 abstract class <%= it.resource %>ControllerBase extends Controller
 {
     public function index(): AnonymousResourceCollection
@@ -33,7 +37,7 @@ abstract class <%= it.resource %>ControllerBase extends Controller
         return <%= it.resource %>Resource::collection($query->paginate(<%= it.pageSize %>));
     }
 
-    public function store(<%= it.resource %>Request $request): JsonResponse
+<% if (it.emitWrites) { %>    public function store(<%= it.resource %>Request $request): JsonResponse
     {
 <% if (it.ownedBy) { %>        $data = $request->validated();
         $data['<%= it.ownedBy %>'] = auth()->id();
@@ -47,14 +51,14 @@ abstract class <%= it.resource %>ControllerBase extends Controller
             ->setStatusCode(201);
     }
 
-    public function show(<%= it.resource %> $<%= it.modelVar %>): <%= it.resource %>Resource
+<% } %>    public function show(<%= it.resource %> $<%= it.modelVar %>): <%= it.resource %>Resource
     {
 <% if (it.ownedBy) { %>        $this->authorizeOwnership($<%= it.modelVar %>);
 
 <% } %><% if (it.eagerLoad.length > 0) { %>        $<%= it.modelVar %>->load([<%= it.eagerLoad.map(function (r) { return "'" + r + "'"; }).join(', ') %>]);
 <% } %>        return new <%= it.resource %>Resource($<%= it.modelVar %>);
     }
-
+<% if (it.emitWrites) { %>
     public function update(<%= it.resource %>Request $request, <%= it.resource %> $<%= it.modelVar %>): <%= it.resource %>Resource
     {
 <% if (it.ownedBy) { %>        $this->authorizeOwnership($<%= it.modelVar %>);
@@ -72,7 +76,7 @@ abstract class <%= it.resource %>ControllerBase extends Controller
 
         return response()->json(['message' => '<%= it.resource %> deleted.']);
     }
-<% if (it.ownedBy) { %>
+<% } %><% if (it.ownedBy) { %>
     /**
      * 404 (not 403) for rows the caller does not own, so foreign ids are
      * indistinguishable from missing ones.

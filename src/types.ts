@@ -45,6 +45,15 @@ export type ControllerConfig =
       ownedBy?: string;
     };
 
+/**
+ * Which write endpoints the generated resource offers.
+ *  - 'open'     (default): full CRUD - index, show, store, update, destroy.
+ *  - 'readonly': index + show only. Nothing writes through the generated stack.
+ *  - 'custom':   index + show only, and the writes live in the scaffolded
+ *                extension controller under whatever URLs it registers.
+ */
+export type WritesPolicy = 'open' | 'readonly' | 'custom';
+
 export interface UdoField {
   type: PrimitiveType;
   format?: string;
@@ -142,6 +151,8 @@ export interface UdoDocument {
   transformer?: 'auto' | 'custom';
   request?: 'auto' | 'custom';
   factory?: 'auto' | false;
+  /** Which write endpoints the generated resource offers. Default 'open'. */
+  writes?: WritesPolicy;
   nav?: UdoNav;
   fields: Record<string, UdoField>;
   relationships?: Record<string, UdoRelationship>;

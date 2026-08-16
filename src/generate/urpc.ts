@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { Eta } from 'eta';
 import type { UdoDocument } from '../types.js';
 import { pascalToCamel } from '../utils/naming.js';
+import { writesPolicy } from '../utils/doc.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const templateDir = resolve(here, '..', '..', 'templates');
@@ -27,9 +28,13 @@ export async function renderUrpcRuntime(): Promise<string> {
  * built purely from the resource's already-generated TS UDO module exports.
  */
 export async function renderUrpcResource(doc: UdoDocument): Promise<string> {
+  const writes = writesPolicy(doc);
   const rendered = await eta.renderAsync('urpc-resource', {
     resource: doc.resource,
     camel: pascalToCamel(doc.resource),
+    writes,
+    // A client must not advertise a call the server does not answer.
+    readOnly: writes !== 'open',
   });
   if (typeof rendered !== 'string') {
     throw new Error('Eta returned non-string output for urpc-resource template.');

@@ -1,0 +1,29 @@
+{
+  "$schema": "../../../schema/udo-v1.schema.json",
+  "udoVersion": 1,
+  "resource": "Ledger",
+  "table": "ledgers",
+  "writes": "readonly",
+  "controller": {
+    "mode": "auto",
+    "defaultSort": "-recorded_at",
+    "pageSize": 100
+  },
+  "fields": {
+    "reference": { "type": "string", "required": true, "max": 32, "unique": true },
+    "state": {
+      "type": "string",
+      "required": true,
+      "values": ["open", "settled", "void"],
+      "default": "open"
+    },
+    "balance": {
+      "type": "decimal",
+      "format": "currency",
+      "required": true,
+      "precision": 12,
+      "scale": 2
+    },
+    "recorded_at": { "type": "dateTime", "required": true, "index": true }
+  }
+}

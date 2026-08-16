@@ -1,14 +1,14 @@
 // AUTO-GENERATED from the <%= it.resource %> UDO by udo-gen.
 // DO NOT EDIT. Regenerate with `pnpm udo gen <%= it.resource %>`.
 
-import { z } from 'zod';
+<% if (it.emitWriteSchemas) { %>import { z } from 'zod';
 
-/** Per-field metadata for use by runtime helpers. */
+<% } %>/** Per-field metadata for use by runtime helpers. */
 export const fields = {
 <% it.fieldsMetadata.forEach(function (f) { %>  <%= f.name %>: <%= f.meta %>,
 <% }) %>} as const;
 
-/** Zod schema for create (POST). */
+<% if (it.emitWriteSchemas) { %>/** Zod schema for create (POST). */
 export const createSchema = z.object({
 <% it.fields.forEach(function (f) { %>  <%= f.name %>: <%= f.zod %>,
 <% }) %>});
@@ -21,7 +21,10 @@ export type Create = z.infer<typeof createSchema>;
 
 /** Type derived from updateSchema. */
 export type Update = z.infer<typeof updateSchema>;
-
+<% } else { %>// No create/update schemas: this resource is declared `writes: "readonly"`,
+// so the API offers index and show only and there is nothing to validate a
+// write against. Drop the declaration to get them back.
+<% } %>
 /** Full record shape returned by the API. */
 export type Shape = {
   id: number;

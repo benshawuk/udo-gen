@@ -5,10 +5,10 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Generated;
 
 use App\Http\Controllers\Controller;
-<% if (it.emitWrites) { %>use App\Http\Requests\<%= it.resource %>Request;
+<% if (it.emitWrites !== false) { %>use App\Http\Requests\<%= it.resource %>Request;
 <% } %>use App\Http\Resources\<%= it.resource %>Resource;
 use App\Models\<%= it.resource %>;
-<% if (it.emitWrites) { %>use Illuminate\Http\JsonResponse;
+<% if (it.emitWrites !== false) { %>use Illuminate\Http\JsonResponse;
 <% } %>use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
 /**
@@ -20,7 +20,7 @@ use App\Models\<%= it.resource %>;
  * To add custom endpoints or change CRUD behavior, edit
  * App\Http\Controllers\<%= it.resource %>Controller (the extension class
  * that extends this one).
-<% if (!it.emitWrites) { %> *
+<% if (it.emitWrites === false) { %> *
  * The UDO declares `writes: "<%= it.writes %>"`, so no store, update or
  * destroy is generated and only index and show are routed<% if (it.writes === 'custom') { %>. Write endpoints
  * belong in the extension class, which registers its own routes<% } %>.
@@ -37,7 +37,7 @@ abstract class <%= it.resource %>ControllerBase extends Controller
         return <%= it.resource %>Resource::collection($query->paginate(<%= it.pageSize %>));
     }
 
-<% if (it.emitWrites) { %>    public function store(<%= it.resource %>Request $request): JsonResponse
+<% if (it.emitWrites !== false) { %>    public function store(<%= it.resource %>Request $request): JsonResponse
     {
 <% if (it.ownedBy) { %>        $data = $request->validated();
         $data['<%= it.ownedBy %>'] = auth()->id();
@@ -58,7 +58,7 @@ abstract class <%= it.resource %>ControllerBase extends Controller
 <% } %><% if (it.eagerLoad.length > 0) { %>        $<%= it.modelVar %>->load([<%= it.eagerLoad.map(function (r) { return "'" + r + "'"; }).join(', ') %>]);
 <% } %>        return new <%= it.resource %>Resource($<%= it.modelVar %>);
     }
-<% if (it.emitWrites) { %>
+<% if (it.emitWrites !== false) { %>
     public function update(<%= it.resource %>Request $request, <%= it.resource %> $<%= it.modelVar %>): <%= it.resource %>Resource
     {
 <% if (it.ownedBy) { %>        $this->authorizeOwnership($<%= it.modelVar %>);

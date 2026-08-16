@@ -1,14 +1,14 @@
 // AUTO-GENERATED from the <%= it.resource %> UDO by udo-gen.
 // DO NOT EDIT. Regenerate with `pnpm udo gen <%= it.resource %>`.
 
-<% if (it.emitWriteSchemas) { %>import { z } from 'zod';
+<% if (it.emitWriteSchemas !== false) { %>import { z } from 'zod';
 
 <% } %>/** Per-field metadata for use by runtime helpers. */
 export const fields = {
 <% it.fieldsMetadata.forEach(function (f) { %>  <%= f.name %>: <%= f.meta %>,
 <% }) %>} as const;
 
-<% if (it.emitWriteSchemas) { %>/** Zod schema for create (POST). */
+<% if (it.emitWriteSchemas !== false) { %>/** Zod schema for create (POST). */
 export const createSchema = z.object({
 <% it.fields.forEach(function (f) { %>  <%= f.name %>: <%= f.zod %>,
 <% }) %>});

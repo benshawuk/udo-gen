@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as ts from 'typescript';
+import { Eta } from 'eta';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -109,6 +110,47 @@ function ledger(overrides: Partial<UdoDocument> = {}): UdoDocument {
     ...overrides,
   };
 }
+
+describe('write-policy templates fail towards full CRUD', () => {
+  // The templates are read at run time while the generator is compiled ahead of
+  // it, so a stale build can hand a template a context with no policy flag at
+  // all. Absent must mean "full CRUD", never "quietly drop the writes".
+  const eta = new Eta({
+    views: resolve(projectRoot, 'templates'),
+    autoEscape: false,
+    autoTrim: false,
+  });
+
+  it('controller base emits the writes when emitWrites is missing', async () => {
+    const php = await eta.renderAsync('controller-base', {
+      resource: 'Widget',
+      modelVar: 'widget',
+      eagerLoad: [],
+      defaultSortColumn: null,
+      defaultSortDirection: 'asc',
+      pageSize: 25,
+      ownedBy: null,
+    });
+    expect(php).toContain('public function store(');
+    expect(php).toContain('public function destroy(');
+  });
+
+  it('ts module emits the schemas when emitWriteSchemas is missing', async () => {
+    const module = await eta.renderAsync('ts-module', {
+      resource: 'Widget',
+      table: 'widgets',
+      endpoint: '/api/widgets',
+      queryKey: 'widgets',
+      labelKey: 'widgets',
+      fields: [{ name: 'name', zod: 'z.string()', shapeType: 'string', isRequired: true }],
+      shapeFields: [{ name: 'name', shapeType: 'string' }],
+      appends: [],
+      fieldsMetadata: [{ name: 'name', meta: "{ type: 'string' }" }],
+      timestamps: true,
+    });
+    expect(module).toContain('export const createSchema');
+  });
+});
 
 describe('writes policy defaults', () => {
   it('defaults to open, so an existing UDO is untouched', () => {

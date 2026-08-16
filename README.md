@@ -85,6 +85,122 @@ udo migrate  udo/Product.udo.json     # diff vs snapshot, emit an additive ALTER
 `udo gen` is idempotent: scaffold-once files are preserved and migrations are never
 duplicated.
 
+Two flags control that idempotence, and they are deliberately different things:
+
+| Flag | Re-emits | Touches your code |
+| --- | --- | --- |
+| `--force` | every generated-tier file, **including** the create migration and the snapshot | never |
+| `--force-scaffold` | the scaffold-once files too (`Model.php`, `Controller.php`, the page, the lang file) | **yes - overwrites hand-written code** |
+
+Use `--force` after changing a template or upgrading udo-gen: it re-emits the
+create migration over the same filename, so the migration keeps its place in the
+run order (re-run it only if it has not been applied yet). Reach for
+`--force-scaffold` only when you genuinely want a fresh scaffold.
+
+---
+
+## Project config (`udo/config.json`)
+
+Facts that are true of every resource in a project live next to the UDO files, in
+`udo/config.json`. It is optional - a project without one behaves exactly as
+udo-gen always has.
+
+```jsonc
+{
+  "$schema": "../node_modules/udo-gen/schema/udo-config.schema.json",
+
+  // Every generated apiResource line is maintained inside ONE block wrapped in
+  // this middleware. Without this key, lines are appended at the end of
+  // routes/api.php, outside every group, and `udo gen` warns that they are.
+  "routes": { "middleware": ["auth:sanctum"] },
+
+  // Multi-tenancy. A resource is tenant-scoped when it declares this column.
+  "tenant": {
+    "key": "organisation_id",
+    "trait": "App\\Models\\Concerns\\BelongsToOrganisation"
+  }
+}
+```
+
+### Routes: one guarded block
+
+With `routes.middleware` declared, `udo gen` maintains a single sentinel-delimited
+block and puts every new resource inside it:
+
+```php
+// >>> udo-gen:routes
+//
+// Managed block: `udo gen` maintains the apiResource lines below, inside the
+// middleware declared in udo/config.json. ...
+Route::middleware(['auth:sanctum'])->group(function () {
+    // >>> udo-gen:Product
+    Route::apiResource('products', ProductController::class);
+});
+// <<< udo-gen:routes
+```
+
+Rules the generator holds to:
+
+- A route already registered **outside** the block is left exactly where it is,
+  untouched. Projects move lines behind their own middleware and add
+  `->except(...)` and comments; silently relocating that is not the generator's
+  business. Adopt an old line by moving it inside the markers yourself - keep its
+  `// >>> udo-gen:{Resource}` sentinel, which is what stops re-injection.
+- Inside the block, udo-gen owns the text: it rewrites its own entry when the
+  resource's write policy changes.
+- `"middleware": []` is a valid declaration - you get the block with no group
+  wrapper.
+- Declaring no `routes` key at all keeps the historical append behaviour, byte for
+  byte, and prints a warning on every run.
+
+### Tenancy
+
+`tenant.key` names the column that ties a row to its tenant. It applies to every
+resource that declares a field of that name, so the tenant table itself and
+reference data opt out by construction; `"tenant": false` in a UDO opts out
+explicitly, and `"tenant": "column"` names a key without any project config.
+
+For a tenant-scoped resource, udo-gen:
+
+- drops the tenant key from `$fillable` and from the FormRequest, so a client
+  cannot post it and plant a row in another tenant (the column, its index and its
+  `belongsTo` are still generated, and it stays readable in the API Resource and
+  the TS `Shape`);
+- applies `tenant.trait` to the generated model base, so the global scope and the
+  fill-on-create behaviour arrive without anyone remembering to add them;
+- validates parent keys **through the parent model** rather than its table:
+
+```php
+'request_case_id' => [$isUpdate ? 'sometimes' : 'required', 'integer',
+    $this->existsInTenant(\App\Models\RequestCase::class)],
+```
+
+A bare `exists:request_cases,id` queries the table and knows nothing about
+tenants, so it accepts another tenant's parent. The generated closure runs
+`RequestCase::query()->whereKey($value)->exists()`, which applies every global
+scope the model declares. **What it does not guarantee:** it is only as strong as
+the model's own scopes - with no tenant context (console, queue, a deliberately
+unscoped path) it degrades to an ordinary existence check, it also excludes
+soft-deleted parents, and it is not a database constraint. The trait owns
+tenancy; udo-gen only stops generating code that undermines it.
+
+### Write policy
+
+`writes` is a per-resource fact, for pipeline-owned resources whose state must not
+be POSTed into existence:
+
+| `writes` | Routes | Generated controller | TS module | URPC client |
+| --- | --- | --- | --- | --- |
+| `"open"` (default) | full apiResource | index/show/store/update/destroy | schemas + types | full CRUD |
+| `"readonly"` | `->only(['index', 'show'])` | index/show | no create/update schemas | `list`/`get` only |
+| `"custom"` | `->only(['index', 'show'])` | index/show | schemas kept | `list`/`get` only |
+
+The FormRequest is generated either way, so bespoke endpoints in the extension
+controller can reuse it. `readonly` means nothing writes through this resource;
+`custom` means the writes exist but are yours - written in the extension
+controller, registered under your own routes, with their own payloads. In both
+cases the generated client never advertises a call the server does not answer.
+
 ---
 
 ## A complete, annotated example
@@ -118,6 +234,14 @@ Most real UDOs are a fraction of this size; this one is a tour.
   },
   "transformer": "auto",          // "auto" | "custom" (skip the API Resource)
   "factory": "auto",              // "auto" | false (skip the factory)
+
+  // Which write endpoints the generated resource offers. Default "open".
+  // "readonly" / "custom" register index + show only - see Write policy above.
+  "writes": "open",
+
+  // Tenant key. Omit to inherit the project config's tenant.key; false opts
+  // this resource out; a string names the column outright.
+  "tenant": false,
 
   // Sidebar/navigation hint consumed by the React scaffold.
   "nav": { "section": "Content", "icon": "newspaper", "order": 20 },
@@ -274,7 +398,7 @@ below; a different target stack would supply its own equivalent set:
 | factory                | `database/factories/ArticleFactory.php`                    | regen (unless `false`)  |
 | controller-base        | `app/Http/Controllers/Generated/ArticleControllerBase.php` | regen (unless `custom`) |
 | controller-extension   | `app/Http/Controllers/ArticleController.php`               | scaffold-once   |
-| routes                 | `routes/api.php` (apiResource line injected)              | patched         |
+| routes                 | `routes/api.php` (apiResource line in the managed block)  | patched         |
 | lang-starter           | `lang/en/articles.php`                                     | scaffold-once   |
 | ts-module              | `resources/js/udo/Article.ts` (types + Zod + endpoint)    | regenerated     |
 | manifest               | `resources/js/udo/index.ts`                               | regenerated     |
@@ -305,6 +429,8 @@ class Product extends Resource
 {
     protected ?string $table = 'products';   // optional; defaults to snake_case plural
     protected bool $softDeletes = true;
+    protected string $writes = 'open';       // 'open' | 'readonly' | 'custom'
+    // protected string|false|null $tenant = false;   // opt out of the project tenant key
 
     public function fields(Blueprint $table): void
     {
@@ -360,16 +486,16 @@ the class body is a declaration, not a place for logic.
 The full vocabulary maps 1:1 onto the JSONC syntax:
 
 - Document knobs are properties: `$resource` (defaults to the class name), `$table`,
-  `$timestamps`, `$softDeletes`, `$transformer`, `$request`, `$factory`, `$nav`, and
-  `$appends` (computed accessors: `['has_password' => 'boolean', 'display_name' =>
-  ['type' => 'string', 'nullable' => true]]` — the accessor bodies live in your model
+  `$timestamps`, `$softDeletes`, `$transformer`, `$request`, `$factory`, `$tenant`,
+  `$writes`, `$nav`, and `$appends` (computed accessors: `['has_password' => 'boolean', 'display_name' =>
+  ['type' => 'string', 'nullable' => true]]` - the accessor bodies live in your model
   extension; the declared type flows to the API Resource and the frontend Shape).
 - One `Blueprint` method per primitive type (`string`, `text`, `decimal`,
   `foreignId`, ...) plus the `enum($name, [...])` convenience. Field modifiers mirror
   the JSON properties: `required()`, `nullable()`, `unique()`, `index()`,
   `default()`, `max()`, `min()`, `length()`, `precision()`, `scale()`, `values()`,
   `references()`, `onDelete()` (or `cascadeOnDelete()` etc.), `displayField()`,
-  `label()`, `hidden()` (kept out of API output and the read Shape, still writable —
+  `label()`, `hidden()` (kept out of API output and the read Shape, still writable,
   for secrets), `cast()` (override the inferred Eloquent cast, e.g. `'hashed'`,
   `'encrypted'`), `rules()`, `skipRules()`, `widget()`, `help()`, `placeholder()`,
   `displayFormat()`.
@@ -415,6 +541,12 @@ json  uuid  foreignId  binary
 `email`, `url`, `slug`, `uuid`, `ipAddress`, `password`, `phone`, `currency`,
 `percent`, `richText`, `markdown`, `color`.
 
+### Document properties
+
+`udoVersion` (required), `resource` (required), `fields` (required), `table`,
+`timestamps`, `softDeletes`, `indexes`, `controller`, `transformer`, `request`,
+`factory`, `tenant`, `writes`, `nav`, `relationships`, `appends`, `views`.
+
 ### Field properties
 
 `type` (required), `format`, `required`, `nullable`, `unique`, `index`, `default`,
@@ -434,7 +566,8 @@ see [`skills/udo-author/SKILL.md`](skills/udo-author/SKILL.md).
 
 ```
 src/         TypeScript source for the CLI and generators
-schema/      JSON Schema for the UDO format (udo-v1.schema.json)
+schema/      JSON Schema for the UDO format (udo-v1.schema.json) and the
+             project config (udo-config.schema.json)
 php/         PUDO runtime (Pudo\* classes) + evaluator for .pudo.php files
 templates/   Eta templates, one per artifact
 examples/    Worked example UDOs (both .udo.json and .pudo.php)

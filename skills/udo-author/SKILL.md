@@ -43,6 +43,7 @@ authoring for a user, match whichever format their project already uses.
 <laravel-root>/
   udo/
     Product.udo.json              ← source of truth (JSONC, or Product.pudo.php)
+    config.json                   ← optional project facts (route middleware, tenancy)
     .snapshots/
       Product.snapshot.json       ← managed by udo-gen, do not edit
   app/
@@ -85,6 +86,8 @@ UDO file naming: `{PascalCaseResource}.udo.json`. PascalCase. Always `.udo.json`
   "controller": "auto",             // "auto" | "custom" | { mode: "auto", ...knobs }
   "transformer": "auto",            // "auto" | "custom"
   "factory": "auto",                // "auto" | false
+  "writes": "open",                 // "open" | "readonly" | "custom"
+  "tenant": false,                  // omit to inherit the project tenant key
 
   "fields": {
     // field declarations — one entry per column
@@ -292,6 +295,71 @@ Setting `controller: "custom"` opts out of:
 
 You'll need to write the controller and add routes manually. Use this for resources that aren't really CRUD (auth flows, webhooks, async-only operations).
 
+## Write policy
+
+Some resources are owned by a pipeline or a state machine: rows are created and
+moved by application code, and a raw `POST`/`PATCH` of their columns would let a
+client skip the gate. Declare that as a fact:
+
+```jsonc
+"writes": "open"       // default: full CRUD
+"writes": "readonly"   // index + show only; nothing writes through this resource
+"writes": "custom"     // index + show only; the writes are yours, in the extension
+```
+
+For `readonly` and `custom` the generator:
+
+- registers `->only(['index', 'show'])` in the routes block;
+- emits no `store`/`update`/`destroy` on the controller base, so there is nothing
+  to reach even if a route is added by hand;
+- emits a URPC client with `list`/`get` only, so the frontend cannot call an
+  endpoint that would answer 405;
+- still emits the FormRequest, which your custom endpoints can reuse.
+
+`readonly` additionally drops `createSchema`/`updateSchema`/`Create`/`Update` from
+the TS module - nothing writes, so there is nothing to validate. `custom` keeps
+them, because your own endpoints usually take the same field shape.
+
+Custom endpoints themselves are never UDO facts: write them in
+`App\Http\Controllers\{Resource}Controller` and register their routes by hand,
+outside udo-gen's managed block.
+
+## Multi-tenancy
+
+If the project declares a tenant key in `udo/config.json`:
+
+```jsonc
+{
+  "routes": { "middleware": ["auth:sanctum"] },
+  "tenant": {
+    "key": "organisation_id",
+    "trait": "App\\Models\\Concerns\\BelongsToOrganisation"
+  }
+}
+```
+
+then **declaring the column is all a UDO has to do**. Any resource with an
+`organisation_id` field is tenant-scoped, which makes the generator:
+
+- leave the tenant key out of `$fillable` and out of the FormRequest (it is filled
+  from the current tenant, never from the request body);
+- apply the configured trait to the generated model base;
+- validate parent foreign keys through the parent model
+  (`$this->existsInTenant(\App\Models\RequestCase::class)`) instead of a
+  tenant-blind `exists:` rule.
+
+Rules for authoring:
+
+- Declare the tenant key like any other FK: `"organisation_id": { "type":
+  "foreignId", "references": "organisations.id", "onDelete": "cascade" }`.
+- Do **not** add `validation.backend: ["exists:..."]` for parent keys on a
+  tenant-scoped resource - the generator already emits the scoped check, and a
+  bare `exists:` rule would re-open the hole.
+- The tenant table itself and shared reference data simply have no such column, so
+  they need no opt-out. Use `"tenant": false` only where the column exists but is
+  not a tenancy key.
+- `"tenant": "column"` names a key in a project with no config.
+
 ## Views block (optional)
 
 Only declare `views` when overriding the default "show all fields, declared order" behavior.
@@ -468,7 +536,7 @@ When you author a valid UDO and the user runs `udo gen <path>`, these are produc
 - `database/factories/{Resource}Factory.php` (unless `factory: false`)
 - `resources/js/udo/{Resource}.ts` (Zod schemas + Shape/Create/Update types + endpoint + queryKey)
 - `resources/js/udo/index.ts` (manifest)
-- `routes/api.php` (apiResource line injected, unless `controller: "custom"`)
+- `routes/api.php` (apiResource line in udo-gen's managed block, unless `controller: "custom"`)
 
 These are scaffold-once — created on first gen, NEVER overwritten. Edit them freely:
 
@@ -494,4 +562,15 @@ udo migrate udo/{Resource}.udo.json   # emits additive ALTER migration
 php artisan migrate
 ```
 
-Type/constraint changes are flagged for manual review with `// TODO` comments in the ALTER migration. Field renames are out of scope — drop the old, add the new, and migrate the data via a data migration written by hand.
+Type/constraint changes are flagged for manual review with `// TODO` comments in the ALTER migration. Field renames are out of scope - drop the old, add the new, and migrate the data via a data migration written by hand.
+
+After a udo-gen upgrade or a template fix, re-emit the generated tier:
+
+```bash
+udo gen udo/{Resource}.udo.json --force
+```
+
+`--force` rewrites every generated file, including the create migration (in place,
+keeping its filename) and the snapshot. It never touches scaffold-once files.
+`--force-scaffold` is the one that overwrites hand-written extensions - only
+suggest it when the user asks for a fresh scaffold and knows their edits go.

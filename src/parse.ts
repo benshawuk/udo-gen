@@ -167,7 +167,11 @@ function validateDocument(absolute: string, document: unknown): ParseResult {
       ok: false,
       filePath: absolute,
       stage: 'schema',
-      errors: (validate.errors ?? []).map(formatAjvError),
+      errors: (validate.errors ?? [])
+        .filter((error) => error.keyword !== 'oneOf' || !(validate.errors ?? []).some(
+          (detail) => detail !== error && detail.instancePath.startsWith(error.instancePath),
+        ))
+        .map(formatAjvError),
     };
   }
 

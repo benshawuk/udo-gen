@@ -99,8 +99,9 @@ function baseZodExpression(field: UdoField): string {
 
   if (field.type === 'boolean') return 'z.boolean()';
 
-  if (field.type === 'date' || field.type === 'dateTime' || field.type === 'timestamp') {
-    return "z.string().datetime({ offset: true }).or(z.string().date())";
+  if (field.type === 'date') return 'z.string().date()';
+  if (field.type === 'dateTime' || field.type === 'timestamp') {
+    return 'z.string().datetime({ offset: true })';
   }
 
   if (field.type === 'time') return "z.string().regex(/^\\d{2}:\\d{2}(:\\d{2})?$/)";
@@ -138,12 +139,11 @@ function tsType(field: UdoField): string {
     base = 'number';
   } else if (field.type === 'boolean') {
     base = 'boolean';
-  } else if (
-    field.type === 'date' ||
-    field.type === 'dateTime' ||
-    field.type === 'timestamp' ||
-    field.type === 'time'
-  ) {
+  } else if (field.type === 'date') {
+    base = 'DayString';
+  } else if (field.type === 'dateTime' || field.type === 'timestamp') {
+    base = 'InstantString';
+  } else if (field.type === 'time') {
     base = 'string';
   } else if (field.type === 'json') {
     base = 'unknown';

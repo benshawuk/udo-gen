@@ -6,6 +6,8 @@ import type { z } from 'zod';
 
 export interface UrpcTransport {
   get<T>(url: string, params?: Record<string, unknown>): Promise<T>;
+  /** Return the complete Laravel paginator envelope, without unwrapping data. */
+  getPage?<T>(url: string, params?: Record<string, unknown>): Promise<T>;
   post<T>(url: string, body: unknown): Promise<T>;
   patch<T>(url: string, body: unknown): Promise<T>;
   del<T>(url: string): Promise<T>;
@@ -70,10 +72,31 @@ export interface UrpcResource<Shape, Create, Update> {
   readonly endpoint: string;
   readonly queryKey: readonly string[];
   list(params?: Record<string, unknown>): Promise<Shape[]>;
+  listPage(params?: Record<string, unknown>): Promise<UrpcPage<Shape>>;
+  listAll(params?: Record<string, unknown>): Promise<Shape[]>;
   get(id: number | string): Promise<Shape>;
   create(input: Create): Promise<Shape>;
   update(id: number | string, input: Update): Promise<Shape>;
   remove(id: number | string): Promise<void>;
+}
+
+export interface UrpcPage<Shape> {
+  data: Shape[];
+  meta: { current_page: number; last_page: number; total: number; per_page: number };
+  links?: Record<string, unknown>;
+}
+
+function requirePage<Shape>(value: unknown): UrpcPage<Shape> {
+  if (!value || typeof value !== 'object') throw new Error('URPC expected a paginator response');
+  const page = value as Partial<UrpcPage<Shape>>;
+  const meta = page.meta;
+  if (!Array.isArray(page.data) || !meta || !Number.isInteger(meta.current_page) ||
+      !Number.isInteger(meta.last_page) || !Number.isInteger(meta.total) ||
+      !Number.isInteger(meta.per_page) || meta.current_page! < 1 ||
+      meta.last_page! < 1 || meta.current_page! > meta.last_page!) {
+    throw new Error('URPC expected Laravel pagination metadata; configure getPage to preserve the response envelope');
+  }
+  return page as UrpcPage<Shape>;
 }
 
 /**
@@ -88,6 +111,18 @@ export function defineResource<Shape, Create, Update>(
     endpoint,
     queryKey,
     list: (params) => transport.get<Shape[]>(endpoint, params),
+    listPage: async (params) => requirePage<Shape>(await (transport.getPage ?? transport.get)<unknown>(endpoint, params)),
+    listAll: async (params) => {
+      const records: Shape[] = [];
+      let pageNumber = 1;
+      for (;;) {
+        const page = requirePage<Shape>(await (transport.getPage ?? transport.get)<unknown>(endpoint, { ...params, page: pageNumber }));
+        if (page.meta.current_page !== pageNumber) throw new Error(`URPC expected page ${pageNumber}, received ${page.meta.current_page}`);
+        records.push(...page.data);
+        if (pageNumber >= page.meta.last_page) return records;
+        pageNumber++;
+      }
+    },
     get: (id) => transport.get<Shape>(`${endpoint}/${id}`),
     create: (input) =>
       transport.post<Shape>(endpoint, createSchema ? createSchema.parse(input) : input),

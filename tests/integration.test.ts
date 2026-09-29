@@ -77,6 +77,9 @@ describe('integration: planAndGenerate', () => {
 
     const scaffoldAction = plan2.find((p) => p.artifact === 'model-extension');
     expect(scaffoldAction?.kind).toBe('SKIP-EXISTS');
+    expect(plan2.find((p) => p.artifact === 'model-base')?.kind).toBe('SKIP-UNCHANGED');
+    expect(plan2.find((p) => p.artifact === 'manifest')?.kind).toBe('SKIP-UNCHANGED');
+    expect(plan2.find((p) => p.artifact === 'urpc-manifest')?.kind).toBe('SKIP-UNCHANGED');
 
     const migrationAction = plan2.find((p) => p.artifact === 'migration');
     expect(migrationAction?.kind).toBe('SKIP-MIGRATION-PRESENT');
@@ -94,6 +97,17 @@ describe('integration: planAndGenerate', () => {
 
     expect(existsSync(join(out, 'app/Models/Product.php'))).toBe(false);
     expect(existsSync(join(out, 'database/migrations'))).toBe(false);
+    expect(existsSync(join(out, 'udo/.snapshots/Product.snapshot.json'))).toBe(false);
+  });
+
+  it('can omit the React page scaffold without changing the default target', async () => {
+    const parsed = parseUdoFile(join(examplesDir, 'Product.udo.json'));
+    if (!parsed.ok) return;
+    const out = tmpRoot();
+    const plan = await planAndGenerate(parsed.document, { out, reactPage: false });
+    expect(plan.some((action) => action.artifact === 'react-page')).toBe(false);
+    expect(plan.some((action) => action.artifact === 'resource-page-runtime')).toBe(false);
+    expect(existsSync(join(out, 'resources/js/udo/Product.ts'))).toBe(true);
   });
 
   it('target=autoform emits validation files and no react-page/runtime', async () => {
@@ -146,8 +160,8 @@ describe('integration: planAndGenerate', () => {
     expect(readdirSync(migrationsDir)).toEqual([migrationName]);
     expect(readFileSync(migrationPath, 'utf8')).toContain('Schema::create');
 
-    // The snapshot is refreshed alongside it.
-    expect(plan.find((p) => p.artifact === 'snapshot')?.kind).toBe('WRITE');
+    // Identical snapshot contents are preserved without rewriting the file.
+    expect(plan.find((p) => p.artifact === 'snapshot')?.kind).toBe('SKIP-UNCHANGED');
 
     // Scaffold-once files are untouched by --force. That is what makes it safe.
     expect(plan.find((p) => p.artifact === 'model-extension')?.kind).toBe('SKIP-EXISTS');

@@ -93,6 +93,22 @@ describe('parseUdoFile', () => {
     if (!result.ok) expect(result.stage).toBe('schema');
   });
 
+  it('shows the specific controller limit without a redundant oneOf error', () => {
+    const path = tmpUdo(JSON.stringify({
+      udoVersion: 1,
+      resource: 'Widget',
+      fields: { name: { type: 'string' } },
+      controller: { mode: 'auto', pageSize: 201 },
+    }));
+    const result = parseUdoFile(path);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.errors.join('\n')).toContain('200');
+      expect(result.errors.join('\n')).not.toContain('oneOf');
+      expect(result.errors.join('\n')).not.toContain('must match exactly one schema');
+    }
+  });
+
   it('reports read errors when file does not exist', () => {
     const result = parseUdoFile('/nonexistent/path.udo.json');
     expect(result.ok).toBe(false);

@@ -166,6 +166,7 @@ program
     false,
   )
   .option('--target <target>', 'Frontend target: react (default) or autoform', 'react')
+  .option('--no-react-page', 'Skip the React page scaffold and ResourcePage runtime')
   .option(
     '--frontend-root <dir>',
     "Root dir for frontend files, relative to project root (e.g. 'frontend', 'src')",
@@ -180,6 +181,7 @@ program
         force: boolean;
         forceScaffold: boolean;
         target: string;
+        reactPage: boolean;
         frontendRoot: string;
       },
     ) => {
@@ -213,6 +215,7 @@ program
       force: options.force,
       forceScaffold: options.forceScaffold,
       target,
+      reactPage: options.reactPage,
       frontendRoot: options.frontendRoot,
       config,
     });
@@ -249,6 +252,8 @@ function labelFor(action: PlannedAction): string {
       return kleur.cyan('PATCH     ');
     case 'SKIP-EXISTS':
       return kleur.yellow('SKIP-EXIST');
+    case 'SKIP-UNCHANGED':
+      return kleur.dim('UNCHANGED ');
     case 'SKIP-OPTED-OUT':
       return kleur.dim('SKIP-OPT  ');
     case 'SKIP-MIGRATION-PRESENT':

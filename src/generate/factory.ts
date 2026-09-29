@@ -9,6 +9,15 @@ const templateDir = resolve(here, '..', '..', 'templates');
 const eta = new Eta({ views: templateDir, autoEscape: false, autoTrim: false });
 
 function fakeForField(name: string, field: UdoField): string {
+  if (field.default !== undefined) {
+    if (field.default === null) return 'null';
+    if (typeof field.default === 'boolean') return field.default ? 'true' : 'false';
+    if (typeof field.default === 'number') return String(field.default);
+    return `'${field.default.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
+  }
+
+  if (field.nullable && (field.type === 'dateTime' || field.type === 'timestamp')) return 'null';
+
   // Enum: random element from list
   if (Array.isArray(field.values) && field.values.length > 0) {
     const items = field.values

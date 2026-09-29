@@ -97,6 +97,28 @@ describe('URPC generator', () => {
     expect(out).toContain('export function configureUrpc');
     expect(out).toContain('export interface UrpcTransport');
     expect(out).toContain('createSchema ? createSchema.parse(input) : input');
+    expect(out).toContain('listPage:');
+    expect(out).toContain('listAll:');
+  });
+
+  it('collects every page and rejects an unwrapped response', async () => {
+    const source = await renderUrpcRuntime();
+    const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
+    const exports: Record<string, any> = {};
+    new Function('exports', js)(exports);
+    const calls: number[] = [];
+    exports.configureUrpc({
+      get: async () => [],
+      getPage: async (_url: string, params: { page: number }) => {
+        calls.push(params.page);
+        return { data: [params.page], meta: { current_page: params.page, last_page: 3, total: 3, per_page: 1 } };
+      },
+    });
+    const resource = exports.defineResource({ endpoint: '/api/items', queryKey: ['items'] });
+    expect(await resource.listAll()).toEqual([1, 2, 3]);
+    expect(calls).toEqual([1, 2, 3]);
+    exports.configureUrpc({ get: async () => [1] });
+    await expect(resource.listAll()).rejects.toThrow('pagination metadata');
   });
 
   it('buildUrpcManifest assembles the single urpc object from *.urpc.ts', () => {

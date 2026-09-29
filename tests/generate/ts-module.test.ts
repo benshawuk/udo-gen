@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { UdoDocument } from '../../src/types.js';
 import { buildTsModuleContext, renderTsModule } from '../../src/generate/ts-module.js';
+import { z } from 'zod';
 
 const sample: UdoDocument = {
   udoVersion: 1,
@@ -73,6 +74,28 @@ describe('buildTsModuleContext', () => {
     const ctx = buildTsModuleContext(sample);
     const price = ctx.fields.find((f) => f.name === 'price');
     expect(price?.shapeType).toBe('string');
+  });
+
+  it('distinguishes day-only values from offset instants', () => {
+    const ctx = buildTsModuleContext({ ...sample, fields: {
+      due_on: { type: 'date', nullable: true },
+      published_at: { type: 'dateTime' },
+      recorded_at: { type: 'timestamp' },
+    } });
+    expect(ctx.fields.map((field) => field.zod)).toEqual([
+      'z.string().date().nullable().optional()',
+      'z.string().datetime({ offset: true }).optional()',
+      'z.string().datetime({ offset: true }).optional()',
+    ]);
+    expect(ctx.shapeFields.map((field) => field.shapeType)).toEqual([
+      'DayString | null', 'InstantString', 'InstantString',
+    ]);
+    const day = new Function('z', `return ${ctx.fields[0]?.zod}`)(z) as z.ZodType;
+    const instant = new Function('z', `return ${ctx.fields[1]?.zod}`)(z) as z.ZodType;
+    expect(day.safeParse('2026-09-29').success).toBe(true);
+    expect(day.safeParse('2026-09-29T12:00:00Z').success).toBe(false);
+    expect(instant.safeParse('2026-09-29').success).toBe(false);
+    expect(instant.safeParse('2026-09-29T12:00:00Z').success).toBe(true);
   });
 });
 

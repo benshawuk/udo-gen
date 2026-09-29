@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import type { ProjectConfig } from '../config.js';
 import { loadProjectConfig } from '../config.js';
@@ -21,7 +21,7 @@ import {
   renderResourcePageRuntime,
   scaffoldPagePath,
 } from './react-scaffold.js';
-import { writeSnapshot } from './snapshot.js';
+import { snapshotPath } from './snapshot.js';
 import { defaultTable } from '../utils/naming.js';
 
 export type WriteMode = 'regenerate' | 'scaffold-once' | 'create-once-by-pattern';
@@ -36,6 +36,7 @@ export type FrontendTarget = 'react' | 'autoform';
 export type ActionKind =
   | 'WRITE'
   | 'SKIP-EXISTS'
+  | 'SKIP-UNCHANGED'
   | 'SKIP-OPTED-OUT'
   | 'SKIP-MIGRATION-PRESENT'
   | 'PATCH'
@@ -72,6 +73,8 @@ export interface GenOptions {
   now?: () => Date;
   /** Frontend target adapter. Defaults to 'react'. */
   target?: FrontendTarget;
+  /** Emit the React page and its runtime. Defaults to true for compatibility. */
+  reactPage?: boolean;
   /**
    * Root dir (relative to the project root) where frontend files are written.
    * Defaults to 'resources/js'. Set this to match your stack's layout, e.g.
@@ -102,10 +105,12 @@ function existingMigrationForTable(migrationsDir: string, table: string): string
   return match ? join(migrationsDir, match) : null;
 }
 
-function writeIfNeeded(path: string, contents: string, dryRun: boolean) {
-  if (dryRun) return;
+function writeIfNeeded(path: string, contents: string, dryRun: boolean): boolean {
+  if (existsSync(path) && readFileSync(path, 'utf8') === contents) return false;
+  if (dryRun) return true;
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, contents, 'utf8');
+  return true;
 }
 
 export async function planAndGenerate(
@@ -164,10 +169,10 @@ export async function planAndGenerate(
       const path =
         existing ?? join(migrationsDir, `${migrationTimestamp(now)}_create_${table}_table.php`);
       const contents = await renderMigration(doc);
-      writeIfNeeded(path, contents, dryRun);
+      const changed = writeIfNeeded(path, contents, dryRun);
       plan.push({
         artifact: 'migration',
-        kind: 'WRITE',
+        kind: changed ? 'WRITE' : 'SKIP-UNCHANGED',
         path,
         contents,
         reason: existing
@@ -176,10 +181,9 @@ export async function planAndGenerate(
       });
 
       // Snapshot the UDO so future `udo migrate` calls can diff against it.
-      if (!dryRun) {
-        const snapPath = writeSnapshot(root, doc);
-        plan.push({ artifact: 'snapshot', kind: 'WRITE', path: snapPath });
-      }
+      const snapPath = snapshotPath(root, resource);
+      const snapshotChanged = writeIfNeeded(snapPath, JSON.stringify(doc, null, 2) + '\n', dryRun);
+      plan.push({ artifact: 'snapshot', kind: snapshotChanged ? 'WRITE' : 'SKIP-UNCHANGED', path: snapPath });
     }
   }
 
@@ -313,7 +317,7 @@ export async function planAndGenerate(
     dryRun,
   );
 
-  if (target === 'react') {
+  if (target === 'react' && options.reactPage !== false) {
     // --- React page scaffold (per-resource, scaffold-once) ---
     {
       const { featureDir, filename } = scaffoldPagePath(doc);
@@ -379,14 +383,14 @@ export async function planAndGenerate(
 
     const manifestPath = join(udoDir, 'index.ts');
     const contents = buildManifest(udoDir);
-    writeIfNeeded(manifestPath, contents, dryRun);
-    plan.push({ artifact: 'manifest', kind: 'WRITE', path: manifestPath, contents });
+    const manifestChanged = writeIfNeeded(manifestPath, contents, dryRun);
+    plan.push({ artifact: 'manifest', kind: manifestChanged ? 'WRITE' : 'SKIP-UNCHANGED', path: manifestPath, contents });
 
     // URPC client manifest — the single `urpc` object over all *.urpc.ts.
     const urpcManifestPath = join(udoDir, 'urpc.ts');
     const urpcContents = buildUrpcManifest(udoDir);
-    writeIfNeeded(urpcManifestPath, urpcContents, dryRun);
-    plan.push({ artifact: 'urpc-manifest', kind: 'WRITE', path: urpcManifestPath, contents: urpcContents });
+    const urpcChanged = writeIfNeeded(urpcManifestPath, urpcContents, dryRun);
+    plan.push({ artifact: 'urpc-manifest', kind: urpcChanged ? 'WRITE' : 'SKIP-UNCHANGED', path: urpcManifestPath, contents: urpcContents });
   }
 
   // --- Routes injection (idempotent, opt-out aware) ---
@@ -423,8 +427,8 @@ async function emitRegen(
   contents: string,
   dryRun: boolean,
 ) {
-  writeIfNeeded(path, contents, dryRun);
-  plan.push({ artifact, kind: 'WRITE', path, contents });
+  const changed = writeIfNeeded(path, contents, dryRun);
+  plan.push({ artifact, kind: changed ? 'WRITE' : 'SKIP-UNCHANGED', path, contents });
 }
 
 async function emitScaffold(
@@ -444,6 +448,6 @@ async function emitScaffold(
     });
     return;
   }
-  writeIfNeeded(path, contents, dryRun);
-  plan.push({ artifact, kind: 'WRITE', path, contents });
+  const changed = writeIfNeeded(path, contents, dryRun);
+  plan.push({ artifact, kind: changed ? 'WRITE' : 'SKIP-UNCHANGED', path, contents });
 }

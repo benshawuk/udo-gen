@@ -25,6 +25,10 @@ export type Update = z.infer<typeof updateSchema>;
 // so the API offers index and show only and there is nothing to validate a
 // write against. Drop the declaration to get them back.
 <% } %>
+/** Date-only values use YYYY-MM-DD; instants include a time and offset. */
+export type DayString = `${number}-${number}-${number}`;
+export type InstantString = `${number}-${number}-${number}T${string}`;
+
 /** Full record shape returned by the API. */
 export type Shape = {
   id: number;

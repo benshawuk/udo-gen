@@ -2,6 +2,21 @@ import { describe, expect, it } from 'vitest';
 import { buildFactoryContext, renderFactory } from '../../src/generate/factory.js';
 
 describe('buildFactoryContext', () => {
+  it('uses explicit defaults and leaves nullable instants empty', () => {
+    const ctx = buildFactoryContext({
+      udoVersion: 1, resource: 'Task', fields: {
+        status: { type: 'string', default: "it's ready" },
+        count: { type: 'integer', default: 0 },
+        active: { type: 'boolean', default: false },
+        finished_at: { type: 'timestamp', nullable: true },
+        scheduled_at: { type: 'dateTime', nullable: true, default: '2026-09-29 12:00:00' },
+      },
+    });
+    expect(ctx.rows.map((row) => row.expression)).toEqual([
+      "'it\\'s ready'", '0', 'false', 'null', "'2026-09-29 12:00:00'",
+    ]);
+  });
+
   it('uses fake()->safeEmail() for email format', () => {
     const ctx = buildFactoryContext({
       udoVersion: 1,

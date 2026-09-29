@@ -14,7 +14,7 @@ import { endpoint, queryKey, type Shape } from './<%= it.resource %>';
  */
 export const <%= it.camel %>: Pick<
   UrpcResource<Shape, never, never>,
-  'endpoint' | 'queryKey' | 'list' | 'get'
+  'endpoint' | 'queryKey' | 'list' | 'listPage' | 'listAll' | 'get'
 > = defineResource<Shape, never, never>({
   endpoint,
   queryKey,

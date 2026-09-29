@@ -92,6 +92,11 @@ Two flags control that idempotence, and they are deliberately different things:
 | `--force` | every generated-tier file, **including** the create migration and the snapshot | never |
 | `--force-scaffold` | the scaffold-once files too (`Model.php`, `Controller.php`, the page, the lang file) | **yes - overwrites hand-written code** |
 
+Use `--no-react-page` when a React app already has its own page architecture.
+The default still emits the page and its ResourcePage runtime. Files whose
+generated contents are identical are reported as `UNCHANGED` and keep their
+modification time.
+
 Use `--force` after changing a template or upgrading udo-gen: it re-emits the
 create migration over the same filename, so the migration keeps its place in the
 run order (re-run it only if it has not been applied yet). Reach for
@@ -238,6 +243,31 @@ controller can reuse it. `readonly` means nothing writes through this resource;
 `custom` means the writes exist but are yours - written in the extension
 controller, registered under your own routes, with their own payloads. In both
 cases the generated client never advertises a call the server does not answer.
+
+### Custom controllers and relationships
+
+Set `controller: "custom"` for endpoints whose URL or payload is not flat CRUD.
+The generator then skips the controller base and extension and does not inject
+resource routes. Write the controller and routes in the app; `request: "custom"`
+and `transformer: "custom"` independently opt out of those artifacts when the
+endpoint also needs custom validation or response shape. `writes: "custom"`
+has a different role: it keeps generated read routes and the extension
+controller, while leaving write routes to the app.
+
+Nested endpoints and multipart payloads need explicit routing, authorization,
+validation, and upload rules. A UDO field list does not specify those rules, so
+they are not inferred. A many-to-many relationship also does not specify pivot
+columns, constraints, or lifecycle; create pivot migrations in the app.
+
+### Dates on the wire
+
+Generated Zod schemas accept `YYYY-MM-DD` for `date` and an offset ISO instant
+for `dateTime` and `timestamp`. Generated response shapes expose `DayString`
+and `InstantString` template literal types. Laravel's ordinary `date` cast can
+serialize a day as an instant; use an app-level date cast or transformer that
+emits a bare day string for each date field. Verify the actual PHP response,
+including resource collection and detail responses, before relying on the
+frontend type. Datetime and timestamp casts should serialize as ISO instants.
 
 ---
 

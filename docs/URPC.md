@@ -27,6 +27,8 @@ the UDO, so the API is called like local functions.**
 import { urpc } from '@/udo/urpc';
 
 const rows   = await urpc.promotion.list();          // Promise<Promotion.Shape[]>
+const page   = await urpc.promotion.listPage({ page: 2 }); // data + Laravel meta
+const all    = await urpc.promotion.listAll();        // every page
 const one    = await urpc.promotion.get(id);         // Promise<Promotion.Shape>
 const made   = await urpc.promotion.create(input);   // input: Promotion.Create  (Zod-validated)
 const edited = await urpc.promotion.update(id, patch);
@@ -63,11 +65,13 @@ Two generated artifacts + one project-owned runtime:
 
 ### Contract
 
-`defineResource` returns `{ endpoint, queryKey, list, get, create, update, remove }`:
+`defineResource` returns `{ endpoint, queryKey, list, listPage, listAll, get, create, update, remove }`:
 
 | method | verb + path                 | input                    | returns        |
 |--------|-----------------------------|--------------------------|----------------|
 | list   | GET `endpoint`              | `params?`                | `Shape[]`      |
+| listPage | GET `endpoint`            | `params?`                | `UrpcPage<Shape>` |
+| listAll | GET `endpoint` repeatedly | `params?`                | `Shape[]`     |
 | get    | GET `endpoint/:id`          | `id`                     | `Shape`        |
 | create | POST `endpoint`             | `Create` (Zod-parsed)    | `Shape`        |
 | update | PATCH `endpoint/:id`        | `id`, `Update` (parsed)  | `Shape`        |
@@ -77,6 +81,18 @@ Two generated artifacts + one project-owned runtime:
 (fail fast on bad input). The **transport** owns auth, CSRF, and the Laravel
 `{ data: ... }` envelope unwrap — so the generated files stay framework-neutral.
 `queryKey` is re-exported so URPC drops straight into TanStack Query.
+
+`list` retains its original array return for existing callers. For a paginated
+Laravel resource, it returns only the requested page. Use `listPage` when a UI
+needs pagination metadata, or `listAll` when the complete collection is needed.
+Those methods require `meta.current_page`, `last_page`, `total`, and `per_page`;
+they throw if the transport discards the envelope. In an axios adapter, keep
+`get` unwrapping `body.data` and add `getPage` that returns the full response body:
+
+```ts
+getPage: async <T>(url: string, params?: Record<string, unknown>) =>
+  (await api.get<T>(url, { params })).data,
+```
 
 ## Why a runtime instead of inlining axios
 
@@ -89,8 +105,6 @@ Two generated artifacts + one project-owned runtime:
 
 ## Non-goals (v0)
 
-- Pagination envelope typing (`list` returns `Shape[]`; `meta` is transport's
-  concern for now).
 - Nested/relation includes, batch ops, optimistic cache writes.
 - Auto-generated TanStack Query hooks (`useList`/`useCreate`) — a natural v1 on
   top of `queryKey` + these functions.

@@ -430,8 +430,9 @@ Most real UDOs are a fraction of this size; this one is a tour.
     "featuredImage": { "type": "hasOne",  "model": "Image",  "foreignKey": "article_id" },
     "revisions":     { "type": "hasMany", "model": "Revision" },
     "tags":          { "type": "belongsToMany", "model": "Tag", "pivot": "article_tag" },
-    "comments":      { "type": "morphMany", "model": "Comment", "morphName": "commentable" },
-    "owner":         { "type": "morphTo",  "model": "Article", "morphName": "ownable" }
+    "comments":      { "type": "morphMany", "model": "Comment", "morphName": "commentable" }
+    // morphTo is the other side of a morphMany and lives on the child
+    // (Comment here) - see "Relationship types" below.
   },
 
   // --- Composite indexes (single-column indexes use field-level flags) ------
@@ -640,6 +641,22 @@ json  uuid  foreignId  binary
 
 `hasOne`, `hasMany`, `belongsToMany`, `morphTo`, `morphMany`. `belongsTo` is
 inferred from any `foreignId` field - never declare it.
+
+`morphTo` is the child side of a `morphMany`. Declare the two morph columns as
+fields; Laravel reads `{morphName}_type` and `{morphName}_id`:
+
+```jsonc
+// Comment.udo.json - comments that can belong to an Article, a Video, ...
+"fields": {
+  "body":             { "type": "text", "required": true },
+  "commentable_type": { "type": "string", "required": true },
+  "commentable_id":   { "type": "bigInteger", "required": true }
+},
+"relationships": {
+  "commentable": { "type": "morphTo", "model": "Comment", "morphName": "commentable" }
+},
+"indexes": [{ "columns": ["commentable_type", "commentable_id"] }]
+```
 
 For the full authoring guide (conventions, validation escape hatches, anti-patterns),
 see [`skills/udo-author/SKILL.md`](skills/udo-author/SKILL.md). The locked v1 design

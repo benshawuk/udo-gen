@@ -18,8 +18,7 @@ class Product extends Resource
     {
         $table->string('title')->required()->max(255);
 
-        $table->string('slug')->required()->format('slug')->max(255)->unique()
-            ->rules(backend: ['unique:products,slug']);
+        $table->string('slug')->required()->format('slug')->max(255)->unique();
 
         $table->text('description')->format('richText')->nullable();
 

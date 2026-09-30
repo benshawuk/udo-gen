@@ -1,0 +1,170 @@
+{
+  "$schema": "../schema/udo-v1.schema.json",
+  "udoVersion": 1,
+
+  // --- Document-level facts -------------------------------------------------
+  "resource": "Article",          // PascalCase. Required.
+  "table": "articles",            // Optional; defaults to snake_case plural.
+  "timestamps": true,             // created_at / updated_at. Default true.
+  "softDeletes": true,            // deleted_at + SoftDeletes trait. Default false.
+
+  // Controller as an object unlocks the "auto" knobs. Can also be the string
+  // "auto" (stock CRUD) or "custom" (you write the controller; routes skipped).
+  "controller": {
+    "mode": "auto",
+    "eagerLoad": ["author", "tags"], // ->with([...]) on index() and show()
+    "scopes": ["published"],          // named scopes applied to the index query
+    "search": ["title", "body"],      // ?q= searches these columns
+    "defaultSort": "-published_at",   // leading - = descending
+    "pageSize": 25                    // paginate(N)
+  },
+  "transformer": "auto",          // "auto" | "custom" (skip the API Resource)
+  "factory": "auto",              // "auto" | false (skip the factory)
+
+  // Which write endpoints the generated resource offers. Default "open".
+  // "readonly" / "custom" register index + show only - see Write policy above.
+  "writes": "open",
+
+  // Tenant key. Omit to inherit the project config's tenant.key; false opts
+  // this resource out; a string names the column outright. The object form,
+  // { "key": "...", "parentValidation": false }, names the key and/or
+  // overrides the project's parent-key check for this resource alone.
+  "tenant": false,
+
+  // Sidebar/navigation hint consumed by the React scaffold.
+  "nav": { "section": "Content", "icon": "newspaper", "order": 20 },
+
+  // --- Fields: the core of the UDO -----------------------------------------
+  "fields": {
+    "title": {
+      "type": "string",
+      "required": true,
+      "max": 255
+    },
+
+    "slug": {
+      "type": "string",
+      "required": true,
+      "format": "slug",            // semantic flavour -> widget + validation default
+      "max": 255,
+      "unique": true               // unique index + a backend Rule::unique that
+                                   // ignores the row being updated
+    },
+
+    "body": {
+      "type": "longText",
+      "format": "markdown",
+      "nullable": true,
+      "ui": {                      // all ui strings are TRANSLATION KEYS, never English
+        "widget": "markdown-editor",
+        "help": "articles.fields.body.help",
+        "placeholder": "articles.fields.body.placeholder"
+      },
+      "validation": {
+        "skip": { "frontend": ["max"] }  // drop a shared facet on one side only
+      }
+    },
+
+    "excerpt": {
+      "type": "text",
+      "nullable": true,
+      "max": 500,
+      "label": "articles.fields.summary"  // override the convention-derived label key
+    },
+
+    "status": {
+      "type": "string",
+      "required": true,
+      "values": ["draft", "review", "published", "archived"], // enum
+      "default": "draft"
+    },
+
+    "reading_minutes": {
+      "type": "unsignedTinyInteger",
+      "default": 1,
+      "min": 1,
+      "max": 240
+    },
+
+    "rating": {
+      "type": "decimal",
+      "format": "percent",
+      "precision": 5,              // total digits
+      "scale": 2,                  // digits after the point
+      "nullable": true
+    },
+
+    "is_featured": {
+      "type": "boolean",
+      "default": false,
+      "index": true                // single-column non-unique index
+    },
+
+    "metadata": {
+      "type": "json",
+      "nullable": true             // free-form structured data
+    },
+
+    "external_id": {
+      "type": "uuid",
+      "format": "uuid",
+      "nullable": true,
+      "unique": true
+    },
+
+    "author_id": {
+      "type": "foreignId",
+      "required": true,
+      "references": "users.id",    // implies belongsTo(User) + exists: rule
+      "onDelete": "cascade",       // cascade | restrict | set null | no action
+      "displayField": "name"       // which related field to show in pickers
+    },
+
+    "published_at": {
+      "type": "dateTime",
+      "nullable": true,
+      "index": true
+    }
+  },
+
+  // --- Relationships (only the ones NOT implied by a foreignId) -------------
+  // belongsTo(User) is already inferred from author_id, so it is NOT repeated here.
+  "relationships": {
+    "featuredImage": { "type": "hasOne",  "model": "Image",  "foreignKey": "article_id" },
+    "revisions":     { "type": "hasMany", "model": "Revision" },
+    "tags":          { "type": "belongsToMany", "model": "Tag", "pivot": "article_tag" },
+    "comments":      { "type": "morphMany", "model": "Comment", "morphName": "commentable" }
+    // morphTo is the other side of a morphMany and lives on the child
+    // (Comment here) - see "Relationship types" below.
+  },
+
+  // --- Composite indexes (single-column indexes use field-level flags) ------
+  "indexes": [
+    { "columns": ["status", "published_at"] },
+    { "columns": ["author_id", "created_at"], "unique": true, "name": "articles_author_recent" }
+  ],
+
+  // --- Views: only when overriding the default "all fields, declared order" -
+  "views": {
+    "form": {
+      "fields": ["title", "slug", "status", "body", "excerpt", "published_at"],
+      "layout": "two-column"
+    },
+    "table": {
+      "columns": [
+        { "field": "title", "sortable": true },
+        "author.name",                              // dotted path = relation
+        { "field": "status", "badge": true },
+        { "field": "rating", "align": "right", "format": "percent" }
+      ],
+      "search": ["title", "body"],
+      "defaultSort": "-published_at",
+      "pageSize": 25
+    },
+    "card": {
+      "title": "title",
+      "subtitle": "author.name",
+      "body": ["excerpt", "status"]
+    }
+  }
+}

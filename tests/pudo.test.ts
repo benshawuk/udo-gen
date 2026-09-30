@@ -97,11 +97,12 @@ describe('parseUdoFile with .pudo.php', () => {
     });
     expect(doc.fields.excerpt.label).toBe('articles.fields.summary');
     expect(doc.fields.author_id.onDelete).toBe('cascade');
-    expect(doc.relationships?.owner).toEqual({
-      type: 'morphTo',
-      model: 'Article',
-      morphName: 'ownable',
+    expect(doc.relationships?.comments).toEqual({
+      type: 'morphMany',
+      model: 'Comment',
+      morphName: 'commentable',
     });
+    expect(doc.relationships?.owner).toBeUndefined();
     expect(doc.indexes).toEqual([
       { columns: ['status', 'published_at'] },
       { columns: ['author_id', 'created_at'], unique: true, name: 'articles_author_recent' },
@@ -323,6 +324,7 @@ class Everything extends Resource
         $relations->hasMany('items', 'Item')->foreignKey('everything_id')->localKey('id');
         $relations->belongsToMany('tags', 'Tag')->pivot('everything_tag');
         $relations->morphMany('comments', 'Comment', 'commentable');
+        $relations->morphTo('subject', 'Everything', morphName: 'subjectable');
     }
 
     public function views(Views $views): void
@@ -400,6 +402,7 @@ class Everything extends Resource
     }
 
     // Spot-check the two serialization-control additions round-trip correctly.
+    expect(doc.relationships.subject).toEqual({ type: 'morphTo', model: 'Everything', morphName: 'subjectable' });
     expect(doc.tenant).toBe('owner_id');
     expect(doc.writes).toBe('readonly');
     expect(doc.fields.secret).toMatchObject({ hidden: true, cast: 'encrypted' });

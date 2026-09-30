@@ -50,13 +50,17 @@ Master task list. Near-term goal: open-source the repo on GitHub.
 - [x] Field rename support in `udo migrate` (currently drop+add; flagged for
       manual data migration). Explicit `renamedFrom` marker on the field
       (JSON and PUDO); emits `renameColumn`, never guessed.
-- [ ] `morphTo` example in the README is mildly contrived - revisit once a real
-      polymorphic resource exists in the examples.
+- [x] `morphTo` example in the README is mildly contrived - revisit once a real
+      polymorphic resource exists in the examples. Moved out of the Article tour
+      into a Comment snippet with the morph columns; a `morphName` that differs
+      from the relation name is now passed to `morphTo()`.
 
 ## Docs / examples
 
-- [ ] Add a third worked example to `examples/` matching the README tour resource
+- [x] Add a third worked example to `examples/` matching the README tour resource
       (Article), or trim the README example to reference `examples/Product`.
+      `examples/Article.udo.json` is the README block; `tests/examples.test.ts`
+      keeps it, the README and `Article.pudo.php` in step.
 - [x] Generate an API reference for the UDO types from `src/types.ts`.
       `pnpm docs:api` writes `docs/API.md`; a test fails when it drifts.
 

@@ -14,6 +14,7 @@ class Article extends Resource
 {
     protected ?string $table = 'articles';
     protected bool $softDeletes = true;
+    protected string|false|array|null $tenant = false;
 
     // Sidebar/navigation hint consumed by the React scaffold.
     protected ?array $nav = ['section' => 'Content', 'icon' => 'newspaper', 'order' => 20];
@@ -22,8 +23,8 @@ class Article extends Resource
     {
         $table->string('title')->required()->max(255);
 
-        $table->string('slug')->required()->format('slug')->max(255)->unique()
-            ->rules(backend: ['unique:articles,slug']); // DB-aware rule: backend only
+        // unique(): unique index + a backend Rule::unique ignoring the row being updated
+        $table->string('slug')->required()->format('slug')->max(255)->unique();
 
         $table->longText('body')->format('markdown')->nullable()
             // ui strings are TRANSLATION KEYS, never English
@@ -68,7 +69,7 @@ class Article extends Resource
         $relations->hasMany('revisions', 'Revision');
         $relations->belongsToMany('tags', 'Tag')->pivot('article_tag');
         $relations->morphMany('comments', 'Comment', morphName: 'commentable');
-        $relations->morphTo('owner', 'Article', morphName: 'ownable');
+        // morphTo is the child side of a morphMany and lives on Comment, not here.
     }
 
     public function controller(): string|Controller

@@ -13,7 +13,8 @@ Master task list. Near-term goal: open-source the repo on GitHub.
 - [x] Confirm publish contents: add a `files` allowlist (or `.npmignore`) so only
       `dist/`, `schema/`, `templates/`, `bin/`, `README`, `LICENSE` ship. Also
       ships `php/`, which the CLI needs at runtime to evaluate `.pudo.php` files.
-- [ ] Add CI (GitHub Actions): install, `pnpm build`, `pnpm test` on push/PR.
+- [x] Add CI (GitHub Actions): install, `pnpm build`, `pnpm test` on push/PR.
+      See `.github/workflows/ci.yml` (Node LTS, pnpm from `packageManager`, PHP 8.3).
 - [ ] Add `CONTRIBUTING.md` (optional, nice for OSS).
 
 ## Platform adapters (keep the UDO as the master resource)

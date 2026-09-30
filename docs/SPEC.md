@@ -301,6 +301,34 @@ Under a closed write policy the write schemas and types are omitted.
 | autoform-config | `{fe}/features/{table-kebab}/validation/autoform-config.ts` | scaffold-once |
 | autoform-form | `{fe}/features/{table-kebab}/{resource-kebab}-form.tsx` | scaffold-once |
 
+### 6.6 The adapter interface
+
+A target stack is a registered set of artifacts, not code in the orchestrator
+(`src/generate/adapter.ts`). An `Adapter` has a `name`, an ordered
+`artifacts` list and an optional `finalize` list; a `FrontendAdapter` may also
+name a `base` layer it builds on (both built-in targets use the shared
+`typescript` layer from section 6.3). Each artifact is one of:
+
+- `regenerate` or `scaffold-once`: `path(ctx)` and `render(ctx)`, plus
+  optional `optOut(ctx)` (a reason string reports `SKIP-OPTED-OUT`) and
+  `enabled(ctx)` (false leaves it out of the plan);
+- `custom`: `emit(ctx, helpers)` plans its own actions, for create-once
+  files, directory manifests and patches. `helpers.writeIfNeeded` keeps
+  `--dry-run` and `UNCHANGED` reporting consistent.
+
+`ctx` carries the UDO, the project config, the project root, the frontend
+directory, the run clock and the force/dry-run flags. The orchestrator owns
+every filesystem rule in section 6.1, so an adapter only says what to write
+and where. A run executes, in order: backend artifacts, the frontend base
+layer, the frontend target, the base layer's `finalize`, the target's
+`finalize`, and the backend's `finalize` (route registration comes last).
+
+Built-in adapters are registered in `src/generate/adapters/index.ts`
+(`laravel`, `react`, `autoform`). A new stack calls `registerBackend()` or
+`registerFrontend()` and is then selectable with `--target` (frontends) or the
+`backend` option of `planAndGenerate()`; `gen-preview -a` lists every
+registered artifact that can render on its own.
+
 ## 7. URPC
 
 URPC ("UDO RPC") is a typed client over the generated REST API, so the API is

@@ -4,23 +4,11 @@ import kleur from 'kleur';
 import { parseUdoFile } from './parse.js';
 import { loadProjectConfig, type ProjectConfig } from './config.js';
 import { defaultTable } from './utils/naming.js';
-import { renderModelBase } from './generate/model-base.js';
-import { renderModelExtension } from './generate/model-extension.js';
-import { renderMigration } from './generate/migration.js';
-import { renderFormRequest } from './generate/form-request.js';
-import { renderTsModule } from './generate/ts-module.js';
-import { renderUrpcRuntime, renderUrpcResource } from './generate/urpc.js';
-import { renderAutoformGenerated, renderAutoformConfig, renderAutoformForm } from './generate/autoform.js';
-import { renderTransformer } from './generate/resource-transformer.js';
-import { renderFactory } from './generate/factory.js';
-import {
-  renderControllerBase,
-  renderControllerExtension,
-} from './generate/controller-base.js';
-import { planAndGenerate, type PlannedAction, type FrontendTarget } from './generate/index.js';
+import { planAndGenerate, type PlannedAction } from './generate/index.js';
+import { frontendNames, previewableArtifacts, type ArtifactContext } from './generate/adapter.js';
 import { diffUdo, renderAlterMigration } from './generate/migration-alter.js';
 import { readSnapshot, writeSnapshot } from './generate/snapshot.js';
-import { relative, join, dirname } from 'node:path';
+import { relative, join, dirname, resolve } from 'node:path';
 import { mkdirSync, writeFileSync } from 'node:fs';
 
 const program = new Command();
@@ -76,78 +64,27 @@ program
       process.exit(2);
     }
 
-    switch (options.artifact) {
-      case 'model-base': {
-        const output = await renderModelBase(result.document, config);
-        process.stdout.write(output);
-        break;
-      }
-      case 'model-extension': {
-        const output = await renderModelExtension(result.document);
-        process.stdout.write(output);
-        break;
-      }
-      case 'migration': {
-        const output = await renderMigration(result.document);
-        process.stdout.write(output);
-        break;
-      }
-      case 'form-request': {
-        const output = await renderFormRequest(result.document, config);
-        process.stdout.write(output);
-        break;
-      }
-      case 'ts-module': {
-        const output = await renderTsModule(result.document, config);
-        process.stdout.write(output);
-        break;
-      }
-      case 'urpc-runtime': {
-        process.stdout.write(await renderUrpcRuntime());
-        break;
-      }
-      case 'urpc-resource': {
-        process.stdout.write(await renderUrpcResource(result.document));
-        break;
-      }
-      case 'autoform-generated': {
-        process.stdout.write(renderAutoformGenerated(result.document, config));
-        break;
-      }
-      case 'autoform-config': {
-        process.stdout.write(renderAutoformConfig(result.document, config));
-        break;
-      }
-      case 'autoform-form': {
-        process.stdout.write(renderAutoformForm(result.document, config));
-        break;
-      }
-      case 'transformer': {
-        const output = await renderTransformer(result.document);
-        process.stdout.write(output);
-        break;
-      }
-      case 'factory': {
-        const output = await renderFactory(result.document);
-        process.stdout.write(output);
-        break;
-      }
-      case 'controller-base': {
-        const output = await renderControllerBase(result.document);
-        process.stdout.write(output);
-        break;
-      }
-      case 'controller-extension': {
-        const output = await renderControllerExtension(result.document);
-        process.stdout.write(output);
-        break;
-      }
-      default:
-        console.error(
-          `${kleur.red('✗')} Unknown artifact '${options.artifact}'. Known: model-base, model-extension, migration, form-request, ts-module, urpc-runtime, urpc-resource, autoform-generated, autoform-config, autoform-form, transformer, factory, controller-base, controller-extension`,
-        );
-        process.exit(2);
+    const artifacts = previewableArtifacts();
+    const artifact = artifacts.get(options.artifact);
+    if (!artifact?.render) {
+      console.error(
+        `${kleur.red('✗')} Unknown artifact '${options.artifact}'. Known: ${[...artifacts.keys()].join(', ')}`,
+      );
+      process.exit(2);
     }
+    const root = resolve(options.out);
+    const ctx: ArtifactContext = {
+      doc: result.document,
+      config,
+      root,
+      frontendDir: join(root, 'resources/js'),
+      now: new Date(),
+      force: false,
+      forceScaffold: false,
+      dryRun: true,
+      options: {},
+    };
+    process.stdout.write(await artifact.render(ctx));
   });
 
 program
@@ -165,7 +102,7 @@ program
     'Also overwrite scaffold-once files (Model.php, Controller.php, page, lang). DESTROYS hand-written code.',
     false,
   )
-  .option('--target <target>', 'Frontend target: react (default) or autoform', 'react')
+  .option('--target <target>', `Frontend target: ${frontendNames().join(', ')} (default react)`, 'react')
   .option('--no-react-page', 'Skip the React page scaffold and ResourcePage runtime')
   .option(
     '--frontend-root <dir>',
@@ -192,14 +129,13 @@ program
       process.exit(1);
     }
 
-    const VALID_TARGETS: FrontendTarget[] = ['react', 'autoform'];
-    if (!VALID_TARGETS.includes(options.target as FrontendTarget)) {
+    if (!frontendNames().includes(options.target)) {
       console.error(
-        `${kleur.red('✗')} Unknown --target '${options.target}'. Known: ${VALID_TARGETS.join(', ')}`,
+        `${kleur.red('✗')} Unknown --target '${options.target}'. Known: ${frontendNames().join(', ')}`,
       );
       process.exit(2);
     }
-    const target = options.target as FrontendTarget;
+    const target = options.target;
 
     let config: ProjectConfig;
     try {

@@ -55,10 +55,12 @@ tied to either.
 
 Adding support for another stack means writing new adapters against the same UDO -
 the schema, your `.udo.json` files, and the `udo` CLI stay exactly as they are. A new
-backend or frontend never requires changing the source of truth. Concretely, each
-adapter is a small `render*(doc)` module (see `src/generate/`) plus an Eta template
-(see `templates/`); a Django or Vue target would be a sibling set of those, selected
-per output.
+backend or frontend never requires changing the source of truth. Concretely, an
+adapter is a registered, ordered list of artifacts, each a small `render*(doc)`
+module (see `src/generate/`) plus an Eta template (see `templates/`), declared in
+`src/generate/adapters/`. A Django or Vue target is a sibling adapter registered
+with `registerBackend()` / `registerFrontend()`; see
+[the adapter interface](docs/SPEC.md#66-the-adapter-interface).
 
 ## Install
 

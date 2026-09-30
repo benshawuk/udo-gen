@@ -19,9 +19,10 @@ Master task list. Near-term goal: open-source the repo on GitHub.
 
 ## Platform adapters (keep the UDO as the master resource)
 
-- [ ] Formalize the adapter interface so a target stack is a registered, pluggable
+- [x] Formalize the adapter interface so a target stack is a registered, pluggable
       set of `render*(doc)` modules + templates rather than hard-wired imports in
-      `src/generate/index.ts`.
+      `src/generate/index.ts`. See `src/generate/adapter.ts` and
+      `src/generate/adapters/`; react and autoform output proven byte-identical.
 - [x] Add a `--target` (or config) selector so `udo gen` can emit for a chosen
       stack instead of always Laravel + React. Done for the frontend:
       `udo gen <path> --target react|autoform` (default `react`). The `autoform`
@@ -31,7 +32,9 @@ Master task list. Near-term goal: open-source the repo on GitHub.
 - [ ] Prove agnosticism with a second adapter set (e.g. Django/DRF backend or a
       Vue/Svelte frontend) against the unchanged schema. (`autoform` is the first
       proof on the frontend side.)
-- [ ] Document "writing your own adapter" once the interface is stable.
+- [x] Document "writing your own adapter" once the interface is stable.
+      First cut in `docs/SPEC.md` section 6.6; expand with a worked example when
+      a second backend exists.
 
 ## Generator / CLI
 

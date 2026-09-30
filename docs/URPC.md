@@ -1,4 +1,4 @@
-# URPC — UDO RPC
+# URPC - UDO RPC
 
 **Status:** v0 (proposal + first implementation). Emitted by the `--target autoform` and `react` frontend adapters as an additive, opt-in layer.
 
@@ -42,14 +42,14 @@ transport + response-envelope handled in exactly one place.
 
 Two generated artifacts + one project-owned runtime:
 
-1. **`lib/urpc/client.ts` — runtime (scaffold-once, project owns it).**
+1. **`lib/urpc/client.ts` - runtime (scaffold-once, project owns it).**
    A transport-agnostic `defineResource<Shape, Create, Update>(config)` factory
    and a `configureUrpc(transport)` hook. Ships a `fetch` default; the app wires
    it to its real HTTP client (axios) + response envelope **once**. Generated
-   `.urpc.ts` files never import the app's axios directly — they only import this
+   `.urpc.ts` files never import the app's axios directly - they only import this
    runtime, keeping them portable ("generate, then own").
 
-2. **`udo/<Resource>.urpc.ts` — per resource (regenerated).**
+2. **`udo/<Resource>.urpc.ts` - per resource (regenerated).**
    ```ts
    import { defineResource } from '@/lib/urpc/client';
    import { endpoint, queryKey, createSchema, updateSchema,
@@ -59,7 +59,7 @@ Two generated artifacts + one project-owned runtime:
    });
    ```
 
-3. **`udo/urpc.ts` — manifest (regenerated).**
+3. **`udo/urpc.ts` - manifest (regenerated).**
    Re-exports each resource client and assembles the single `urpc` object, the
    sibling of the existing `udo/index.ts` type manifest.
 
@@ -79,7 +79,7 @@ Two generated artifacts + one project-owned runtime:
 
 `create`/`update` run `createSchema.parse` / `updateSchema.parse` before send
 (fail fast on bad input). The **transport** owns auth, CSRF, and the Laravel
-`{ data: ... }` envelope unwrap — so the generated files stay framework-neutral.
+`{ data: ... }` envelope unwrap - so the generated files stay framework-neutral.
 `queryKey` is re-exported so URPC drops straight into TanStack Query.
 
 `list` retains its original array return for existing callers. For a paginated
@@ -106,15 +106,15 @@ getPage: async <T>(url: string, params?: Record<string, unknown>) =>
 ## Non-goals (v0)
 
 - Nested/relation includes, batch ops, optimistic cache writes.
-- Auto-generated TanStack Query hooks (`useList`/`useCreate`) — a natural v1 on
+- Auto-generated TanStack Query hooks (`useList`/`useCreate`) - a natural v1 on
   top of `queryKey` + these functions.
 
 ## Relationship to the UDO gap-bridging work
 
 URPC only reads the TS module's existing exports, so it is unaffected by the
-schema-gap work. Those gaps (tracked separately) — `hidden`, `appends`/computed
+schema-gap work. Those gaps (tracked separately) - `hidden`, `appends`/computed
 accessors, `hashed`/`encrypted` casts, `$with` eager-load, non-FK `hasMany`,
-scope bodies — are what let real app models (User, Business, Professional,
+scope bodies - are what let real app models (User, Business, Professional,
 Appointment, Invoice, Subscription) be authored as UDOs at all. Simple resources
 (Amenity, Review, Service, PaymentMethod, VerificationCode, …) already fit and
 are the first ones to author + wire through URPC.

@@ -38,7 +38,7 @@ Master task list. Near-term goal: open-source the repo on GitHub.
 - [ ] `udo gen` real-file generation is wired in `src/generate/index.ts`; the
       README quick-start still describes `gen-preview` as the proven path - verify
       `gen` end-to-end against a real Laravel project and update docs.
-- [ ] Write the locked v1 design doc referenced by the README (`docs/SPEC.md`).
+- [x] Write the locked v1 design doc referenced by the README (`docs/SPEC.md`).
 - [ ] Field rename support in `udo migrate` (currently drop+add; flagged for
       manual data migration).
 - [ ] `morphTo` example in the README is mildly contrived - revisit once a real

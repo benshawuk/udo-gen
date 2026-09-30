@@ -630,7 +630,9 @@ json  uuid  foreignId  binary
 inferred from any `foreignId` field - never declare it.
 
 For the full authoring guide (conventions, validation escape hatches, anti-patterns),
-see [`skills/udo-author/SKILL.md`](skills/udo-author/SKILL.md).
+see [`skills/udo-author/SKILL.md`](skills/udo-author/SKILL.md). The locked v1 design
+(every construct, every generator, the write modes and URPC) is in
+[`docs/SPEC.md`](docs/SPEC.md).
 
 ## Repo layout
 

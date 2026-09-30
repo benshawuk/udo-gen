@@ -1,7 +1,6 @@
-/**
- * TypeScript types mirroring the UDO v1 JSON Schema.
- * Kept in sync by hand for now; a future task will codegen these from the schema.
- */
+// TypeScript types mirroring the UDO v1 JSON Schema.
+// Kept in sync by hand for now; a future task will codegen these from the schema.
+// docs/API.md is generated from this file (`pnpm docs:api`).
 
 export type PrimitiveType =
   | 'string'

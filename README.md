@@ -655,6 +655,7 @@ pnpm install
 pnpm build       # tsc -> dist/
 pnpm test        # vitest
 pnpm typecheck   # tsc --noEmit
+pnpm docs:api    # regenerate docs/API.md from src/types.ts
 ```
 
 ## Status

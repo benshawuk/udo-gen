@@ -48,7 +48,8 @@ Master task list. Near-term goal: open-source the repo on GitHub.
 
 - [ ] Add a third worked example to `examples/` matching the README tour resource
       (Article), or trim the README example to reference `examples/Product`.
-- [ ] Generate an API reference for the UDO types from `src/types.ts`.
+- [x] Generate an API reference for the UDO types from `src/types.ts`.
+      `pnpm docs:api` writes `docs/API.md`; a test fails when it drifts.
 
 ## Housekeeping
 

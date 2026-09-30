@@ -23,7 +23,8 @@ request (`.github/workflows/ci.yml`).
 ## Where things live
 
 - `schema/udo-v1.schema.json` is the source of truth for the UDO format, and
-  `src/types.ts` mirrors it in TypeScript. Change both together.
+  `src/types.ts` mirrors it in TypeScript. Change both together, then run
+  `pnpm docs:api` to refresh `docs/API.md` (a test fails if you forget).
 - `php/src/` is the PUDO runtime. `tests/pudo.test.ts` derives its expectations
   from the JSON schema, so a new schema property without matching PUDO support
   fails the suite on purpose.

@@ -36,7 +36,8 @@
     "build": "tsc",
     "dev": "tsx src/cli.ts",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "docs:api": "tsx scripts/api-reference.ts"
   },
   "dependencies": {
     "ajv": "^8.17.1",

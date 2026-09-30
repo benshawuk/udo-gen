@@ -112,7 +112,12 @@ function relationMethodFromDeclared(name: string, rel: UdoRelationship): Relatio
       return {
         name,
         returnType: 'MorphTo',
-        body: `return $this->morphTo();`,
+        // Laravel reads {name}_type / {name}_id. Bare morphTo() takes the name
+        // from the method, so a morphName that differs must be passed through.
+        body:
+          rel.morphName && rel.morphName !== name
+            ? `return $this->morphTo('${rel.morphName}');`
+            : `return $this->morphTo();`,
       };
     case 'morphMany':
       return {

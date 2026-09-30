@@ -79,7 +79,7 @@ pnpm link /path/to/udo-gen
 udo validate udo/Product.udo.json     # parse + validate against the v1 schema
 udo gen-preview udo/Product.udo.json  # render one artifact to stdout
 udo gen      udo/Product.udo.json     # write all artifacts into the project
-udo migrate  udo/Product.udo.json     # diff vs snapshot, emit an additive ALTER migration
+udo migrate  udo/Product.udo.json     # diff vs snapshot, emit an ALTER migration (add, drop, renamedFrom)
 ```
 
 `udo gen` is idempotent: scaffold-once files are preserved and migrations are never
@@ -621,7 +621,7 @@ json  uuid  foreignId  binary
 
 `type` (required), `format`, `required`, `nullable`, `unique`, `index`, `default`,
 `max`, `min`, `length`, `precision`, `scale`, `values` (enum), `references`,
-`onDelete`, `displayField`, `label`, `validation` (`backend` / `frontend` / `skip`),
+`onDelete`, `displayField`, `label`, `hidden`, `cast`, `renamedFrom`, `validation` (`backend` / `frontend` / `skip`),
 `ui` (`widget` / `help` / `placeholder` / `format`).
 
 ### Relationship types

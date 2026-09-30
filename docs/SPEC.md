@@ -105,6 +105,7 @@ Field properties:
 | `label` | Translation key override |
 | `hidden` | Excluded from serialisation (`$hidden`) and from the read `Shape`, still writable |
 | `cast` | Overrides the inferred Eloquent cast, for example `hashed` or `encrypted` |
+| `renamedFrom` | The field's previous name; read only by `udo migrate` (section 8) |
 | `validation` | Escape hatches: `backend` and `frontend` extra rules, and `skip.backend` / `skip.frontend` to drop a derived rule |
 | `ui` | `widget`, `help`, `placeholder`, `format` hints |
 
@@ -341,6 +342,14 @@ for the design notes.
 `udo gen` snapshots the UDO when it writes the create migration.
 `udo migrate <path>` diffs the current UDO against that snapshot:
 
+- renamed field (explicit `renamedFrom: "old_name"` on the new key, and the
+  snapshot has `old_name` but not the new key): `renameColumn(old, new)` in its
+  own `Schema::table` call ahead of the other changes, reversed last in
+  `down()`. Any property changes are compared against the old declaration.
+  Renames are never inferred: without the marker a vanished field and a new
+  one are a drop plus an add. A marker is inert once the snapshot has the new
+  name. A marker naming a field the snapshot lacks, a field still declared, or
+  a column claimed by two markers is an error;
 - added field: `ADD` column, reversed by a drop in `down()`;
 - removed field: `DROP` column, reversed by re-adding it in `down()`;
 - changed field (any of `type`, `format`, `required`, `nullable`, `unique`,

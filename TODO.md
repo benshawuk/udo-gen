@@ -39,8 +39,9 @@ Master task list. Near-term goal: open-source the repo on GitHub.
       README quick-start still describes `gen-preview` as the proven path - verify
       `gen` end-to-end against a real Laravel project and update docs.
 - [x] Write the locked v1 design doc referenced by the README (`docs/SPEC.md`).
-- [ ] Field rename support in `udo migrate` (currently drop+add; flagged for
-      manual data migration).
+- [x] Field rename support in `udo migrate` (currently drop+add; flagged for
+      manual data migration). Explicit `renamedFrom` marker on the field
+      (JSON and PUDO); emits `renameColumn`, never guessed.
 - [ ] `morphTo` example in the README is mildly contrived - revisit once a real
       polymorphic resource exists in the examples.
 

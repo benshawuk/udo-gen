@@ -24,7 +24,7 @@ description: Author Unified Data Object (UDO) files that drive code generation f
 
 4. **Two-file extension pattern.** The generator emits `Generated/{Resource}Base.php` (regenerated) AND `{Resource}.php` (scaffold-once, yours forever). Same for controllers. UDO changes propagate cleanly to the base; the extension is never touched. To override a relationship method or add custom logic, edit the extension class.
 
-5. **Idempotent + safe.** Running `udo gen` twice is a no-op (scaffolds preserved, migrations not duplicated). Running `udo migrate` after a UDO edit produces an additive ALTER migration. Renames and type changes are flagged for manual review, not silently mutated.
+5. **Idempotent + safe.** Running `udo gen` twice is a no-op (scaffolds preserved, migrations not duplicated). Running `udo migrate` after a UDO edit produces an additive ALTER migration. Renames happen only through an explicit `renamedFrom` marker; type changes are flagged for manual review, not silently mutated.
 
 ## Two authoring formats
 
@@ -587,7 +587,15 @@ udo migrate udo/{Resource}.udo.json   # emits additive ALTER migration
 php artisan migrate
 ```
 
-Type/constraint changes are flagged for manual review with `// TODO` comments in the ALTER migration. Field renames are out of scope - drop the old, add the new, and migrate the data via a data migration written by hand.
+Type/constraint changes are flagged for manual review with `// TODO` comments in the ALTER migration.
+
+To rename a field, rename its key and mark the old name, so the column (and its data) is renamed rather than dropped and re-added:
+
+```jsonc
+"headline": { "type": "string", "renamedFrom": "title" }
+```
+
+PUDO: `$table->string('headline')->renamedFrom('title');`. `udo migrate` then emits `renameColumn('title', 'headline')` (reversed in `down()`). Renames are never guessed: without the marker a vanished field and a new one are a drop plus an add. The marker is inert once the snapshot has the new name, so it can stay in the UDO or be removed later.
 
 After a udo-gen upgrade or a template fix, re-emit the generated tier:
 

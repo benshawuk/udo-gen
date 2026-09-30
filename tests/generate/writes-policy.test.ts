@@ -228,7 +228,7 @@ describe('frontend under a closed write policy', () => {
   it('the urpc client offers no create/update/remove for either closed policy', async () => {
     for (const writes of ['readonly', 'custom'] as const) {
       const client = await renderUrpcResource(ledger({ writes }));
-      expect(client).toContain("'endpoint' | 'queryKey' | 'list' | 'get'");
+      expect(client).toContain("'endpoint' | 'queryKey' | 'list' | 'listPage' | 'listAll' | 'get'");
       expect(client).toContain('defineResource<Shape, never, never>');
       expect(client).not.toContain('createSchema');
       expect(client).toContain(`writes: "${writes}"`);

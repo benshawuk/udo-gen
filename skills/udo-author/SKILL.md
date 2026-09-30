@@ -181,19 +181,14 @@ Semantic facets (`required`, `max`, `format`, etc.) are *shared* between fronten
   "required": true,
   "max": 255,
   "format": "slug",
-  "validation": {
-    "backend": ["unique:products,slug"]   // DB check - backend only
-  }
+  "unique": true   // unique index + backend Rule::unique ignoring the row being updated
 }
 
 "email": {
   "type": "string",
   "format": "email",
-  "validation": {
-    "backend": ["unique:users,email"],
-    "frontend": []
-    // Frontend skips the unique check - async-verify on blur in your UI instead.
-  }
+  "unique": true
+  // The browser cannot check uniqueness - async-verify on blur in your UI if needed.
 }
 
 "title": {
@@ -206,7 +201,9 @@ Semantic facets (`required`, `max`, `format`, etc.) are *shared* between fronten
 }
 ```
 
-**Use `validation.backend` for:** `unique:`, `exists:`, `required_if:`, `prohibited_unless:`, custom rule classes, any DB- or app-state-dependent rule.
+**Use `unique: true` for uniqueness of the column itself.** It creates the unique index and a backend `Rule::unique(...)->ignore(...)`, so a PATCH that re-sends a record's own value is not rejected. A hand-written `unique:{own_table},{this_column}` string is upgraded to the same rule, but prefer the flag.
+
+**Use `validation.backend` for:** `exists:` beyond the inferred FK check, `unique:` against another table or with extra conditions, `required_if:`, `prohibited_unless:`, custom rule classes, any DB- or app-state-dependent rule.
 
 **Use `validation.frontend` for:** anything you want to enforce in the browser that doesn't fit a semantic facet (rare - most cases are about *excluding* a backend rule, not adding a frontend one).
 
@@ -452,7 +449,7 @@ For single-column indexes, use field-level `index: true` (non-unique) or `unique
 
 4. **Pick a format when one applies** - drives the right widget and validation default. Don't force a format if none fits.
 
-5. **Add `validation.backend` for DB-aware rules** like `unique:` or `exists:`. These can't run in the browser.
+5. **Use `unique: true` for unique columns**, and `validation.backend` for other DB-aware rules (`exists:` on a non-FK column, cross-table `unique:`). These can't run in the browser.
 
 6. **Skip `views` block** unless the user explicitly wants to customize layout. Default "all fields in order" is fine for 80% of cases.
 
@@ -507,8 +504,7 @@ Generates: model base + extension, migration, FormRequest, transformer, factory,
   "fields": {
     "title":  { "type": "string", "required": true, "max": 255 },
     "slug":   {
-      "type": "string", "required": true, "max": 255, "format": "slug",
-      "validation": { "backend": ["unique:products,slug"] }
+      "type": "string", "required": true, "max": 255, "format": "slug", "unique": true
     },
     "description": { "type": "text", "format": "richText", "nullable": true },
     "price":  { "type": "decimal", "format": "currency", "required": true, "precision": 10, "scale": 2, "min": 0 },

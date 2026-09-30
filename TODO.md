@@ -35,9 +35,14 @@ Master task list. Near-term goal: open-source the repo on GitHub.
 
 ## Generator / CLI
 
-- [ ] `udo gen` real-file generation is wired in `src/generate/index.ts`; the
+- [x] `udo gen` real-file generation is wired in `src/generate/index.ts`; the
       README quick-start still describes `gen-preview` as the proven path - verify
-      `gen` end-to-end against a real Laravel project and update docs.
+      `gen` end-to-end against a real Laravel project and update docs. Verified on
+      a copy of `laravel/udo-test` (10 resources, fresh and upgrade runs,
+      migrate/rollback, an API feature test per resource, tsc and vite build).
+      Found and fixed: `unique: true` had no validation rule (duplicates were a
+      500), own-column `unique:` strings rejected updates, slug factories ignored
+      `max`.
 - [x] Write the locked v1 design doc referenced by the README (`docs/SPEC.md`).
 - [x] Field rename support in `udo migrate` (currently drop+add; flagged for
       manual data migration). Explicit `renamedFrom` marker on the field

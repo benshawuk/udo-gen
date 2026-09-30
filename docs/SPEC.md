@@ -92,7 +92,7 @@ Field properties:
 | `format` | Semantic flavour: `email`, `url`, `slug`, `uuid`, `ipAddress`, `password`, `phone`, `currency`, `percent`, `richText`, `markdown`, `color`. Drives validation and widget defaults |
 | `required` | Required on create; `sometimes` on update. Default `false` |
 | `nullable` | Column and payload accept null |
-| `unique` | Single-column unique index |
+| `unique` | Single-column unique index, plus a backend `Rule::unique(table, column)->ignore($this->route(param))` so an update may re-send its own value. A `unique:{table},{column}` string in `validation.backend` naming the resource's own table and column is upgraded to the same rule |
 | `index` | Single-column non-unique index (skipped for a constrained `foreignId`, which is already indexed) |
 | `default` | Column default; string, number, boolean or null |
 | `max`, `min` | Length bounds for strings, value bounds for numbers |

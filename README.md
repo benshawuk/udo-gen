@@ -75,12 +75,25 @@ pnpm link /path/to/udo-gen
 
 ## Quick start
 
+From the Laravel project root, with the UDO files in `udo/`:
+
 ```bash
 udo validate udo/Product.udo.json     # parse + validate against the v1 schema
-udo gen-preview udo/Product.udo.json  # render one artifact to stdout
-udo gen      udo/Product.udo.json     # write all artifacts into the project
+udo gen      udo/Product.udo.json     # write every artifact into the project
+php artisan migrate                   # run the generated create migration
+
+# later, after editing the UDO:
+udo gen      udo/Product.udo.json     # refresh the regenerated files
 udo migrate  udo/Product.udo.json     # diff vs snapshot, emit an ALTER migration (add, drop, renamedFrom)
 ```
+
+`udo gen --dry-run` prints the plan without writing, and
+`udo gen-preview udo/Product.udo.json -a <artifact>` renders a single artifact to
+stdout when you want to inspect one template's output.
+
+Generate resources in foreign-key order (parents first): each create migration
+is timestamped when it is generated, and that is the order `php artisan migrate`
+runs them in.
 
 `udo gen` is idempotent: scaffold-once files are preserved and migrations are never
 duplicated.
@@ -329,10 +342,8 @@ Most real UDOs are a fraction of this size; this one is a tour.
       "required": true,
       "format": "slug",            // semantic flavour -> widget + validation default
       "max": 255,
-      "unique": true,              // DB unique constraint + unique index
-      "validation": {
-        "backend": ["unique:articles,slug"]  // DB-aware rule: backend only
-      }
+      "unique": true               // unique index + a backend Rule::unique that
+                                   // ignores the row being updated
     },
 
     "body": {
@@ -506,8 +517,7 @@ class Product extends Resource
     {
         $table->string('title')->required()->max(255);
 
-        $table->string('slug')->required()->format('slug')->max(255)->unique()
-            ->rules(backend: ['unique:products,slug']);
+        $table->string('slug')->required()->format('slug')->max(255)->unique();
 
         $table->decimal('price', precision: 10, scale: 2)
             ->format('currency')->required()->min(0);

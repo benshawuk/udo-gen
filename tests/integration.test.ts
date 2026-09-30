@@ -57,7 +57,7 @@ describe('integration: planAndGenerate', () => {
     expect(existsSync(join(out, 'app/Http/Requests/VerificationCodeRequest.php'))).toBe(false);
   });
 
-  it('is idempotent — second run preserves scaffolds and skips migration', async () => {
+  it('is idempotent - second run preserves scaffolds and skips migration', async () => {
     const parsed = parseUdoFile(join(examplesDir, 'Product.udo.json'));
     if (!parsed.ok) return;
 

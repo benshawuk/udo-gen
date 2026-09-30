@@ -41,7 +41,7 @@ describe('parseUdoFile', () => {
   });
 
   it('reports JSONC errors with line:column', () => {
-    const path = tmpUdo(`{ udoVersion: 1, // unquoted key — invalid }`);
+    const path = tmpUdo(`{ udoVersion: 1, // unquoted key - invalid }`);
     const result = parseUdoFile(path);
     expect(result.ok).toBe(false);
     if (!result.ok) {

@@ -98,7 +98,7 @@ type WritesPolicy = 'open' | 'readonly' | 'custom';
 
 | Property | Type | Required | Description |
 | --- | --- | --- | --- |
-| `type` | `'hasOne' \| 'hasMany' \| 'belongsToMany' \| 'morphTo' \| 'morphMany'` | yes | Cardinality. belongsTo is NOT here — declare via foreignId field instead. |
+| `type` | `'hasOne' \| 'hasMany' \| 'belongsToMany' \| 'morphTo' \| 'morphMany'` | yes | Cardinality. belongsTo is NOT here - declare via foreignId field instead. |
 | `model` | `string` | yes | Target resource's PascalCase name. |
 | `foreignKey` | `string` | no | FK column name override. Defaults to Laravel convention. |
 | `localKey` | `string` | no | Local key override. Defaults to 'id'. |

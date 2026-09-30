@@ -38,7 +38,7 @@ program
 
     if (result.ok) {
       console.log(
-        `${kleur.green('✓')} ${kleur.bold(result.document.resource)} — valid (${result.filePath})`,
+        `${kleur.green('✓')} ${kleur.bold(result.document.resource)} - valid (${result.filePath})`,
       );
       const fieldCount = Object.keys(result.document.fields).length;
       const relCount = Object.keys(result.document.relationships ?? {}).length;
@@ -221,8 +221,8 @@ program
     });
 
     const header = options.dryRun
-      ? `${kleur.yellow('●')} ${kleur.bold('Plan (no files written)')} — out=${kleur.dim(options.out)}`
-      : `${kleur.green('●')} ${kleur.bold('Generated')} — out=${kleur.dim(options.out)}`;
+      ? `${kleur.yellow('●')} ${kleur.bold('Plan (no files written)')} - out=${kleur.dim(options.out)}`
+      : `${kleur.green('●')} ${kleur.bold('Generated')} - out=${kleur.dim(options.out)}`;
     console.log(header);
 
     for (const action of plan) {
@@ -300,7 +300,7 @@ program
     }
 
     // Print diff summary
-    console.log(`${kleur.bold(current.resource)} — pending changes:`);
+    console.log(`${kleur.bold(current.resource)} - pending changes:`);
     for (const a of diff.added) {
       console.log(`  ${kleur.green('+ ADD ')} ${a.name} (${a.field.type})`);
     }
@@ -312,7 +312,7 @@ program
     }
     for (const c of diff.changed) {
       const props = c.changes.map((cc) => cc.property).join(', ');
-      console.log(`  ${kleur.yellow('~ WARN')} ${c.name} (${props}) — manual ALTER required`);
+      console.log(`  ${kleur.yellow('~ WARN')} ${c.name} (${props}) - manual ALTER required`);
     }
 
     const table = current.table ?? defaultTable(current.resource);
@@ -336,7 +336,7 @@ program
     );
     if (diff.changed.length > 0) {
       console.log(
-        `${kleur.yellow('!')} ${diff.changed.length} field(s) have type/constraint changes — review TODO comments in the migration before running.`,
+        `${kleur.yellow('!')} ${diff.changed.length} field(s) have type/constraint changes - review TODO comments in the migration before running.`,
       );
     }
   });

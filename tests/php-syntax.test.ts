@@ -50,7 +50,7 @@ const examplesDir = join(import.meta.dirname, '..', 'examples');
 
 describe('PHP syntax validity of generated artifacts', () => {
   if (!HAS_PHP) {
-    it.skip('skipped — `php` not on PATH', () => {});
+    it.skip('skipped - `php` not on PATH', () => {});
     return;
   }
 

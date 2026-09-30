@@ -272,7 +272,7 @@ class Widget extends Resource
  * Parity lock: PUDO must be able to express EVERY property in the UDO v1
  * schema. The expectations below are derived from the schema file itself, so
  * adding a property to udo-v1.schema.json without teaching the PUDO runtime to
- * emit it fails here — the two authoring formats cannot silently drift apart.
+ * emit it fails here - the two authoring formats cannot silently drift apart.
  */
 describe('PUDO ↔ schema parity', () => {
   const schema = JSON.parse(
@@ -351,14 +351,14 @@ class Everything extends Resource
     if (!result.ok) return;
     const doc = result.document as Record<string, any>;
 
-    // Document level — every schema property must be expressible ($schema is
+    // Document level - every schema property must be expressible ($schema is
     // JSON-editor-only, so it is exempt).
     const docProps = Object.keys(schema.properties).filter((p) => p !== '$schema');
     for (const prop of docProps) {
       expect(doc, `document property '${prop}' missing from PUDO output`).toHaveProperty(prop);
     }
 
-    // Field level — the union of emitted field keys must cover the schema's
+    // Field level - the union of emitted field keys must cover the schema's
     // field properties.
     const fieldProps = Object.keys(schema.$defs.field.properties);
     const seenField = new Set(

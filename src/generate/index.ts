@@ -67,7 +67,7 @@ export interface GenOptions {
    * deliberately separate from --force.
    */
   forceScaffold?: boolean;
-  /** When true, do not write — just return the plan. */
+  /** When true, do not write - just return the plan. */
   dryRun?: boolean;
   /** Used to make migration filenames deterministic in tests. */
   now?: () => Date;
@@ -386,7 +386,7 @@ export async function planAndGenerate(
     const manifestChanged = writeIfNeeded(manifestPath, contents, dryRun);
     plan.push({ artifact: 'manifest', kind: manifestChanged ? 'WRITE' : 'SKIP-UNCHANGED', path: manifestPath, contents });
 
-    // URPC client manifest — the single `urpc` object over all *.urpc.ts.
+    // URPC client manifest - the single `urpc` object over all *.urpc.ts.
     const urpcManifestPath = join(udoDir, 'urpc.ts');
     const urpcContents = buildUrpcManifest(udoDir);
     const urpcChanged = writeIfNeeded(urpcManifestPath, urpcContents, dryRun);

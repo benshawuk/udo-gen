@@ -69,7 +69,7 @@ describe('every primitive type renders a model base with correct casts', () => {
 });
 
 describe('every primitive type produces a valid TS shape', () => {
-  // `json` is intentionally `unknown` / `z.unknown()` — JSON can hold anything.
+  // `json` is intentionally `unknown` / `z.unknown()` - JSON can hold anything.
   const EXPECT_NON_UNKNOWN = ALL_TYPES.filter((t) => t !== 'json');
 
   for (const t of EXPECT_NON_UNKNOWN) {

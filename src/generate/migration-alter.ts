@@ -161,7 +161,7 @@ export function buildAlterContext(
   for (const c of diff.changed) {
     const props = c.changes.map((cc) => cc.property).join(', ');
     warnings.push(
-      `Field '${c.name}' changed (${props}). Type/constraint changes require a manual ALTER — review and edit the migration before running.`,
+      `Field '${c.name}' changed (${props}). Type/constraint changes require a manual ALTER - review and edit the migration before running.`,
     );
   }
 

@@ -5,8 +5,8 @@ import type { UdoDocument, UdoRelationship } from '../../src/types.js';
 /**
  * Each Eloquent relationship method must declare the return type that matches
  * the relation call, AND the model base must import the matching class. A
- * mismatch (e.g. hasMany declaring `: HasOne`) is valid PHP syntax — so
- * `php -l` passes — but throws a TypeError at runtime when Laravel returns the
+ * mismatch (e.g. hasMany declaring `: HasOne`) is valid PHP syntax - so
+ * `php -l` passes - but throws a TypeError at runtime when Laravel returns the
  * real relation object. These tests pin the method body + return type together,
  * and the rendered import alongside it.
  *

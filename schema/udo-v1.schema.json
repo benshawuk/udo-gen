@@ -322,7 +322,7 @@
       "properties": {
         "type": {
           "enum": ["hasOne", "hasMany", "belongsToMany", "morphTo", "morphMany"],
-          "description": "Cardinality. belongsTo is NOT here — declare via foreignId field instead."
+          "description": "Cardinality. belongsTo is NOT here - declare via foreignId field instead."
         },
         "model": {
           "type": "string",

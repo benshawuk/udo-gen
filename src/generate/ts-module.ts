@@ -174,7 +174,7 @@ export interface TsModuleContext {
   fields: TsField[];
   /** Fields that appear in the read Shape (all fields minus hidden ones). */
   shapeFields: { name: string; shapeType: string }[];
-  /** Computed accessors ($appends) — read-only, serialized, not writable. */
+  /** Computed accessors ($appends) - read-only, serialized, not writable. */
   appends: { name: string; shapeType: string }[];
   fieldsMetadata: { name: string; meta: string }[];
   timestamps: boolean;

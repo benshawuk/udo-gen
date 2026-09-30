@@ -229,7 +229,7 @@ describe('renderMigration structural ordering', () => {
     });
     // A unique composite must NOT silently downgrade to a plain ->index().
     // (If this fails, the migration builder is dropping the `unique` flag on
-    // composite indexes — a real bug to fix in src/generate/migration.ts.)
+    // composite indexes - a real bug to fix in src/generate/migration.ts.)
     expect(out).toContain("$table->unique(['team_id', 'user_id']);");
   });
 });

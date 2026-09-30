@@ -285,8 +285,15 @@ program
       process.exit(1);
     }
 
-    const diff = diffUdo(snapshot, current);
-    const hasAny = diff.added.length + diff.removed.length + diff.changed.length;
+    let diff;
+    try {
+      diff = diffUdo(snapshot, current);
+    } catch (e) {
+      console.error(`${kleur.red('✗')} ${e instanceof Error ? e.message : String(e)}`);
+      process.exit(1);
+    }
+    const hasAny =
+      diff.added.length + diff.renamed.length + diff.removed.length + diff.changed.length;
     if (hasAny === 0) {
       console.log(`${kleur.dim('●')} No changes detected for ${current.resource}.`);
       return;
@@ -296,6 +303,9 @@ program
     console.log(`${kleur.bold(current.resource)} — pending changes:`);
     for (const a of diff.added) {
       console.log(`  ${kleur.green('+ ADD ')} ${a.name} (${a.field.type})`);
+    }
+    for (const r of diff.renamed) {
+      console.log(`  ${kleur.cyan('~ MOVE')} ${r.from} -> ${r.to}`);
     }
     for (const r of diff.removed) {
       console.log(`  ${kleur.red('- DROP')} ${r.name}`);

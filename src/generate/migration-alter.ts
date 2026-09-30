@@ -20,6 +20,11 @@ export interface FieldChange {
 
 export interface UdoDiff {
   added: { name: string; field: UdoField }[];
+  /**
+   * Fields renamed through an explicit `renamedFrom` marker. Renames are never
+   * inferred: a drop plus an add of the same type is still a drop plus an add.
+   */
+  renamed: { from: string; to: string; field: UdoField }[];
   removed: { name: string; field: UdoField }[];
   changed: { name: string; changes: FieldChange[]; before: UdoField; after: UdoField }[];
 }
@@ -44,33 +49,63 @@ const COMPARABLE_PROPS: (keyof UdoField)[] = [
 export function diffUdo(snapshot: UdoDocument, current: UdoDocument): UdoDiff {
   const snapFields = snapshot.fields ?? {};
   const curFields = current.fields ?? {};
+  const has = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k);
 
   const added: UdoDiff['added'] = [];
+  const renamed: UdoDiff['renamed'] = [];
   const removed: UdoDiff['removed'] = [];
   const changed: UdoDiff['changed'] = [];
 
+  // Explicit renames first. A marker whose rename has already been migrated
+  // (the snapshot knows the new name) is inert, so it can stay in the UDO.
+  const renameSources = new Set<string>();
+  const renameTargets = new Map<string, string>();
+  for (const [name, field] of Object.entries(curFields)) {
+    const from = field.renamedFrom;
+    if (from === undefined || has(snapFields, name)) continue;
+    if (from === name) {
+      throw new Error(`${current.resource}: field '${name}' is marked renamedFrom itself.`);
+    }
+    if (has(curFields, from)) {
+      throw new Error(
+        `${current.resource}: field '${name}' is renamedFrom '${from}', but '${from}' is still declared. ` +
+          `Remove the old field, or drop the renamedFrom marker.`,
+      );
+    }
+    if (!has(snapFields, from)) {
+      throw new Error(
+        `${current.resource}: field '${name}' is renamedFrom '${from}', but the snapshot has no field '${from}'. ` +
+          `Check the old name, or drop the marker to add '${name}' as a new column.`,
+      );
+    }
+    if (renameSources.has(from)) {
+      throw new Error(
+        `${current.resource}: more than one field is renamedFrom '${from}'.`,
+      );
+    }
+    renameSources.add(from);
+    renameTargets.set(name, from);
+    renamed.push({ from, to: name, field });
+  }
+
   for (const name of Object.keys(curFields)) {
-    if (!(name in snapFields)) {
+    const before = has(snapFields, name) ? snapFields[name] : snapFields[renameTargets.get(name) ?? ''];
+    if (before === undefined) {
       added.push({ name, field: curFields[name]! });
-    } else {
-      const changes = compareFields(snapFields[name]!, curFields[name]!);
-      if (changes.length > 0) {
-        changed.push({
-          name,
-          changes,
-          before: snapFields[name]!,
-          after: curFields[name]!,
-        });
-      }
+      continue;
+    }
+    const changes = compareFields(before, curFields[name]!);
+    if (changes.length > 0) {
+      changed.push({ name, changes, before, after: curFields[name]! });
     }
   }
   for (const name of Object.keys(snapFields)) {
-    if (!(name in curFields)) {
+    if (!has(curFields, name) && !renameSources.has(name)) {
       removed.push({ name, field: snapFields[name]! });
     }
   }
 
-  return { added, removed, changed };
+  return { added, renamed, removed, changed };
 }
 
 function compareFields(before: UdoField, after: UdoField): FieldChange[] {
@@ -94,6 +129,8 @@ function compareFields(before: UdoField, after: UdoField): FieldChange[] {
 export interface AlterMigrationContext {
   resource: string;
   table: string;
+  renameColumns: string[];
+  reverseRenames: string[]; // renames back, for down()
   addColumns: string[];
   dropColumns: string[];
   reverseAddDrops: string[]; // drops for added columns (down())
@@ -106,6 +143,13 @@ export function buildAlterContext(
   diff: UdoDiff,
 ): AlterMigrationContext {
   const table = current.table ?? defaultTable(current.resource);
+
+  const renameColumns = diff.renamed.map(
+    ({ from, to }) => `$table->renameColumn('${from}', '${to}');`,
+  );
+  const reverseRenames = diff.renamed.map(
+    ({ from, to }) => `$table->renameColumn('${to}', '${from}');`,
+  );
 
   const addColumns = diff.added.map(({ name, field }) => buildColumnLine(name, field));
   const dropColumns = diff.removed.map(({ name }) => `$table->dropColumn('${name}');`);
@@ -124,6 +168,8 @@ export function buildAlterContext(
   return {
     resource: current.resource,
     table,
+    renameColumns,
+    reverseRenames,
     addColumns,
     dropColumns,
     reverseAddDrops,

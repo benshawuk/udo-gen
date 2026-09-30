@@ -38,6 +38,7 @@ class Field
     private ?string $displayFormat = null;
     private bool $hidden = false;
     private ?string $cast = null;
+    private ?string $renamedFrom = null;
 
     public function __construct(string $type)
     {
@@ -241,6 +242,16 @@ class Field
         return $this;
     }
 
+    /**
+     * The field's previous name. `udo migrate` emits a renameColumn instead of
+     * a drop plus add. Harmless to leave in place after the rename is migrated.
+     */
+    public function renamedFrom(string $previousName): static
+    {
+        $this->renamedFrom = $previousName;
+        return $this;
+    }
+
     public function toArray(): array
     {
         $out = ['type' => $this->type];
@@ -263,6 +274,7 @@ class Field
         if ($this->label !== null) $out['label'] = $this->label;
         if ($this->hidden) $out['hidden'] = true;
         if ($this->cast !== null) $out['cast'] = $this->cast;
+        if ($this->renamedFrom !== null) $out['renamedFrom'] = $this->renamedFrom;
 
         $validation = [];
         if ($this->backendRules !== []) $validation['backend'] = $this->backendRules;

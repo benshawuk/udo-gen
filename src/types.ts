@@ -75,6 +75,12 @@ export interface UdoField {
   hidden?: boolean;
   /** Override the inferred Eloquent cast, e.g. 'hashed', 'encrypted', 'encrypted:array'. */
   cast?: string;
+  /**
+   * The field's previous name. `udo migrate` emits a renameColumn instead of a
+   * drop plus add when the snapshot still has the old name and not the new
+   * one. Harmless to leave in place once the rename has been migrated.
+   */
+  renamedFrom?: string;
   validation?: {
     backend?: string[];
     frontend?: string[];

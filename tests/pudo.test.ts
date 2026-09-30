@@ -308,7 +308,7 @@ class Everything extends Resource
             ->widget('textarea')->help('x.help')->placeholder('x.ph')->displayFormat('currency:USD')
             ->rules(backend: ['unique:everythings,title'], frontend: ['startsWith:a'])
             ->skipRules(frontend: ['max']);
-        $table->string('code', 8)->unique()->index()->default('none');
+        $table->string('code', 8)->unique()->index()->default('none')->renamedFrom('old_code');
         $table->string('slug_thing')->format('slug')->nullable();
         $table->string('secret')->hidden()->cast('encrypted');
         $table->enum('status', ['draft', 'live']);

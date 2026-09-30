@@ -90,6 +90,7 @@ type WritesPolicy = 'open' | 'readonly' | 'custom';
 | `label` | `string` | no | Translation key override. If omitted, convention is '{resource}.fields.{field_name}'. |
 | `hidden` | `boolean` | no | Exclude from API serialization (Laravel $hidden) + the read Shape. Still writable. |
 | `cast` | `string` | no | Override the inferred Eloquent cast, e.g. 'hashed', 'encrypted', 'encrypted:array'. |
+| `renamedFrom` | `string` | no | The field's previous name. `udo migrate` emits a renameColumn instead of a drop plus add when the snapshot still has the old name and not the new one. Harmless to leave in place once the rename has been migrated. |
 | `validation` | `{ backend?: string[]; frontend?: string[]; skip?: { backend?: string[]; frontend?: string[] }; }` | no | Escape hatches for FE/BE validation divergence. Use only when semantic facets aren't enough. |
 | `ui` | `{ widget?: string; help?: string; placeholder?: string; format?: string; }` | no | Per-field UI hints. All optional; widget defaults are inferred from type+format. |
 

@@ -118,7 +118,8 @@ Every field has a `type` (storage primitive). Most fields have at most 3-4 prope
 
 ```
 string  text  longText  mediumText
-integer  bigInteger  tinyInteger  unsignedInteger  unsignedTinyInteger
+integer  bigInteger  tinyInteger  smallInteger
+unsignedInteger  unsignedTinyInteger  unsignedSmallInteger  unsignedBigInteger
 decimal  float  double
 boolean
 date  dateTime  timestamp  time

@@ -77,7 +77,8 @@ Field types (`PrimitiveType`):
 
 ```
 string  text  longText  mediumText
-integer  bigInteger  tinyInteger  unsignedInteger  unsignedTinyInteger
+integer  bigInteger  tinyInteger  smallInteger
+unsignedInteger  unsignedTinyInteger  unsignedSmallInteger  unsignedBigInteger
 decimal  float  double
 boolean
 date  dateTime  timestamp  time
@@ -179,8 +180,8 @@ sides agree on every field.
 | UDO type | Migration column | Eloquent cast | Laravel rule | Zod | TS read type |
 | --- | --- | --- | --- | --- | --- |
 | string, text, longText, mediumText | same-named column (`string(N)` with `length`) | - | `string` | `z.string()` | `string` |
-| integer, bigInteger, tinyInteger | same | `integer` | `integer` | `z.number().int()` | `number` |
-| unsignedInteger, unsignedTinyInteger | same | `integer` | `integer` | `.int().nonnegative()` | `number` |
+| integer, bigInteger, tinyInteger, smallInteger | same | `integer` | `integer` | `z.number().int()` | `number` |
+| unsignedInteger, unsignedTinyInteger, unsignedSmallInteger, unsignedBigInteger | same | `integer` | `integer` | `.int().nonnegative()` | `number` |
 | foreignId | `foreignId()->constrained()` | `integer` | `integer`, `exists:` | `.int().nonnegative()` | `number` |
 | decimal | `decimal(p, s)` | `decimal:s` | `numeric` | string matching a decimal regex | `string` |
 | float, double | same | `float` | `numeric` | `z.number()` | `number` |

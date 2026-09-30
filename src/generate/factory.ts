@@ -81,13 +81,16 @@ function fakeForField(name: string, field: UdoField): string {
       return 'fake()->paragraphs(2, true)';
     case 'integer':
     case 'bigInteger':
-    case 'tinyInteger': {
+    case 'tinyInteger':
+    case 'smallInteger': {
       const min = field.min ?? -1000;
       const max = field.max ?? 1000;
       return `fake()->numberBetween(${min}, ${max})`;
     }
     case 'unsignedInteger':
-    case 'unsignedTinyInteger': {
+    case 'unsignedTinyInteger':
+    case 'unsignedSmallInteger':
+    case 'unsignedBigInteger': {
       const min = field.min ?? 0;
       const max = field.max ?? 1000;
       return `fake()->numberBetween(${min}, ${max})`;

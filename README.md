@@ -612,7 +612,8 @@ PUDO-related runs in your app):
 
 ```
 string  text  longText  mediumText
-integer  bigInteger  tinyInteger  unsignedInteger  unsignedTinyInteger
+integer  bigInteger  tinyInteger  smallInteger
+unsignedInteger  unsignedTinyInteger  unsignedSmallInteger  unsignedBigInteger
 decimal  float  double
 boolean
 date  dateTime  timestamp  time
@@ -650,7 +651,7 @@ fields; Laravel reads `{morphName}_type` and `{morphName}_id`:
 "fields": {
   "body":             { "type": "text", "required": true },
   "commentable_type": { "type": "string", "required": true },
-  "commentable_id":   { "type": "bigInteger", "required": true }
+  "commentable_id":   { "type": "unsignedBigInteger", "required": true }
 },
 "relationships": {
   "commentable": { "type": "morphTo", "model": "Comment", "morphName": "commentable" }

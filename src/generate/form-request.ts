@@ -16,6 +16,9 @@ const NUMERIC_TYPES: PrimitiveType[] = [
   'tinyInteger',
   'unsignedInteger',
   'unsignedTinyInteger',
+  'smallInteger',
+  'unsignedSmallInteger',
+  'unsignedBigInteger',
   'foreignId',
 ];
 

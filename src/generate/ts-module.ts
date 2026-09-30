@@ -17,11 +17,16 @@ const INT_TYPES: PrimitiveType[] = [
   'tinyInteger',
   'unsignedInteger',
   'unsignedTinyInteger',
+  'smallInteger',
+  'unsignedSmallInteger',
+  'unsignedBigInteger',
   'foreignId',
 ];
 const UNSIGNED_TYPES: PrimitiveType[] = [
   'unsignedInteger',
   'unsignedTinyInteger',
+  'unsignedSmallInteger',
+  'unsignedBigInteger',
   'foreignId',
 ];
 

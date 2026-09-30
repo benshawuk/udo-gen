@@ -46,6 +46,9 @@ function castFor(name: string, field: UdoField): CastRow | null {
     case 'tinyInteger':
     case 'unsignedInteger':
     case 'unsignedTinyInteger':
+    case 'smallInteger':
+    case 'unsignedSmallInteger':
+    case 'unsignedBigInteger':
     case 'foreignId':
       return { field: name, cast: 'integer' };
     case 'float':

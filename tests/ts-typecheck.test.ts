@@ -95,6 +95,7 @@ describe('Generated TS UDO modules typecheck under strict mode', () => {
       'string', 'text', 'longText', 'mediumText',
       'integer', 'bigInteger', 'tinyInteger',
       'unsignedInteger', 'unsignedTinyInteger',
+      'smallInteger', 'unsignedSmallInteger', 'unsignedBigInteger',
       'decimal', 'float', 'double', 'boolean',
       'date', 'dateTime', 'timestamp', 'time',
       'json', 'uuid', 'foreignId', 'binary',

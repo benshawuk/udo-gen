@@ -70,6 +70,21 @@ class Blueprint
         return $this->add($name, 'unsignedTinyInteger');
     }
 
+    public function smallInteger(string $name): Field
+    {
+        return $this->add($name, 'smallInteger');
+    }
+
+    public function unsignedSmallInteger(string $name): Field
+    {
+        return $this->add($name, 'unsignedSmallInteger');
+    }
+
+    public function unsignedBigInteger(string $name): Field
+    {
+        return $this->add($name, 'unsignedBigInteger');
+    }
+
     public function decimal(string $name, ?int $precision = null, ?int $scale = null): Field
     {
         $field = $this->add($name, 'decimal');

@@ -97,3 +97,60 @@ describe('renderFormRequest', () => {
     expect(output).toContain('$isUpdate = in_array');
   });
 });
+
+describe('unique columns', () => {
+  const doc = (fields: UdoDocument['fields'], extra: Partial<UdoDocument> = {}): UdoDocument => ({
+    udoVersion: 1,
+    resource: 'OrderItem',
+    fields,
+    ...extra,
+  });
+
+  it('validates a unique column, ignoring the row being updated', async () => {
+    const out = await renderFormRequest(doc({ sku: { type: 'string', required: true, unique: true } }));
+    expect(out).toContain('use Illuminate\\Validation\\Rule;');
+    expect(out).toContain(
+      "'sku' => [$isUpdate ? 'sometimes' : 'required', 'string', Rule::unique('order_items', 'sku')->ignore($this->route('order_item'))],",
+    );
+    expect(out).toContain('@return array<string, array<int, \\Illuminate\\Validation\\Rules\\Unique|string>>');
+  });
+
+  it('uses a custom table for both the rule and the route parameter', async () => {
+    const out = await renderFormRequest(
+      doc({ code: { type: 'string', unique: true } }, { table: 'stock_codes' }),
+    );
+    expect(out).toContain("Rule::unique('stock_codes', 'code')->ignore($this->route('stock_code'))");
+  });
+
+  it('upgrades a hand-written unique: rule on its own column so updates ignore the row', async () => {
+    for (const rule of ['unique:order_items,slug', 'unique:order_items']) {
+      const out = await renderFormRequest(
+        doc({ slug: { type: 'string', validation: { backend: [rule] } } }),
+      );
+      expect(out).toContain("Rule::unique('order_items', 'slug')->ignore($this->route('order_item'))");
+      expect(out).not.toContain(`'${rule}'`);
+    }
+  });
+
+  it('leaves a unique: rule on another table or column verbatim', async () => {
+    const out = await renderFormRequest(
+      doc({ slug: { type: 'string', unique: true, validation: { backend: ['unique:legacy_items,code'] } } }),
+    );
+    expect(out).not.toContain('Rule::unique');
+    expect(out).not.toContain('use Illuminate\\Validation\\Rule;');
+    expect(out).toContain("'unique:legacy_items,code'");
+  });
+
+  it('honours validation.skip.backend: unique', async () => {
+    const out = await renderFormRequest(
+      doc({ slug: { type: 'string', unique: true, validation: { skip: { backend: ['unique'] } } } }),
+    );
+    expect(out).not.toContain('Rule::unique');
+  });
+
+  it('adds nothing for a resource without unique columns', async () => {
+    const out = await renderFormRequest(doc({ name: { type: 'string' } }));
+    expect(out).not.toContain('Rule');
+    expect(out).toContain('@return array<string, array<int, string>>');
+  });
+});

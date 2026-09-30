@@ -86,3 +86,12 @@ describe('renderFactory', () => {
     expect(output).toContain('protected $model = Product::class;');
   });
 });
+
+describe('slug length', () => {
+  it('trims a fake slug to the declared max without a trailing hyphen', () => {
+    const ctx = buildFactoryContext({
+      udoVersion: 1, resource: 'Tag', fields: { slug: { type: 'string', format: 'slug', max: 60 } },
+    });
+    expect(ctx.rows[0]?.expression).toBe("rtrim(substr(fake()->slug(), 0, 60), '-')");
+  });
+});

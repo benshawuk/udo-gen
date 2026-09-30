@@ -5,7 +5,8 @@ declare(strict_types=1);
 namespace App\Http\Requests;
 
 use Illuminate\Foundation\Http\FormRequest;
-
+<% if (it.usesUniqueRule) { %>use Illuminate\Validation\Rule;
+<% } %>
 /**
  * Auto-generated from the <%= it.resource %> UDO by udo-gen.
  *
@@ -21,7 +22,7 @@ class <%= it.resource %>Request extends FormRequest
     }
 
     /**
-     * @return array<string, array<int, <% if (it.tenantScopedExists) { %>\Closure|string<% } else { %>string<% } %>>>
+     * @return array<string, array<int, <%= [it.tenantScopedExists ? '\\Closure' : null, it.usesUniqueRule ? '\\Illuminate\\Validation\\Rules\\Unique' : null, 'string'].filter(Boolean).join('|') %>>>
      */
     public function rules(): array
     {

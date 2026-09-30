@@ -47,7 +47,11 @@ function fakeForField(name: string, field: UdoField): string {
     case 'uuid':
       return 'fake()->uuid()';
     case 'slug':
-      return 'fake()->slug()';
+      // fake()->slug() runs to 60+ characters; trim to a declared max so the
+      // factory passes the generated FormRequest, without a trailing hyphen.
+      return typeof field.max === 'number'
+        ? `rtrim(substr(fake()->slug(), 0, ${field.max}), '-')`
+        : 'fake()->slug()';
     case 'ipAddress':
       return 'fake()->ipv4()';
     case 'password':

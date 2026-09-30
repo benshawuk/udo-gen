@@ -10,8 +10,9 @@ Master task list. Near-term goal: open-source the repo on GitHub.
 - [x] Add a `LICENSE` file (MIT).
 - [x] Add `license`, `repository`, `author`, `homepage`, `bugs`, and `keywords`
       fields to `package.json`.
-- [ ] Confirm publish contents: add a `files` allowlist (or `.npmignore`) so only
-      `dist/`, `schema/`, `templates/`, `bin/`, `README`, `LICENSE` ship.
+- [x] Confirm publish contents: add a `files` allowlist (or `.npmignore`) so only
+      `dist/`, `schema/`, `templates/`, `bin/`, `README`, `LICENSE` ship. Also
+      ships `php/`, which the CLI needs at runtime to evaluate `.pudo.php` files.
 - [ ] Add CI (GitHub Actions): install, `pnpm build`, `pnpm test` on push/PR.
 - [ ] Add `CONTRIBUTING.md` (optional, nice for OSS).
 

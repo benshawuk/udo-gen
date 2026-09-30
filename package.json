@@ -23,6 +23,15 @@
   "bin": {
     "udo": "./bin/udo"
   },
+  "files": [
+    "dist/",
+    "schema/",
+    "templates/",
+    "php/",
+    "bin/",
+    "README.md",
+    "LICENSE"
+  ],
   "scripts": {
     "build": "tsc",
     "dev": "tsx src/cli.ts",

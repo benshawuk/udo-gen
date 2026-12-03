@@ -33,6 +33,12 @@ export interface PivotSpec {
   timestamps: boolean;
   /** Whether udo gen writes the table's create migration. */
   migration: boolean;
+  /**
+   * Whether the UDO says `migration: true` in so many words: udo gen then
+   * writes the migration even where it would be back-dated among an existing
+   * app's migrations, or where a migration it cannot read mentions the table.
+   */
+  migrationDeclared: boolean;
   /** Whether the pivot carries anything beyond its two keys (columns or timestamps). */
   extended: boolean;
 }
@@ -68,6 +74,7 @@ export function pivotSpec(doc: UdoDocument, relation: string, rel: UdoRelationsh
     columns,
     timestamps,
     migration: pivot.migration !== false,
+    migrationDeclared: pivot.migration === true,
     extended: columns.length > 0 || timestamps,
   };
 }
@@ -123,8 +130,17 @@ export function pivotDocument(spec: PivotSpec): UdoDocument {
 /** Pivot column names that would collide with what the join row or Eloquent's pivot already has. */
 export const RESERVED_PIVOT_COLUMNS = ['id', 'created_at', 'updated_at', 'deleted_at', 'pivot'] as const;
 
-/** Field facets that mean nothing on a pivot column, which only a relation load reads. */
-const UNSUPPORTED_PIVOT_FACETS = ['hidden', 'inResource', 'belongsTo', 'references', 'onDelete', 'renamedFrom', 'format'] as const;
+/**
+ * Field facets that mean nothing on a pivot column, which only a relation
+ * load reads. `cast` is refused too: only Laravel's Pivot class could apply
+ * it, so an encrypted or hashed pivot column would reach the client as
+ * plaintext from one backend and ciphertext from another.
+ */
+const UNSUPPORTED_PIVOT_FACETS = ['hidden', 'inResource', 'belongsTo', 'references', 'onDelete', 'renamedFrom', 'format', 'cast'] as const;
+
+const FACET_REASON: Partial<Record<(typeof UNSUPPORTED_PIVOT_FACETS)[number], string>> = {
+  cast: 'a pivot column cannot have cast: only the Laravel backend could apply it, so the Go and Rust backends would send and store a different value; give the column its type and nothing more',
+};
 
 /** What the schema cannot say about a UDO's pivots: names that clash, and facets a pivot column cannot have. */
 export function pivotProblems(doc: UdoDocument): string[] {
@@ -151,7 +167,9 @@ export function pivotProblems(doc: UdoDocument): string[] {
         );
       }
       for (const facet of UNSUPPORTED_PIVOT_FACETS) {
-        if (field[facet] !== undefined) problems.push(`${where}/columns/${column}/${facet}: a pivot column cannot have ${facet}`);
+        if (field[facet] !== undefined) {
+          problems.push(`${where}/columns/${column}/${facet}: ${FACET_REASON[facet] ?? `a pivot column cannot have ${facet}`}`);
+        }
       }
     }
   }

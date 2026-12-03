@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { planAndGenerate, type PlannedAction } from '../../src/generate/index.js';
+import { checkProject } from '../../src/generate/check.js';
+import { createsTable, mentionsTable } from '../../src/generate/pivot-migration.js';
 import { buildModelTypes } from '../../src/generate/model-types.js';
 import { renderModelBase, renderPivotClass } from '../../src/generate/model-base.js';
 import { parseUdoFile, validateDocument } from '../../src/parse.js';
@@ -109,6 +111,13 @@ describe('pivot columns: the schema and the semantic checks', () => {
     ]);
   });
 
+  it('refuses a cast on a pivot column, which only the Laravel backend could apply', () => {
+    const rel: UdoRelationship = { type: 'belongsToMany', model: 'Tag', pivot: { columns: { note: { type: 'text', cast: 'encrypted' } } } };
+    expect(problems(project(rel))).toEqual([
+      '/relationships/tags/pivot/columns/note/cast: a pivot column cannot have cast: only the Laravel backend could apply it, so the Go and Rust backends would send and store a different value; give the column its type and nothing more',
+    ]);
+  });
+
   it('refuses pivot columns on a model related to itself, and the object form off a belongsToMany', () => {
     const self: UdoDocument = {
       udoVersion: 1,
@@ -186,9 +195,10 @@ describe('pivot migrations: written once both tables exist, in any order', () =>
     it(`${backend}: waits for the second table, then stamps the pivot a second after the later one`, async () => {
       const root = skeleton(backend);
       const first = await gen(project(), root, backend);
-      expect(pivotActions(first).map((a) => [a.kind, a.reason])).toEqual([
-        ['SKIP-PIVOT-PENDING', 'pivot project_tag: no create migration for tags yet; the first udo gen run that finds both writes it'],
-      ]);
+      expect(pivotActions(first).map((a) => a.kind)).toEqual(['SKIP-PIVOT-PENDING']);
+      expect(pivotActions(first)[0]!.reason).toMatch(
+        /^pivot project_tag: no create migration for tags yet; the first udo gen run that finds both writes it \(generate Tag\)\. .*"migration": false/,
+      );
       // Tag declares the relation bare; the pivot's columns come from Project's declaration.
       const second = await gen(tag({ type: 'belongsToMany', model: 'Project', pivot: 'project_tag' }), root, backend, () => new Date(2026, 0, 2, 3, 9, 0));
       const written = pivotActions(second).find((a) => a.kind === 'WRITE')!;
@@ -254,7 +264,7 @@ describe('pivot migrations: written once both tables exist, in any order', () =>
         'a Schema::create inside another migration',
         (root) => writeFileSync(join(root, 'database/migrations/2020_01_01_000000_create_lookup_tables.php'), "<?php\nSchema::create('project_tag', fn () => null);\n"),
         tags,
-        /created by 2020_01_01_000000_create_lookup_tables\.php/,
+        /created by database\/migrations\/2020_01_01_000000_create_lookup_tables\.php/,
       ],
       [
         'a resource UDO owning the table',
@@ -305,6 +315,381 @@ describe('pivot migrations: written once both tables exist, in any order', () =>
   });
 });
 
+const LATER = () => new Date(2026, 0, 2, 3, 9, 0);
+/** What udo gen would have written for the pivot, had nothing stopped it. */
+const OURS = '2026_01_02_030901_create_project_tag_table';
+
+function put(root: string, rel: string, contents: string): void {
+  mkdirSync(join(root, rel, '..'), { recursive: true });
+  writeFileSync(join(root, rel), contents);
+}
+
+/** Tag generated, a hand-made file put in place, then Project with its pivot: the run that would write it. */
+async function arrangeThenProject(backend: string, files: Record<string, string>, rel: UdoRelationship = tags) {
+  const root = skeleton(backend);
+  await gen(tag(), root, backend);
+  for (const [path, contents] of Object.entries(files)) put(root, path, contents);
+  const plan = await gen(project(rel), root, backend, LATER);
+  return { root, actions: pivotActions(plan) };
+}
+
+const confirmed = (rel: UdoRelationship = tags): UdoRelationship => ({ ...rel, pivot: { ...(rel.pivot as object), migration: true } });
+
+describe('pivot migrations: never a second create table in an existing app', () => {
+  const made: Record<string, [string, Record<string, string>, 'SKIP-MIGRATION-PRESENT' | 'SKIP-PIVOT-UNCONFIRMED', RegExp][]> = {
+    laravel: [
+      [
+        'Schema::connection()->create',
+        { 'database/migrations/2020_01_01_000000_create_lookup_tables.php': "<?php\nSchema::connection('mysql')->create('project_tag', function (Blueprint $table) {});\n" },
+        'SKIP-MIGRATION-PRESENT',
+        /created by database\/migrations\/2020_01_01_000000_create_lookup_tables\.php/,
+      ],
+      [
+        'extra whitespace',
+        { 'database/migrations/2020_01_01_000000_make_pivots.php': "<?php\nSchema::create(  'project_tag' , function (Blueprint $table) {});\n" },
+        'SKIP-MIGRATION-PRESENT',
+        /created by/,
+      ],
+      [
+        'a constant table name',
+        { 'database/migrations/2020_01_01_000000_make_pivots.php': "<?php\nreturn new class extends Migration {\n    private const TABLE = 'project_tag';\n    public function up(): void { Schema::create(self::TABLE, fn () => null); }\n};\n" },
+        'SKIP-PIVOT-UNCONFIRMED',
+        /make_pivots\.php mentions the table/,
+      ],
+      [
+        'a table name in a property',
+        { 'database/migrations/2020_01_01_000000_make_pivots.php': "<?php\nreturn new class extends Migration {\n    protected $table = \"project_tag\";\n    public function up(): void { Schema::create($this->table, fn () => null); }\n};\n" },
+        'SKIP-PIVOT-UNCONFIRMED',
+        /mentions the table/,
+      ],
+      [
+        'a rename into the table',
+        { 'database/migrations/2020_01_01_000000_rename_project_tags.php': "<?php\nSchema::rename('project_tags', 'project_tag');\n" },
+        'SKIP-MIGRATION-PRESENT',
+        /created by database\/migrations\/2020_01_01_000000_rename_project_tags\.php/,
+      ],
+      [
+        'raw SQL',
+        { 'database/migrations/2020_01_01_000000_raw.php': "<?php\nDB::statement('CREATE TABLE IF NOT EXISTS `project_tag` (project_id bigint unsigned not null)');\n" },
+        'SKIP-MIGRATION-PRESENT',
+        /created by database\/migrations\/2020_01_01_000000_raw\.php/,
+      ],
+      [
+        'a subfolder of database/migrations',
+        { 'database/migrations/legacy/2020_01_01_000000_create_project_tag_table.php': '<?php\n' },
+        'SKIP-MIGRATION-PRESENT',
+        /existing create migration found/,
+      ],
+      [
+        'a directory loaded with loadMigrationsFrom',
+        {
+          'app/Providers/AppServiceProvider.php': "<?php\nclass AppServiceProvider extends ServiceProvider\n{\n    public function boot(): void\n    {\n        $this->loadMigrationsFrom(database_path('legacy'));\n    }\n}\n",
+          'database/legacy/2020_01_01_000000_make_pivots.php': "<?php\nSchema::create('project_tag', fn () => null);\n",
+        },
+        'SKIP-MIGRATION-PRESENT',
+        /created by database\/legacy\/2020_01_01_000000_make_pivots\.php/,
+      ],
+    ],
+    'laravel-go': [
+      [
+        'another receiver and extra whitespace',
+        { 'database/migrations/2020_01_01_000000_make_pivots.go': 'package migrations\n\nfunc makePivots(ctx context.Context) error {\n\treturn s.Create(ctx,   "project_tag", func(table *schema.Blueprint) {})\n}\n' },
+        'SKIP-MIGRATION-PRESENT',
+        /created by database\/migrations\/2020_01_01_000000_make_pivots\.go/,
+      ],
+      [
+        'a constant table name',
+        { 'database/migrations/2020_01_01_000000_make_pivots.go': 'package migrations\n\nconst pivotTable = "project_tag"\n\nfunc makePivots(ctx context.Context) error {\n\treturn schema.Create(ctx, pivotTable, func(table *schema.Blueprint) {})\n}\n' },
+        'SKIP-PIVOT-UNCONFIRMED',
+        /mentions the table/,
+      ],
+      [
+        'a rename into the table',
+        { 'database/migrations/2020_01_01_000000_rename_project_tags.go': 'package migrations\n\nfunc renameProjectTags(ctx context.Context) error {\n\treturn schema.Rename(ctx, "project_tags", "project_tag")\n}\n' },
+        'SKIP-MIGRATION-PRESENT',
+        /created by/,
+      ],
+      [
+        'raw SQL',
+        { 'database/migrations/2020_01_01_000000_raw.go': 'package migrations\n\nfunc raw(ctx context.Context) error {\n\t_, err := db.Exec(ctx, "CREATE TABLE project_tag (project_id BIGINT NOT NULL)")\n\treturn err\n}\n' },
+        'SKIP-MIGRATION-PRESENT',
+        /created by/,
+      ],
+      [
+        'a subfolder of database/migrations',
+        { 'database/migrations/legacy/2020_01_01_000000_create_project_tag_table.go': 'package legacy\n' },
+        'SKIP-MIGRATION-PRESENT',
+        /existing create migration found/,
+      ],
+    ],
+    'laravel-rust': [
+      [
+        'extra whitespace across lines',
+        { 'database/migrations/2020_01_01_000000_make_pivots.rs': 'pub async fn migrate(tx: &mut AnyTransaction<\'_>) -> laravel::Result<()> {\n    tx.schema()\n        .create(\n            "project_tag",\n            |table| {},\n        )\n        .await\n}\n' },
+        'SKIP-MIGRATION-PRESENT',
+        /created by database\/migrations\/2020_01_01_000000_make_pivots\.rs/,
+      ],
+      [
+        'a constant table name',
+        { 'database/migrations/2020_01_01_000000_make_pivots.rs': 'const TABLE: &str = "project_tag";\n\npub async fn migrate(tx: &mut AnyTransaction<\'_>) -> laravel::Result<()> {\n    tx.schema().create(TABLE, |table| {}).await\n}\n' },
+        'SKIP-PIVOT-UNCONFIRMED',
+        /mentions the table/,
+      ],
+      [
+        'a rename into the table',
+        { 'database/migrations/2020_01_01_000000_rename_project_tags.rs': 'pub async fn migrate(tx: &mut AnyTransaction<\'_>) -> laravel::Result<()> {\n    tx.schema().rename("project_tags", "project_tag").await\n}\n' },
+        'SKIP-MIGRATION-PRESENT',
+        /created by/,
+      ],
+      [
+        'raw SQL',
+        { 'database/migrations/2020_01_01_000000_raw.rs': 'pub async fn migrate(tx: &mut AnyTransaction<\'_>) -> laravel::Result<()> {\n    tx.execute("create table project_tag (project_id bigint not null)").await\n}\n' },
+        'SKIP-MIGRATION-PRESENT',
+        /created by/,
+      ],
+      [
+        'a subfolder of database/migrations',
+        { 'database/migrations/legacy/2020_01_01_000000_create_project_tag_table.rs': '' },
+        'SKIP-MIGRATION-PRESENT',
+        /existing create migration found/,
+      ],
+    ],
+  };
+
+  for (const [backend, cases] of Object.entries(made)) {
+    it(`${backend}: finds a pivot table made by hand in every form a migration makes it`, async () => {
+      for (const [what, files, kind, reason] of cases) {
+        const { root, actions } = await arrangeThenProject(backend, files);
+        expect(actions.map((a) => a.kind), what).toEqual([kind]);
+        expect(actions[0]!.reason, what).toMatch(reason);
+        expect(migrations(root).some((f) => f.startsWith(OURS)), what).toBe(false);
+        if (kind === 'SKIP-PIVOT-UNCONFIRMED') {
+          // Both ways out are named, in the plan the developer reads.
+          expect(actions[0]!.warning, what).toMatch(/mentions 'project_tag'/);
+          expect(actions[0]!.warning, what).toMatch(/"migration": false .*pivotOwnedElsewhere\(\)/);
+          expect(actions[0]!.warning, what).toMatch(/"migration": true .*pivotMigration\(\)/);
+          // Saying migration: true writes it.
+          const plan = await gen(project(confirmed()), root, backend, LATER);
+          expect(pivotActions(plan).map((a) => a.kind), what).toContain('WRITE');
+          expect(migrations(root).some((f) => f.startsWith(OURS)), what).toBe(true);
+        }
+      }
+    });
+
+    it(`${backend}: waits for migration: true or false when the pivot would be dated before migrations the app has run`, async () => {
+      const ext = { laravel: '.php', 'laravel-go': '.go', 'laravel-rust': '.rs' }[backend]!;
+      const root = skeleton(backend);
+      // An existing app: both tables made long ago, and the app has moved on since.
+      await gen(tag(), root, backend);
+      await gen({ ...project(), relationships: {} }, root, backend, LATER);
+      put(root, `database/migrations/2026_03_01_000000_add_colour_to_tags_table${ext}`, ext === '.php' ? '<?php\n' : ext === '.go' ? 'package migrations\n' : '');
+      const at = () => new Date(2026, 3, 1, 9, 0, 0);
+      const guarded = pivotActions(await gen(project(), root, backend, at));
+      expect(guarded.map((a) => a.kind)).toEqual(['SKIP-PIVOT-UNCONFIRMED']);
+      expect(guarded[0]!.warning).toMatch(/the project_tag pivot migration would be dated 2026_01_02_030901, after its two tables but before migrations this app has already run \(the newest is database\/migrations\/2026_03_01_000000_add_colour_to_tags_table/);
+      expect(guarded[0]!.warning).toMatch(/If project_tag already exists, set "migration": false on the pivot of Project\.tags \(pivotOwnedElsewhere\(\) in a PUDO, GUDO or RUDO\); if it does not, set "migration": true \(pivotMigration\(\)\)/);
+      expect(migrations(root).some((f) => f.includes('project_tag'))).toBe(false);
+      // Generating any other UDO does not write it either.
+      expect(pivotActions(await gen(tag(), root, backend, at)).map((a) => a.kind)).not.toContain('WRITE');
+      expect(migrations(root).some((f) => f.includes('project_tag'))).toBe(false);
+
+      const opted = pivotActions(await gen(project({ ...tags, pivot: { ...(tags.pivot as object), migration: false } }), root, backend, at));
+      expect(opted.map((a) => a.kind)).toEqual(['SKIP-OPTED-OUT']);
+      const written = pivotActions(await gen(project(confirmed()), root, backend, at));
+      expect(written.find((a) => a.kind === 'WRITE')?.path.endsWith(`${OURS}${ext}`)).toBe(true);
+    });
+  }
+
+  it('a fresh project still gets its pivot: written in the same run as its later table, or by the run that adds the relation', async () => {
+    const root = skeleton('laravel');
+    await gen(tag(), root, 'laravel');
+    const plan = await gen(project(), root, 'laravel', LATER);
+    expect(pivotActions(plan).map((a) => [a.kind, a.warning])).toEqual([['WRITE', undefined]]);
+
+    // Both tables made, nothing since: adding the relation later still writes it.
+    const later = skeleton('laravel');
+    await gen(tag(), later, 'laravel');
+    await gen({ ...project(), relationships: {} }, later, 'laravel', LATER);
+    const added = await gen(project(), later, 'laravel', () => new Date(2026, 5, 1, 0, 0, 0));
+    expect(pivotActions(added).map((a) => a.kind)).toEqual(['WRITE']);
+    expect(migrations(later)).toContain(`${OURS}.php`);
+  });
+
+  it('reads each form of a create, a rename and raw SQL, and nothing that merely names a longer table', () => {
+    expect(createsTable("Schema::connection('pgsql')->create('project_tag', fn () => null);", 'project_tag')).toBe(true);
+    expect(createsTable('schema.Create(ctx, "project_tag", f)', 'project_tag')).toBe(true);
+    expect(createsTable('.create(\n  "project_tag",', 'project_tag')).toBe(true);
+    expect(createsTable("Schema::rename('old', 'project_tag');", 'project_tag')).toBe(true);
+    expect(createsTable('RENAME TABLE old TO project_tag', 'project_tag')).toBe(true);
+    expect(createsTable('ALTER TABLE old RENAME TO "project_tag"', 'project_tag')).toBe(true);
+    expect(createsTable("Schema::create('project_tags', fn () => null);", 'project_tag')).toBe(false);
+    expect(createsTable('CREATE TABLE project_tags (id int)', 'project_tag')).toBe(false);
+    expect(createsTable("Schema::rename('project_tag', 'project_tags');", 'project_tag')).toBe(false);
+    expect(mentionsTable("const TABLE = 'project_tag';", 'project_tag')).toBe(true);
+    expect(mentionsTable("$table->foreignId('project_tag_id');", 'project_tag')).toBe(false);
+  });
+});
+
+describe('pivot migrations: the related table, as its UDO names it', () => {
+  const labels = (): UdoDocument => ({ ...tag(), table: 'labels' });
+  for (const [backend, foreign] of [
+    ['laravel', "constrained('labels')"],
+    ['laravel-go', 'References("labels")'],
+    ['laravel-rust', 'references("labels")'],
+  ] as const) {
+    it(`${backend}: points the foreign key at the related UDO's table, in either order`, async () => {
+      const root = skeleton(backend);
+      await gen(labels(), root, backend);
+      const plan = await gen(project(), root, backend, LATER);
+      const written = pivotActions(plan).find((a) => a.kind === 'WRITE')!;
+      expect(written.contents).toContain(foreign);
+
+      const other = skeleton(backend);
+      const first = pivotActions(await gen(project(), other, backend));
+      expect(first.map((a) => a.kind)).toEqual(['SKIP-PIVOT-PENDING']);
+      const second = pivotActions(await gen(labels(), other, backend, LATER));
+      expect(second.find((a) => a.kind === 'WRITE')!.contents).toContain(foreign);
+    });
+  }
+
+  it('ignores a legacy table that has the default name', async () => {
+    const root = skeleton('laravel');
+    put(root, 'database/migrations/2020_01_01_000000_create_tags_table.php', "<?php\nSchema::create('tags', fn () => null);\n");
+    await gen(labels(), root, 'laravel');
+    const plan = await gen(project(), root, 'laravel', LATER);
+    const written = pivotActions(plan).find((a) => a.kind === 'WRITE')!;
+    expect(written.contents).toContain("constrained('labels')");
+    expect(written.contents).not.toContain("constrained('tags')");
+  });
+});
+
+describe('pivot migrations: what the developer must be told', () => {
+  it('warns when the table exists without a column the UDO now declares', async () => {
+    const root = skeleton('laravel');
+    await gen(tag(), root, 'laravel');
+    await gen(project({ type: 'belongsToMany', model: 'Tag', pivot: 'project_tag' }), root, 'laravel', LATER);
+    const plan = pivotActions(await gen(project(), root, 'laravel', LATER));
+    expect(plan.map((a) => a.kind)).toEqual(['SKIP-MIGRATION-PRESENT']);
+    expect(plan[0]!.warning).toBe(
+      `Project.tags declares pivot columns role, added_on, pinned, timestamps, which no migration of project_tag adds (it is created by database/migrations/${OURS}.php), so loading the relation will fail. udo migrate does not change pivot tables yet: add them with a migration of your own.`,
+    );
+    // A migration of the developer's own that adds some of them is read too.
+    put(root, 'database/migrations/2026_02_01_000000_add_role_to_project_tag_table.php', "<?php\nSchema::table('project_tag', function (Blueprint $table) {\n    $table->string('role')->default('member');\n    $table->date('added_on')->nullable();\n    $table->timestamps();\n});\n");
+    const after = pivotActions(await gen(project(), root, 'laravel', LATER));
+    expect(after[0]!.warning).toMatch(/declares pivot column pinned, which no migration of project_tag adds/);
+  });
+
+  it('warns when both sides declare different pivot columns', async () => {
+    const root = skeleton('laravel');
+    const other: UdoRelationship = { type: 'belongsToMany', model: 'Project', pivot: { table: 'project_tag', columns: { role: { type: 'string' }, weight: { type: 'integer' } } } };
+    await gen(tag(other), root, 'laravel');
+    const plan = pivotActions(await gen(project(), root, 'laravel', LATER));
+    expect(plan.map((a) => a.kind)).toEqual(['WRITE']);
+    expect(plan[0]!.warning).toBe(
+      'project_tag: both sides of the relation declare pivot columns, and only Project.tags declares added_on, pinned, timestamps; only Tag.projects declares weight; they declare role differently. Declare the columns on one side and a bare pivot on the other; the migration holds one side\'s.',
+    );
+  });
+
+  it('reports a Pivot class no longer generated, and leaves it in place', async () => {
+    const root = skeleton('laravel');
+    await gen(tag(), root, 'laravel');
+    await gen(project(), root, 'laravel', LATER);
+    const file = join(root, 'app/Models/Generated/ProjectTagsPivot.php');
+    expect(existsSync(file)).toBe(true);
+    const plan = await gen(project({ type: 'belongsToMany', model: 'Tag', pivot: 'project_tag' }), root, 'laravel', LATER);
+    const left = plan.filter((a) => a.artifact === 'pivot-class');
+    expect(left.map((a) => [a.kind, a.path])).toEqual([['SKIP-EXISTS', file]]);
+    expect(left[0]!.warning).toBe(
+      'app/Models/Generated/ProjectTagsPivot.php is no longer generated: no belongsToMany of Project declares pivot columns or timestamps for it, and nothing references it. Delete it.',
+    );
+    expect(existsSync(file)).toBe(true);
+    // Another UDO's Pivot class is not this one's to report.
+    const tagPlan = await gen(tag(), root, 'laravel', LATER);
+    expect(tagPlan.filter((a) => a.artifact === 'pivot-class')).toEqual([]);
+  });
+});
+
+describe('pivot migrations: udo check', () => {
+  const save = (root: string, doc: UdoDocument) => put(root, `udo/${doc.resource}.udo.json`, JSON.stringify(doc));
+  const check = (root: string, backend = 'laravel') => checkProject([join(root, 'udo')], { out: root, backend, reactPage: false });
+
+  it('fails on a pivot migration udo gen would write, and passes once it is written', async () => {
+    const root = skeleton('laravel');
+    await gen(tag(), root, 'laravel');
+    await gen({ ...project(), relationships: {} }, root, 'laravel', LATER);
+    save(root, tag());
+    save(root, project());
+    // Project's other files change with the relation; only the pivot migration is asserted here.
+    const report = await check(root);
+    const pivot = report.stale.filter((s) => s.artifact === 'pivot-migration');
+    expect(pivot.map((s) => [s.kind, s.path])).toEqual([['WRITE', join(root, 'database/migrations', `${OURS}.php`)]]);
+    expect(pivot[0]!.diff).toContain("+        Schema::create('project_tag', function (Blueprint $table) {");
+    expect(report.exitCode).toBe(1);
+
+    await gen(project(), root, 'laravel', LATER);
+    const fresh = await check(root);
+    expect(fresh.stale).toEqual([]);
+    expect(fresh.warnings).toEqual([]);
+    expect(fresh.exitCode).toBe(0);
+  });
+
+  it('warns about a waiting pivot and one udo gen will not write unconfirmed, without failing', async () => {
+    // A pivot to a model only described type-only, which has no create migration.
+    const root = skeleton('laravel');
+    const typeOnlyTag: UdoDocument = { ...tag(), typeOnly: true };
+    await gen(typeOnlyTag, root, 'laravel');
+    await gen(project(), root, 'laravel', LATER);
+    save(root, typeOnlyTag);
+    save(root, project());
+    const waiting = await check(root);
+    expect(waiting.exitCode).toBe(0);
+    expect(waiting.warnings).toHaveLength(1);
+    expect(waiting.warnings[0]).toMatch(/^pivot project_tag: no create migration for tags yet; .*"migration": false/);
+
+    // An existing app: the pivot would be back-dated.
+    const old = skeleton('laravel');
+    await gen(tag(), old, 'laravel');
+    await gen({ ...project(), relationships: {} }, old, 'laravel', LATER);
+    put(old, 'database/migrations/2026_03_01_000000_add_colour_to_tags_table.php', '<?php\n');
+    await gen(project(), old, 'laravel', () => new Date(2026, 3, 1));
+    save(old, tag());
+    save(old, project());
+    const guarded = await check(old);
+    expect(guarded.stale).toEqual([]);
+    expect(guarded.exitCode).toBe(0);
+    expect(guarded.warnings).toHaveLength(1);
+    expect(guarded.warnings[0]).toMatch(/would be dated 2026_01_02_030901, .*"migration": false .*"migration": true/);
+  });
+
+  it('warns about a Pivot class no longer generated', async () => {
+    const root = skeleton('laravel');
+    await gen(tag(), root, 'laravel');
+    await gen(project(), root, 'laravel', LATER);
+    const bare = project({ type: 'belongsToMany', model: 'Tag', pivot: 'project_tag' });
+    await gen(bare, root, 'laravel', LATER);
+    save(root, tag());
+    save(root, bare);
+    const report = await check(root);
+    expect(report.warnings).toContain(
+      'app/Models/Generated/ProjectTagsPivot.php is no longer generated: no belongsToMany of Project declares pivot columns or timestamps for it, and nothing references it. Delete it.',
+    );
+  });
+
+  it('laravel-go: reports the pivot migration and its registry line', async () => {
+    const root = skeleton('laravel-go');
+    await gen(tag(), root, 'laravel-go');
+    await gen({ ...project(), relationships: {} }, root, 'laravel-go', LATER);
+    save(root, tag());
+    save(root, project());
+    const report = await check(root, 'laravel-go');
+    const pivot = report.stale.filter((s) => s.artifact === 'go-pivot-migration');
+    expect(pivot.map((s) => [s.kind, s.path.slice(root.length + 1)])).toEqual([
+      ['WRITE', `database/migrations/${OURS}.go`],
+      ['PATCH', 'database/migrations/migrations.go'],
+    ]);
+  });
+});
+
 const HAS_PHP = spawnSync('php', ['-v'], { stdio: 'pipe' }).status === 0;
 
 describe('pivot columns: PUDO', () => {
@@ -329,6 +714,7 @@ class Widget extends Resource
     {
         $relations->belongsToMany('tags', 'Tag')->pivot('tag_widget');
         $relations->belongsToMany('owners', 'User')->pivot('user_widget')->pivotOwnedElsewhere();
+        $relations->belongsToMany('labels', 'Label')->pivotMigration();
     }
 }
 `,
@@ -339,6 +725,71 @@ class Widget extends Resource
     expect(parsed.document.relationships).toEqual({
       tags: { type: 'belongsToMany', model: 'Tag', pivot: 'tag_widget' },
       owners: { type: 'belongsToMany', model: 'User', pivot: { table: 'user_widget', migration: false } },
+      labels: { type: 'belongsToMany', model: 'Label', pivot: { migration: true } },
     });
+  });
+});
+
+const HAS_GO = spawnSync('go', ['version'], { stdio: 'pipe' }).status === 0;
+const HAS_CARGO = spawnSync(process.env.UDO_CARGO || 'cargo', ['--version'], { stdio: 'pipe' }).status === 0;
+const SLOW = 300_000;
+
+/** The relations a PUDO, GUDO and RUDO twin must all yield: a bare pivot, one owned elsewhere, one confirmed. */
+const ownedElsewhere = {
+  tags: { type: 'belongsToMany', model: 'Tag', pivot: 'tag_widget' },
+  owners: { type: 'belongsToMany', model: 'User', pivot: { table: 'user_widget', migration: false } },
+  labels: { type: 'belongsToMany', model: 'Label', pivot: { migration: true } },
+};
+
+function parsedRelations(name: string, contents: string): unknown {
+  const dir = mkdtempSync(join(tmpdir(), 'udo-pivot-twin-'));
+  const file = join(dir, name);
+  writeFileSync(file, contents);
+  const parsed = parseUdoFile(file);
+  expect(parsed.ok, parsed.ok ? '' : parsed.errors.join('\n')).toBe(true);
+  return parsed.ok ? parsed.document.relationships : undefined;
+}
+
+describe('pivot columns: GUDO and RUDO', () => {
+  (HAS_GO ? it : it.skip)('GUDO: PivotOwnedElsewhere and PivotMigration set migration false and true', { timeout: SLOW }, () => {
+    const relations = parsedRelations(
+      'Widget.gudo.go',
+      `//go:build udo
+
+package udo
+
+import "github.com/benshawuk/udo-gen/go/gudo"
+
+func Widget(r *gudo.Resource) {
+	r.Fields().String("name")
+	rel := r.Relations()
+	rel.BelongsToMany("tags", "Tag").Pivot("tag_widget")
+	rel.BelongsToMany("owners", "User").Pivot("user_widget").PivotOwnedElsewhere()
+	rel.BelongsToMany("labels", "Label").PivotMigration()
+}
+`,
+    );
+    expect(relations).toEqual(ownedElsewhere);
+  });
+
+  (HAS_CARGO ? it : it.skip)('RUDO: pivot_owned_elsewhere and pivot_migration set migration false and true', { timeout: SLOW }, () => {
+    const relations = parsedRelations(
+      'Widget.rudo.rs',
+      `use rudo::prelude::*;
+
+pub fn define() -> Resource {
+    Resource::new()
+        .fields(|t| {
+            t.string("name");
+        })
+        .relationships(|r| {
+            r.belongs_to_many("tags", "Tag").pivot("tag_widget");
+            r.belongs_to_many("owners", "User").pivot("user_widget").pivot_owned_elsewhere();
+            r.belongs_to_many("labels", "Label").pivot_migration();
+        })
+}
+`,
+    );
+    expect(relations).toEqual(ownedElsewhere);
   });
 });

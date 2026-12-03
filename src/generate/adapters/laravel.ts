@@ -22,7 +22,7 @@ import { snapshotPath } from '../snapshot.js';
 import { defaultTable } from '../../utils/naming.js';
 import { usesDayCast } from '../../utils/doc.js';
 import { pivotDocument, pivotTypeName } from '../../utils/pivot.js';
-import { planPivotMigrations } from '../pivot-migration.js';
+import { laravelMigrationDirs, planPivotMigrations } from '../pivot-migration.js';
 
 /**
  * The Laravel backend adapter: model, migration, FormRequest, API Resource,
@@ -81,17 +81,34 @@ export const laravelAdapter: Adapter = {
       // The Pivot class of each belongsToMany whose pivot has its own columns
       // or timestamps: the relation loads its join rows through it, so they
       // are cast as the UDO types them.
+      // A Pivot class of this UDO's that no relation calls for any more (its
+      // pivot dropped every column) is reported, never deleted: nothing
+      // references it, but it sits beside files the developer owns.
       name: 'pivot-class',
       mode: 'custom',
       check: true,
-      enabled: (ctx) => pivotClasses(ctx.doc).length > 0,
       render: (ctx) => pivotClasses(ctx.doc).map(renderPivotClass).join('\n'),
-      emit(ctx, { writeIfNeeded }) {
-        return pivotClasses(ctx.doc).map((spec): PlannedAction => {
-          const path = join(ctx.root, 'app/Models/Generated', `${pivotTypeName(spec)}.php`);
+      emit(ctx, { writeIfNeeded, list, read }) {
+        const dir = join(ctx.root, 'app/Models/Generated');
+        const actions = pivotClasses(ctx.doc).map((spec): PlannedAction => {
+          const path = join(dir, `${pivotTypeName(spec)}.php`);
           const contents = renderPivotClass(spec);
           return { artifact: 'pivot-class', kind: writeIfNeeded(path, contents) ? 'WRITE' : 'SKIP-UNCHANGED', path, contents };
         });
+        const mark = `Auto-generated from the ${ctx.doc.resource} UDO by udo-gen: a row of the `;
+        for (const name of list(dir)) {
+          const path = join(dir, name);
+          if (!name.endsWith('Pivot.php') || actions.some((a) => a.path === path)) continue;
+          if (!(read(path) ?? '').includes(mark)) continue;
+          actions.push({
+            artifact: 'pivot-class',
+            kind: 'SKIP-EXISTS',
+            path,
+            reason: 'no longer generated: no pivot of the UDO declares columns or timestamps for it',
+            warning: `app/Models/Generated/${name} is no longer generated: no belongsToMany of ${ctx.doc.resource} declares pivot columns or timestamps for it, and nothing references it. Delete it.`,
+          });
+        }
+        return actions;
       },
     },
     {
@@ -154,11 +171,13 @@ export const laravelAdapter: Adapter = {
       // belongsToMany, once both of its tables have a create migration.
       name: 'pivot-migration',
       mode: 'custom',
+      // `udo check` reports a pivot migration udo gen would write.
+      check: true,
       emit: (ctx, helpers) =>
         planPivotMigrations(ctx, helpers, {
           artifact: 'pivot-migration',
           ext: '.php',
-          creates: (source, t) => source.includes(`Schema::create('${t}'`) || source.includes(`Schema::create("${t}"`),
+          directories: laravelMigrationDirs,
           render: async (spec) => ({
             contents: await renderMigration(pivotDocument(spec), { id: false, pivotOf: { owner: spec.owner, relation: spec.relation } }),
           }),

@@ -1,4 +1,5 @@
-import { join } from 'node:path';
+import { existsSync, statSync } from 'node:fs';
+import { join, relative } from 'node:path';
 import type { UdoDocument } from '../types.js';
 import { defaultTable } from '../utils/naming.js';
 import { pivotSpecs, type PivotSpec } from '../utils/pivot.js';
@@ -21,18 +22,31 @@ import type { ArtifactContext, EmitHelpers, PlannedAction } from './adapter.js';
  * when only the first declares the relation. When both sides declare it, the
  * first run to find both endpoints writes it and the second finds it there.
  *
- * Nothing is written when the table already has a create migration (by file
- * name, or a migration that creates it inside another), when a UDO owns the
- * table as a resource, when the pivot says `migration: false`, or for a model
- * related to itself (its two keys share a name).
+ * udo-gen wrote no pivot migrations before, so an existing app's pivot
+ * tables were all made some other way, and a second `create table` for one
+ * stops the app's next deploy. Every migration directory the backend loads
+ * (subfolders included) is read, and nothing is written when:
+ *
+ * - the pivot says `migration: false`, or the model is related to itself;
+ * - a UDO owns the table as a resource;
+ * - a migration creates the table: named `_create_{table}_table`, or any
+ *   `create(` call whose first argument (after Go's `ctx`) is the quoted
+ *   table, whatever its receiver, a rename into the table, or a raw
+ *   `CREATE TABLE`;
+ * - unless the UDO says `migration: true`: a migration mentions the quoted
+ *   table at all (a name held in a variable or constant), or the pivot would
+ *   be dated before the newest migration the app already has, which only
+ *   happens when both tables are old and the app has moved on since (a fresh
+ *   project writes the pivot in the same run as its later table). Either way
+ *   the plan says so and names both choices.
  */
 export interface PivotMigrationFormat {
   /** The artifact name in plans: `pivot-migration`, `go-pivot-migration`, `rust-pivot-migration`. */
   artifact: string;
   /** The migration file extension, with its dot. */
   ext: '.php' | '.go' | '.rs';
-  /** Whether a migration's source creates `table` (a pivot made inside another migration). */
-  creates(source: string, table: string): boolean;
+  /** Directories the framework also loads migrations from, beyond database/migrations (absolute). */
+  directories?(ctx: ArtifactContext, helpers: EmitHelpers): string[];
   render(
     spec: PivotSpec,
     ctx: ArtifactContext,
@@ -58,21 +72,122 @@ function stampOf(time: number): string {
   return `${p(t.getFullYear(), 4)}_${p(t.getMonth() + 1)}_${p(t.getDate())}_${p(t.getHours())}${p(t.getMinutes())}${p(t.getSeconds())}`;
 }
 
+const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const QUOTE = '[\'"`]';
+
+/**
+ * Whether a migration's source creates `table`, on any of the three
+ * backends: a `create(` call whose first argument, after an optional context
+ * (Go's `ctx`), is the quoted table, whatever its receiver and spacing
+ * (`Schema::connection('x')->create( 't'`, `schema.Create(ctx, "t"`,
+ * `.create("t"`); a rename into the table; or raw SQL that creates or renames
+ * into it.
+ */
+export function createsTable(source: string, table: string): boolean {
+  const t = escape(table);
+  const name = `${QUOTE}?${t}${QUOTE}?(?![\\w$])`;
+  return [
+    new RegExp(`\\bcreate\\s*\\(\\s*(?:[A-Za-z_$][\\w$.]*\\s*,\\s*)?${QUOTE}${t}${QUOTE}`, 'i'),
+    new RegExp(`\\brename\\s*\\([^;{}]*?,\\s*${QUOTE}${t}${QUOTE}\\s*\\)`, 'i'),
+    new RegExp(`\\bcreate\\s+(?:temporary\\s+)?table\\s+(?:if\\s+not\\s+exists\\s+)?${name}`, 'i'),
+    new RegExp(`\\brename\\s+table\\s+\\S+\\s+to\\s+${name}`, 'i'),
+    new RegExp(`\\brename\\s+to\\s+${name}`, 'i'),
+  ].some((pattern) => pattern.test(source));
+}
+
+/** Whether a migration's source mentions the quoted table at all: a name it may create through a variable. */
+export function mentionsTable(source: string, table: string): boolean {
+  return new RegExp(`${QUOTE}${escape(table)}${QUOTE}`).test(source);
+}
+
+/** Directories never read for migrations, however deep they sit. */
+const SKIPPED_DIRS = new Set(['vendor', 'node_modules', 'target', '.git']);
+
+interface MigrationFile {
+  /** Absolute path. */
+  path: string;
+  /** File name. */
+  name: string;
+}
+
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/** Every migration file of the backend, in database/migrations and the format's own directories, subfolders included. */
+function migrationFiles(dirs: string[], ext: string, helpers: EmitHelpers): MigrationFile[] {
+  const out = new Map<string, MigrationFile>();
+  const walk = (dir: string, depth: number) => {
+    for (const name of helpers.list(dir)) {
+      const path = join(dir, name);
+      if (isDirectory(path)) {
+        if (depth < 6 && !SKIPPED_DIRS.has(name)) walk(path, depth + 1);
+      } else if (name.endsWith(ext)) {
+        out.set(path, { path, name });
+      }
+    }
+  };
+  for (const dir of new Set(dirs)) walk(dir, 0);
+  return [...out.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+}
+
+/** One pivot a run considers, and what both sides of the relation say about it. */
+interface Candidate {
+  spec: PivotSpec;
+  own: boolean;
+  /** Set when both sides declare columns or timestamps and they differ. */
+  differs?: string;
+}
+
+function describeColumns(spec: PivotSpec): Map<string, string> {
+  const out = new Map(spec.columns.map(([name, field]) => [name, JSON.stringify(field)]));
+  if (spec.timestamps) out.set('timestamps', 'true');
+  return out;
+}
+
+/** How two extended declarations of one pivot differ, or null when they agree. */
+function difference(a: PivotSpec, b: PivotSpec): string | null {
+  const left = describeColumns(a);
+  const right = describeColumns(b);
+  const only = (x: Map<string, string>, y: Map<string, string>) => [...x.keys()].filter((k) => !y.has(k));
+  const changed = [...left.keys()].filter((k) => right.has(k) && right.get(k) !== left.get(k));
+  const parts = [
+    only(left, right).length > 0 ? `only ${a.owner}.${a.relation} declares ${only(left, right).join(', ')}` : '',
+    only(right, left).length > 0 ? `only ${b.owner}.${b.relation} declares ${only(right, left).join(', ')}` : '',
+    changed.length > 0 ? `they declare ${changed.join(', ')} differently` : '',
+  ].filter(Boolean);
+  return parts.length > 0 ? parts.join('; ') : null;
+}
+
 /** The pivots a run considers: its own UDO's first, then every other snapshot's, each table once. */
-function candidates(ctx: ArtifactContext, helpers: EmitHelpers): { spec: PivotSpec; own: boolean }[] {
-  const out: { spec: PivotSpec; own: boolean }[] = [];
+function candidates(ctx: ArtifactContext, docs: UdoDocument[]): Candidate[] {
+  const out: Candidate[] = [];
   const add = (doc: UdoDocument, own: boolean) => {
     if (doc.typeOnly === true) return;
     for (const spec of pivotSpecs(doc)) {
       const seen = out.find((c) => c.spec.table === spec.table);
-      if (!seen) out.push({ spec, own });
-      // Both sides declare the table: the side that declares its columns
-      // decides what it holds, whichever is generated first.
-      else if (!seen.spec.extended && spec.extended) seen.spec = spec;
+      if (!seen) {
+        out.push({ spec: { ...spec }, own });
+        continue;
+      }
+      // Both sides declare the table. A `migration: false` on either side
+      // opts it out and a `migration: true` on either confirms it; the side
+      // that declares columns decides what it holds, whichever is generated
+      // first, and two sides that both declare columns must agree.
+      const migration = seen.spec.migration && spec.migration;
+      const migrationDeclared = seen.spec.migrationDeclared || spec.migrationDeclared;
+      if (seen.spec.extended && spec.extended) seen.differs ??= difference(seen.spec, spec) ?? undefined;
+      else if (!seen.spec.extended && spec.extended) seen.spec = { ...spec };
+      seen.spec.migration = migration;
+      seen.spec.migrationDeclared = migrationDeclared;
     }
   };
   add(ctx.doc, true);
-  for (const doc of snapshots(ctx, helpers)) if (doc.resource !== ctx.doc.resource) add(doc, false);
+  for (const doc of docs) if (doc.resource !== ctx.doc.resource) add(doc, false);
   return out;
 }
 
@@ -91,33 +206,78 @@ function snapshots(ctx: ArtifactContext, helpers: EmitHelpers): UdoDocument[] {
   return docs;
 }
 
+/** The two choices every pivot that udo gen will not decide on its own comes down to. */
+function choices(spec: PivotSpec): string {
+  return (
+    `If ${spec.table} already exists, set "migration": false on the pivot of ${spec.owner}.${spec.relation} ` +
+    `(pivotOwnedElsewhere() in a PUDO, GUDO or RUDO); if it does not, set "migration": true ` +
+    `(pivotMigration()) and the next udo gen writes it.`
+  );
+}
+
+/** The declared pivot columns (and timestamps) that no migration of the table adds. */
+function missingColumns(spec: PivotSpec, sources: string[]): string[] {
+  const has = (pattern: RegExp) => sources.some((s) => pattern.test(s));
+  const missing = spec.columns.map(([name]) => name).filter((name) => !has(new RegExp(`${QUOTE}${escape(name)}${QUOTE}`)));
+  if (spec.timestamps && !has(/\btimestamps\s*\(|['"`]created_at['"`]/i)) missing.push('timestamps');
+  return missing;
+}
+
 export async function planPivotMigrations(
   ctx: ArtifactContext,
   helpers: EmitHelpers,
   format: PivotMigrationFormat,
 ): Promise<PlannedAction[]> {
   const dir = join(ctx.root, 'database/migrations');
+  const dirs = [dir, ...(format.directories?.(ctx, helpers) ?? [])];
   const actions: PlannedAction[] = [];
-  const owned = new Map(snapshots(ctx, helpers).map((doc) => [doc.table ?? defaultTable(doc.resource), doc.resource]));
+  const docs = snapshots(ctx, helpers);
+  const owned = new Map(docs.map((doc) => [doc.table ?? defaultTable(doc.resource), doc.resource]));
   owned.set(ctx.doc.table ?? defaultTable(ctx.doc.resource), ctx.doc.resource);
+  // Each model's table as its UDO names it; the default only for a model no UDO describes.
+  const tables = new Map(docs.map((doc) => [doc.resource, doc.table ?? defaultTable(doc.resource)]));
+  tables.set(ctx.doc.resource, ctx.doc.table ?? defaultTable(ctx.doc.resource));
+  const rel = (path: string) => relative(ctx.root, path);
+  const read = new Map<string, string>();
+  const source = (file: MigrationFile): string => {
+    let text = read.get(file.path);
+    if (text === undefined) read.set(file.path, (text = helpers.read(file.path) ?? ''));
+    return text;
+  };
 
-  for (const { spec, own } of candidates(ctx, helpers)) {
-    const files = helpers.list(dir).filter((f) => f.endsWith(format.ext));
-    const at = (table: string) => files.find((f) => f.endsWith(`_create_${table}_table${format.ext}`)) ?? null;
+  for (const { spec: declared, own, differs } of candidates(ctx, docs)) {
+    const spec: PivotSpec = { ...declared, relatedTable: tables.get(declared.model) ?? declared.relatedTable };
+    const files = migrationFiles(dirs, format.ext, helpers);
+    const named = (table: string) => files.find((f) => f.name.endsWith(`_create_${table}_table${format.ext}`)) ?? null;
+    const creator = (table: string) => named(table) ?? files.find((f) => createsTable(source(f), table)) ?? null;
+    const both = differs
+      ? `${spec.table}: both sides of the relation declare pivot columns, and ${differs}. Declare the columns on one side and a bare pivot on the other; the migration holds one side's.`
+      : undefined;
     const skip = (kind: PlannedAction['kind'], path: string, reason: string, warning?: string) => {
-      if (own) actions.push({ artifact: format.artifact, kind, path, reason, ...(warning ? { warning } : {}) });
+      const said = [warning, both].filter(Boolean).join(' ');
+      if (own) actions.push({ artifact: format.artifact, kind, path, reason, ...(said ? { warning: said } : {}) });
     };
-    // A skip names the directory: the file it is about has no name yet.
-    const named = dir;
+    /** A warning for each declared column the migrations that make the table do not add. */
+    const lacking = (found: MigrationFile): string | undefined => {
+      if (!spec.extended) return undefined;
+      const sources = [source(found), ...files.filter((f) => f !== found && mentionsTable(source(f), spec.table)).map(source)];
+      const missing = missingColumns(spec, sources);
+      if (missing.length === 0) return undefined;
+      return (
+        `${spec.owner}.${spec.relation} declares pivot ${missing.length === 1 ? 'column' : 'columns'} ${missing.join(', ')}, ` +
+        `which no migration of ${spec.table} adds (it is created by ${rel(found.path)}), so loading the relation will fail. ` +
+        `udo migrate does not change pivot tables yet: add ${missing.length === 1 ? 'it' : 'them'} with a migration of your own.`
+      );
+    };
 
     if (!spec.migration) {
-      skip('SKIP-OPTED-OUT', named, `pivot ${spec.table}: migration: false in UDO`);
+      skip('SKIP-OPTED-OUT', dir, `pivot ${spec.table}: migration: false in UDO`);
       continue;
     }
     if (spec.selfReferential) {
       skip(
         'SKIP-OPTED-OUT',
-        named,
+        dir,
         `pivot ${spec.table}: both keys would be named ${spec.ownKey}`,
         `${spec.owner}.${spec.relation}: a model related to itself needs its pivot table written by hand (both keys would be named ${spec.ownKey}); udo gen wrote none.`,
       );
@@ -125,43 +285,81 @@ export async function planPivotMigrations(
     }
     const owner = owned.get(spec.table);
     if (owner !== undefined) {
-      skip('SKIP-MIGRATION-PRESENT', named, `pivot ${spec.table}: the ${owner} UDO owns the table as a resource`);
+      skip('SKIP-MIGRATION-PRESENT', dir, `pivot ${spec.table}: the ${owner} UDO owns the table as a resource`);
       continue;
     }
-    const existing = at(spec.table);
+    const existing = named(spec.table);
     // --force re-emits udo-gen's own pivot migration in place, never a hand-written one.
-    if (existing && (!ctx.force || !(helpers.read(join(dir, existing)) ?? '').includes('udo-gen'))) {
-      skip('SKIP-MIGRATION-PRESENT', join(dir, existing), `pivot ${spec.table}: existing create migration found`);
+    if (existing && (!ctx.force || !source(existing).includes('udo-gen'))) {
+      skip('SKIP-MIGRATION-PRESENT', existing.path, `pivot ${spec.table}: existing create migration found`, lacking(existing));
       continue;
     }
-    const inside = existing
-      ? null
-      : files.find((f) => format.creates(helpers.read(join(dir, f)) ?? '', spec.table));
+    const inside = existing ? null : files.find((f) => createsTable(source(f), spec.table));
     if (inside) {
-      skip('SKIP-MIGRATION-PRESENT', join(dir, inside), `pivot ${spec.table}: created by ${inside}`);
+      skip('SKIP-MIGRATION-PRESENT', inside.path, `pivot ${spec.table}: created by ${rel(inside.path)}`, lacking(inside));
       continue;
     }
-    const ownerFile = at(spec.ownerTable);
-    const relatedFile = at(spec.relatedTable);
+    const ownerFile = creator(spec.ownerTable);
+    const relatedFile = creator(spec.relatedTable);
     if (!ownerFile || !relatedFile) {
-      const missing = [!ownerFile ? spec.ownerTable : null, !relatedFile ? spec.relatedTable : null].filter(Boolean).join(' and ');
+      const waiting = [
+        !ownerFile ? [spec.ownerTable, spec.owner] : null,
+        !relatedFile ? [spec.relatedTable, spec.model] : null,
+      ].filter((x): x is string[] => x !== null);
+      const tablesMissing = waiting.map(([t]) => t).join(' and ');
+      const models = waiting.map(([, m]) => m).join(' and ');
       skip(
         'SKIP-PIVOT-PENDING',
-        named,
-        `pivot ${spec.table}: no create migration for ${missing} yet; the first udo gen run that finds both writes it`,
+        dir,
+        `pivot ${spec.table}: no create migration for ${tablesMissing} yet; the first udo gen run that finds both writes it ` +
+          `(generate ${models}). If ${tablesMissing} ${waiting.length === 1 ? 'is' : 'are'} made by a package or a migration udo-gen cannot read, ` +
+          `create ${spec.table} with a migration of your own and set "migration": false on the pivot (pivotOwnedElsewhere()).`,
       );
       continue;
     }
 
-    let file = existing;
+    let file = existing?.name ?? null;
+    let time = 0;
     if (!file) {
-      let time = Math.max(stampTime(ownerFile) ?? 0, stampTime(relatedFile) ?? 0) + 1000;
-      while (files.some((f) => f.startsWith(`${stampOf(time)}_`))) time += 1000;
+      time = Math.max(stampTime(ownerFile.name) ?? 0, stampTime(relatedFile.name) ?? 0) + 1000;
+      while (files.some((f) => f.name.startsWith(`${stampOf(time)}_`))) time += 1000;
       file = `${stampOf(time)}_create_${spec.table}_table${format.ext}`;
     }
-    const path = join(dir, file);
+    if (!existing && !spec.migrationDeclared) {
+      // A migration that names the table may create it through a variable or constant.
+      const mention = files.find((f) => mentionsTable(source(f), spec.table));
+      if (mention) {
+        skip(
+          'SKIP-PIVOT-UNCONFIRMED',
+          mention.path,
+          `pivot ${spec.table}: ${rel(mention.path)} mentions the table`,
+          `${spec.owner}.${spec.relation}: ${rel(mention.path)} mentions '${spec.table}', so it may already create the table in a way udo gen cannot read; udo gen wrote no pivot migration. ${choices(spec)}`,
+        );
+        continue;
+      }
+      // Both tables were made before the app's newest migration, which has
+      // already run: an app that predates udo-gen's pivot migrations, whose
+      // pivot table may well exist already.
+      const newest = files.reduce<MigrationFile | null>((best, f) => {
+        const t = stampTime(f.name);
+        return t !== null && t > (best ? (stampTime(best.name) ?? 0) : 0) ? f : best;
+      }, null);
+      const onDisk = existsSync(ownerFile.path) && existsSync(relatedFile.path);
+      if (newest && (stampTime(newest.name) ?? 0) > time && onDisk) {
+        skip(
+          'SKIP-PIVOT-UNCONFIRMED',
+          dir,
+          `pivot ${spec.table}: would be dated ${stampOf(time)}, before ${rel(newest.path)}`,
+          `${spec.owner}.${spec.relation}: the ${spec.table} pivot migration would be dated ${stampOf(time)}, after its two tables but before migrations this app has already run (the newest is ${rel(newest.path)}), so the app may have made ${spec.table} some other way; udo gen wrote none. ${choices(spec)}`,
+        );
+        continue;
+      }
+    }
+
+    const path = existing ? existing.path : join(dir, file);
     const { contents, warning } = await format.render(spec, ctx);
     const changed = helpers.writeIfNeeded(path, contents);
+    const said = [warning, own ? both : undefined].filter(Boolean).join(' ');
     actions.push({
       artifact: format.artifact,
       kind: changed ? 'WRITE' : 'SKIP-UNCHANGED',
@@ -170,10 +368,36 @@ export async function planPivotMigrations(
       reason: existing
         ? 'Re-emitted in place (--force). Re-run it only if it has not been applied yet.'
         : `the ${spec.table} pivot of ${spec.owner}.${spec.relation}`,
-      ...(warning ? { warning } : {}),
+      ...(said ? { warning: said } : {}),
     });
     const registered = format.register?.(ctx, helpers, file, spec);
     if (registered) actions.push(registered);
   }
   return actions;
+}
+
+/**
+ * The directories a Laravel app loads migrations from beyond
+ * database/migrations: every `loadMigrationsFrom(...)` in its service
+ * providers and bootstrap/app.php whose path is a literal under
+ * `database_path()`, `base_path()` or `__DIR__`.
+ */
+export function laravelMigrationDirs(ctx: ArtifactContext, helpers: EmitHelpers): string[] {
+  const sources: [string, string][] = [];
+  const providers = join(ctx.root, 'app/Providers');
+  for (const name of helpers.list(providers)) {
+    if (name.endsWith('.php')) sources.push([providers, helpers.read(join(providers, name)) ?? '']);
+  }
+  sources.push([join(ctx.root, 'bootstrap'), helpers.read(join(ctx.root, 'bootstrap/app.php')) ?? '']);
+  const dirs: string[] = [];
+  for (const [here, source] of sources) {
+    for (const call of source.matchAll(/loadMigrationsFrom\s*\(([\s\S]*?)\)\s*;/g)) {
+      const args = call[1] ?? '';
+      for (const m of args.matchAll(/\b(database_path|base_path)\s*\(\s*['"]([^'"]*)['"]\s*\)/g)) {
+        dirs.push(join(ctx.root, m[1] === 'database_path' ? 'database' : '', m[2] ?? ''));
+      }
+      for (const m of args.matchAll(/__DIR__\s*\.\s*['"]([^'"]*)['"]/g)) dirs.push(join(here, m[1] ?? ''));
+    }
+  }
+  return dirs.filter((d) => d.startsWith(ctx.root));
 }

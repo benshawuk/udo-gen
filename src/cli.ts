@@ -20,6 +20,7 @@ import { diffUdo } from './generate/migration-alter.js';
 import { readSnapshot, writeSnapshot } from './generate/snapshot.js';
 import { CheckInputError, checkProject } from './generate/check.js';
 import { relative, join, resolve } from 'node:path';
+import { existsSync } from 'node:fs';
 
 const program = new Command();
 
@@ -236,6 +237,8 @@ function labelFor(action: PlannedAction): string {
       return kleur.dim('SKIP-PATCH');
     case 'SKIP-PIVOT-PENDING':
       return kleur.yellow('SKIP-PIVOT');
+    case 'SKIP-PIVOT-UNCONFIRMED':
+      return kleur.yellow('SKIP-PIVOT');
     case 'DELETE':
       return kleur.red('DELETE    ');
   }
@@ -406,12 +409,20 @@ program
 
       for (const stale of report.stale) {
         const rel = relative(options.out, stale.path);
-        const what = stale.kind === 'ORPHAN' ? 'orphan' : stale.kind === 'DELETE' ? 'would be deleted' : 'stale';
+        const what =
+          stale.kind === 'ORPHAN'
+            ? 'orphan'
+            : stale.kind === 'DELETE'
+              ? 'would be deleted'
+              : stale.kind === 'WRITE' && /pivot-migration$/.test(stale.artifact) && !existsSync(stale.path)
+                ? 'would be written'
+                : 'stale';
         console.log(`${kleur.red('STALE')}  ${rel}  ${kleur.dim(`(${stale.artifact}, ${what})`)}`);
         if (stale.reason) console.log(`    ${kleur.dim(stale.reason)}`);
         if (stale.diff) process.stdout.write(stale.diff.replaceAll(stale.path, rel));
       }
       for (const error of report.errors) console.log(`${kleur.red('✗')} ${error}`);
+      for (const warning of report.warnings) console.log(`${kleur.yellow('!')} ${warning}`);
 
       const n = report.documents.length;
       if (report.exitCode === 0) {

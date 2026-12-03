@@ -276,11 +276,12 @@ export const laravelGoAdapter: Adapter = {
       // registered in migrations.All.
       name: 'go-pivot-migration',
       mode: 'custom',
+      // `udo check` reports a pivot migration udo gen would write.
+      check: true,
       emit: (ctx, helpers) =>
         planPivotMigrations(ctx, helpers, {
           artifact: 'go-pivot-migration',
           ext: '.go',
-          creates: (source, t) => source.includes(`schema.Create(ctx, ${goString(t)},`),
           render: (spec) => {
             const rendered = renderCreateMigration(pivotDocument(spec), goModule(ctx.root), {
               id: false,

@@ -17,7 +17,8 @@ import { unifiedDiff } from './diff.js';
  * clock, through one set of helpers that remembers each planned write, so the
  * directory manifests (planned once, after every document) see the directory
  * as generation would leave it. Then every action of an artifact with `check`
- * on is compared with the disk. Nothing is ever written.
+ * on is compared with the disk. Nothing is ever written. What generation
+ * would warn about the pivots is reported too, without failing the check.
  */
 
 export interface CheckOptions extends Omit<GenOptions, 'dryRun' | 'force' | 'forceScaffold' | 'now'> {
@@ -41,6 +42,13 @@ export interface CheckReport {
   stale: StaleFile[];
   /** Relations to a model no checked UDO describes, and names that collide in the combined file. */
   errors: string[];
+  /**
+   * What `udo gen` would say about the pivots without failing the check: a
+   * pivot migration waiting for a table, one it will not write until the
+   * UDO says `migration: true` or `false`, a declared pivot column no
+   * migration adds, a Pivot class no longer generated.
+   */
+  warnings: string[];
   /** 0 fresh, 1 stale or unresolved. (Bad input throws a CheckInputError, which is exit 2.) */
   exitCode: 0 | 1;
 }
@@ -126,6 +134,14 @@ export async function checkProject(paths: string[], options: CheckOptions): Prom
 
   const stale: StaleFile[] = [];
   const reported = new Set<string>();
+  const warnings: string[] = [];
+  for (const { artifact, actions } of planned) {
+    if (!/pivot/.test(artifact.name)) continue;
+    for (const action of actions) {
+      const said = action.warning ?? (action.kind === 'SKIP-PIVOT-PENDING' ? action.reason : undefined);
+      if (said && !warnings.includes(said)) warnings.push(said);
+    }
+  }
   for (const { artifact, actions } of planned) {
     if (!checkedArtifact(artifact)) continue;
     for (const action of actions) {
@@ -203,6 +219,7 @@ export async function checkProject(paths: string[], options: CheckOptions): Prom
     documents: docs.map((d) => ({ path: d.path, resource: d.doc.resource })),
     stale,
     errors,
+    warnings,
     exitCode: stale.length > 0 || errors.length > 0 ? 1 : 0,
   };
 }

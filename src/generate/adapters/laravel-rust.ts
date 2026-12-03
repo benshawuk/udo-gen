@@ -228,12 +228,12 @@ export const laravelRustAdapter: Adapter = {
       // of its tables have a create migration.
       name: 'rust-pivot-migration',
       mode: 'custom',
+      // `udo check` reports a pivot migration udo gen would write.
+      check: true,
       emit: (ctx, helpers) =>
         planPivotMigrations(ctx, helpers, {
           artifact: 'rust-pivot-migration',
           ext: '.rs',
-          // A table name is snake_case, so it needs no escaping in the pattern.
-          creates: (source, t) => new RegExp(`\\.create\\(\\s*"${t}"`).test(source),
           render: (spec) => {
             const { contents, warnings } = renderCreateMigration(pivotDocument(spec), {
               id: false,

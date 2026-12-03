@@ -63,6 +63,14 @@ impl Relation {
         self
     }
 
+    /// belongsToMany: udo gen writes the pivot's create migration even in an app whose
+    /// migrations have moved on past both of its tables (an existing app, where the table
+    /// might already exist; see docs/SPEC.md 3.3).
+    pub fn pivot_migration(&mut self) -> &mut Self {
+        self.pivot_migration = Some(true);
+        self
+    }
+
     /// morphMany / morphTo: the morph name, e.g. `"commentable"`.
     pub fn morph_name(&mut self, name: &str) -> &mut Self {
         self.morph_name = Some(name.into());

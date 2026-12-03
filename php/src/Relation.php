@@ -73,6 +73,17 @@ class Relation
         return $this;
     }
 
+    /**
+     * For belongsToMany: udo gen writes the pivot's create migration even in an
+     * app whose migrations have moved on past both of its tables (an existing
+     * app, where the table might already exist; see docs/SPEC.md 3.3).
+     */
+    public function pivotMigration(): static
+    {
+        $this->pivotMigration = true;
+        return $this;
+    }
+
     /** For morphMany/morphTo: the morph name, e.g. 'commentable'. */
     public function morphName(string $name): static
     {

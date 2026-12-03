@@ -48,6 +48,12 @@ export type ActionKind =
   | 'SKIP-MIGRATION-PRESENT'
   /** A pivot migration waiting for a create migration of one of its two tables. */
   | 'SKIP-PIVOT-PENDING'
+  /**
+   * A pivot migration udo gen will not write until the UDO says `migration:
+   * true` or `false`: a migration it cannot read mentions the table, or the
+   * pivot would be dated before migrations an existing app has already run.
+   */
+  | 'SKIP-PIVOT-UNCONFIRMED'
   | 'PATCH'
   | 'SKIP-PATCH-PRESENT'
   /** A machine-owned file the UDO no longer calls for, removed (custom artifacts only). */
@@ -123,7 +129,9 @@ interface ArtifactBase {
    * Defaults to true for `regenerate`, false for `scaffold-once` and
    * `custom`. A custom artifact whose output is a function of the UDOs (a
    * manifest, a routes block, a registry) opts in; create-once migrations and
-   * snapshots are history, not a function of the UDO, and stay out.
+   * snapshots are history, not a function of the UDO, and stay out. The
+   * pivot migrations opt in: one can appear without its UDO changing (when
+   * another UDO is generated), so CI must hear of it.
    */
   check?: boolean;
 }

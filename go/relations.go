@@ -104,6 +104,15 @@ func (rel *Relation) PivotOwnedElsewhere() *Relation {
 	return rel
 }
 
+// PivotMigration says udo gen writes the pivot's create migration even in an
+// app whose migrations have moved on past both of its tables (an existing app,
+// where the table might already exist; see docs/SPEC.md 3.3).
+func (rel *Relation) PivotMigration() *Relation {
+	on := true
+	rel.pivotMigration = &on
+	return rel
+}
+
 // MorphName is the morph name of a morphMany or morphTo, e.g. "commentable".
 func (rel *Relation) MorphName(name string) *Relation { rel.morphName = name; return rel }
 

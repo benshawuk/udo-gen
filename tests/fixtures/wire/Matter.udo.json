@@ -1,0 +1,18 @@
+{
+  // The route-key wire fixture (docs/WIRE.md sections 2.1 and 8.6): a
+  // tenant-scoped, soft-deleting resource addressed by an issued reference,
+  // never by its id. Store issues {tenant code}-{year}-{NNNN}, the number
+  // max+1 over the tenant's rows, soft-deleted ones included.
+  "$schema": "../../../schema/udo-v1.schema.json",
+  "udoVersion": 1,
+  "resource": "Matter",
+  "softDeletes": true,
+  "routeKey": "reference",
+  "controller": { "mode": "auto", "defaultSort": "reference" },
+  "fields": {
+    "organisation_id": { "type": "foreignId", "required": true, "references": "organisations.id" },
+    "reference": { "type": "string", "format": "reference", "unique": true, "max": 40 },
+    "title": { "type": "string", "required": true, "max": 120 },
+    "opened_on": { "type": "date", "nullable": true }
+  }
+}

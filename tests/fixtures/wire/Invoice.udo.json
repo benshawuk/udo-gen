@@ -1,0 +1,13 @@
+{
+  // The non-tenant route-key wire fixture: references are issued with a
+  // fixed prefix, numbered across the whole table under a table lock.
+  "$schema": "../../../schema/udo-v1.schema.json",
+  "udoVersion": 1,
+  "resource": "Invoice",
+  "routeKey": "number",
+  "reference": { "prefix": "inv" },
+  "fields": {
+    "number": { "type": "string", "format": "reference", "unique": true, "max": 40 },
+    "amount": { "type": "decimal", "required": true, "precision": 10, "scale": 2 }
+  }
+}

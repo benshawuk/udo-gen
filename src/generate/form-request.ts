@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { Eta } from 'eta';
 import type { ProjectConfig } from '../config.js';
 import type { UdoDocument, UdoField, PrimitiveType } from '../types.js';
-import { serverManagedColumns, tenantColumn, tenantParentValidation } from '../utils/doc.js';
+import { routeKeyColumn, serverManagedColumns, tenantColumn, tenantParentValidation } from '../utils/doc.js';
 import { defaultTable, deriveBelongsTo, singularize } from '../utils/naming.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -188,6 +188,7 @@ export function buildFormRequestContext(
   let tenantScopedExists = false;
   let usesUniqueRule = false;
   const table = doc.table ?? defaultTable(doc.resource);
+  const routeKey = routeKeyColumn(doc);
 
   const rows = Object.entries(doc.fields)
     .filter(([name]) => !serverManaged.has(name))
@@ -219,7 +220,10 @@ export function buildFormRequestContext(
         usesUniqueRule = true;
       }
 
-      return { field: name, expression: phpArrayLiteral(rules, lead, expressions) };
+      const literal = phpArrayLiteral(rules, lead, expressions);
+      // The route key is immutable after create: an update drops it unread.
+      const expression = name === routeKey ? `$isUpdate ? ['exclude'] : ${literal}` : literal;
+      return { field: name, expression };
     });
 
   return { resource: doc.resource, rows, tenantScopedExists, usesUniqueRule };

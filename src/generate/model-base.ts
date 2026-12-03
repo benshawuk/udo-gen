@@ -4,7 +4,7 @@ import { Eta } from 'eta';
 import type { ProjectConfig } from '../config.js';
 import type { UdoDocument, UdoField, UdoRelationship } from '../types.js';
 import { deriveBelongsTo, snakeToCamel, defaultTable } from '../utils/naming.js';
-import { tenantColumn, tenantTrait } from '../utils/doc.js';
+import { referenceIssue, routeKeyColumn, tenantColumn, tenantTrait, type ReferenceIssue } from '../utils/doc.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const templateDir = resolve(here, '..', '..', 'templates');
@@ -147,6 +147,10 @@ export interface ModelBaseContext {
   tenantTrait: string | null;
   /** Short name of that trait, for the `use` inside the class body. */
   tenantTraitShort: string | null;
+  /** The routeKey column route model binding resolves by, or null for the id. */
+  routeKey: string | null;
+  /** How the routeKey is issued on store, when it is an issued reference. */
+  issue: ReferenceIssue | null;
 }
 
 export function buildModelBaseContext(
@@ -163,8 +167,11 @@ export function buildModelBaseContext(
   const tenant = tenantColumn(doc, config);
   const trait = tenantTrait(doc, config);
 
+  // An issued reference is the server's alone, like the tenant key.
+  const issue = referenceIssue(doc, config);
+
   for (const [name, field] of Object.entries(doc.fields)) {
-    if (name !== tenant) fillable.push(name);
+    if (name !== tenant && name !== issue?.column) fillable.push(name);
     if (field.hidden) hidden.push(name);
     const cast = castFor(name, field);
     if (cast) casts.push(cast);
@@ -189,6 +196,8 @@ export function buildModelBaseContext(
     uniqueRelationImports,
     tenantTrait: trait,
     tenantTraitShort: trait ? (trait.split('\\').pop() ?? trait) : null,
+    routeKey: routeKeyColumn(doc),
+    issue,
   };
 }
 

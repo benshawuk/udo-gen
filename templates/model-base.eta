@@ -64,6 +64,114 @@ abstract class <%= it.resource %>Base extends Model
     protected $casts = [
 <% it.casts.forEach(function (c) { %>        '<%= c.field %>' => '<%= c.cast %>',
 <% }) %>    ];
+<% } %><% if (it.routeKey) { %>
+    /**
+     * Route model binding resolves rows by '<%= it.routeKey %>', never by id, so a
+     * numeric id in a URL answers 404 (udo-gen docs/WIRE.md section 2.1).
+     */
+    public function getRouteKeyName(): string
+    {
+        return '<%= it.routeKey %>';
+    }
+<% } %><% if (it.issue) { %>
+    /**
+     * Whether '<%= it.issue.column %>' was set before the insert began (a seeder's own
+     * value), so it is kept rather than issued.
+     */
+    private bool $referenceGiven = false;
+
+    protected static function boot(): void
+    {
+        parent::boot();
+
+        // Registered after the traits boot, so a tenant trait has filled the
+        // tenant key by the time the reference is issued.
+        static::creating(function (self $model): void {
+            if (! $model->referenceGiven) {
+                $model->setAttribute('<%= it.issue.column %>', $model->issueReference());
+            }
+        });
+    }
+
+    /**
+     * A new row is inserted inside a transaction, so the lock that
+     * issueReference() takes lasts until the row holding its number is
+     * committed. A deadlock or a lock timeout retries the whole insert.
+     */
+    public function save(array $options = []): bool
+    {
+        if ($this->exists) {
+            return parent::save($options);
+        }
+        $this->referenceGiven = filled($this->getAttribute('<%= it.issue.column %>'));
+
+        return $this->getConnection()->transaction(fn (): bool => parent::save($options), 5);
+    }
+
+    /**
+<% if (it.issue.tenant) { %>     * The next reference, {tenant code}-{year}-{number}. The tenant's row is
+     * locked first (SELECT ... FOR UPDATE), which serialises issuing within
+     * the tenant until this insert commits; the number is one more than the
+     * highest of the tenant's references, soft-deleted rows included, and
+     * never resets with the year; the year is the year of issue.
+     */
+    protected function issueReference(): string
+    {
+        $connection = $this->getConnection();
+        $tenant = $this->getAttribute('<%= it.issue.tenant.key %>');
+        $code = $tenant === null ? null : $connection->table('<%= it.issue.tenant.table %>')
+            ->where('<%= it.issue.tenant.keyColumn %>', $tenant)
+            ->lockForUpdate()
+            ->value('<%= it.issue.tenant.codeColumn %>');
+        $code = is_string($code) ? strtolower(trim($code)) : '';
+        if (preg_match('/^[a-z0-9]+$/', $code) !== 1) {
+            throw new \RuntimeException(
+                'Cannot issue a <%= it.resource %> reference: the tenant has no code in <%= it.issue.tenant.table %>.<%= it.issue.tenant.codeColumn %> (letters and digits).',
+            );
+        }
+        $rows = $connection->table($this->getTable())->where('<%= it.issue.tenant.key %>', $tenant);
+
+        return sprintf('%s-%s-%04d', $code, now()->format('Y'), static::lastReferenceNumber($rows, false) + 1);
+    }
+<% } else { %>     * The next reference, <%= it.issue.prefix %>-{year}-{number}. The table is locked
+     * first, which serialises issuing until this insert commits; the number is
+     * one more than the highest reference in the table, soft-deleted rows
+     * included, and never resets with the year; the year is the year of issue.
+     */
+    protected function issueReference(): string
+    {
+        $connection = $this->getConnection();
+        if ($connection->getDriverName() === 'pgsql') {
+            $table = $connection->getQueryGrammar()->wrapTable($this->getTable());
+            $connection->statement("LOCK TABLE {$table} IN SHARE ROW EXCLUSIVE MODE");
+        }
+        $rows = $connection->table($this->getTable());
+
+        return sprintf('<%= it.issue.prefix %>-%s-%04d', now()->format('Y'), static::lastReferenceNumber($rows, true) + 1);
+    }
+<% } %>
+    /**
+     * The highest number among the references $rows holds, 0 when there are
+     * none. On MySQL and MariaDB a table-wide issue reads with FOR UPDATE,
+     * which locks every row and the gap after them.
+     */
+    private static function lastReferenceNumber(\Illuminate\Database\Query\Builder $rows, bool $lockRows): int
+    {
+        $connection = $rows->getConnection();
+        $column = $connection->getQueryGrammar()->wrap('<%= it.issue.column %>');
+        $driver = $connection->getDriverName();
+        $number = match ($driver) {
+            'mysql', 'mariadb' => "CAST(SUBSTRING_INDEX({$column}, '-', -1) AS UNSIGNED)",
+            'pgsql' => "CAST(SUBSTRING({$column} FROM '([0-9]+)\$') AS BIGINT)",
+            default => "CAST(SUBSTR({$column}, LENGTH(RTRIM({$column}, '0123456789')) + 1) AS INTEGER)",
+        };
+        $rows->selectRaw("MAX({$number}) AS last_number");
+        if ($lockRows && in_array($driver, ['mysql', 'mariadb'], true)) {
+            $rows->lockForUpdate();
+        }
+
+        return (int) $rows->value('last_number');
+    }
 <% } %><% it.relations.forEach(function (r) { %>
     public function <%= r.name %>(): <%= r.returnType %>
     {

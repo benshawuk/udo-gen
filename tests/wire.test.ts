@@ -152,8 +152,37 @@ describe('wire fixtures', () => {
 
   it('every exchange is well formed', () => {
     for (const e of exchanges) {
-      expect(e.request.path.startsWith('/api/projects')).toBe(true);
+      expect(/^\/api\/(projects|matters|invoices)(\/|\?|$)/.test(e.request.path)).toBe(true);
       expect(e.response.body !== undefined || e.response.bodyShape === 'message').toBe(true);
     }
+  });
+});
+
+describe('route-key wire fixtures', () => {
+  const load = (name: string) => {
+    const result = parseUdoFile(join(dir, name));
+    if (!result.ok) throw new Error(result.errors.join('; '));
+    return result.document;
+  };
+  const matter = load('Matter.udo.json');
+  const invoice = load('Invoice.udo.json');
+  const seeded = JSON.parse(readFileSync(join(dir, 'scenario.json'), 'utf8')) as { matters: Row[]; invoices: Row[] };
+
+  it('reads matters back by reference, with dates as bare days', () => {
+    const row = seeded.matters[0]!;
+    expect(byName('route key: show by reference').request.path).toBe(`/api/matters/${String(row.reference)}`);
+    expect(byName('route key: show by reference').response.body).toEqual({ data: encodeResource(matter, row) });
+    const page = byName('route key: index lists rows with their reference').response.body as { data: unknown[] };
+    expect(page.data).toEqual([encodeResource(matter, row), encodeResource(matter, seeded.matters[3]!)]);
+    expect(byName('issued prefix: show by number').response.body).toEqual({ data: encodeResource(invoice, seeded.invoices[0]!) });
+  });
+
+  it('issues max+1 over the tenant, soft-deleted rows included, never per year', () => {
+    const tenantRows = seeded.matters.filter((r) => r.organisation_id === scenario.tenantId);
+    const last = Math.max(...tenantRows.map((r) => Number(String(r.reference).split('-')[2])));
+    const issued = (byName('route key: store issues the next reference').response.body as { data: { reference: string } }).data;
+    expect(issued.reference).toBe(`scc-2026-${String(last + 1).padStart(4, '0')}`);
+    const update = byName('route key: update ignores a sent reference');
+    expect((update.response.body as { data: { reference: string } }).data.reference).toBe(seeded.matters[0]!.reference);
   });
 });

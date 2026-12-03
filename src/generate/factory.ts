@@ -2,6 +2,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Eta } from 'eta';
 import type { UdoDocument, UdoField } from '../types.js';
+import { issuedReferenceColumn } from '../utils/doc.js';
 import { deriveBelongsTo } from '../utils/naming.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -138,10 +139,14 @@ export interface FactoryContext {
 }
 
 export function buildFactoryContext(doc: UdoDocument): FactoryContext {
-  const rows: FactoryRow[] = Object.entries(doc.fields).map(([name, field]) => ({
-    name,
-    expression: fakeForField(name, field),
-  }));
+  // An issued reference is left to the model, which issues it on create.
+  const issued = issuedReferenceColumn(doc);
+  const rows: FactoryRow[] = Object.entries(doc.fields)
+    .filter(([name]) => name !== issued)
+    .map(([name, field]) => ({
+      name,
+      expression: fakeForField(name, field),
+    }));
   return { resource: doc.resource, rows };
 }
 

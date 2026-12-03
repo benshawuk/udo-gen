@@ -18,6 +18,13 @@ interface RelationRow {
 export interface TransformerContext {
   resource: string;
   fieldKeys: string[];
+  /**
+   * `date` fields under Laravel's own `date` cast. The Resource writes each as
+   * a bare `Y-m-d` day (docs/WIRE.md section 6.2): the Carbon the cast gives
+   * would otherwise JSON-encode as an instant, which reads as the day before
+   * anywhere east of UTC.
+   */
+  dayKeys: string[];
   appendKeys: string[];
   timestamps: boolean;
   relations: RelationRow[];
@@ -76,6 +83,9 @@ export function buildTransformerContext(doc: UdoDocument): TransformerContext {
     // redact them anyway; leaving them out keeps the transformer honest).
     fieldKeys: Object.entries(doc.fields)
       .filter(([, field]) => !field.hidden)
+      .map(([name]) => name),
+    dayKeys: Object.entries(doc.fields)
+      .filter(([, field]) => !field.hidden && field.type === 'date' && !field.cast)
       .map(([name]) => name),
     // Computed accessors are serialized read-only attributes.
     appendKeys: Object.keys(doc.appends ?? {}),

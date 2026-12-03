@@ -138,5 +138,13 @@
       "deleted_at": "2026-02-20 00:00:00"
     }
   ],
-  "clients": [{ "id": 11, "organisation_id": 4 }]
+  "clients": [{ "id": 11, "organisation_id": 4 }],
+  "organisations": [{ "id": 3, "code": "SCC" }, { "id": 4, "code": "abc" }],
+  "matters": [
+    { "id": 1, "organisation_id": 3, "reference": "scc-2025-0007", "title": "Harbour lease", "opened_on": "2025-11-03", "created_at": "2025-11-03 09:00:00", "updated_at": "2025-11-03 09:00:00", "deleted_at": null },
+    { "id": 2, "organisation_id": 3, "reference": "scc-2026-0012", "title": "Quay dispute", "opened_on": null, "created_at": "2026-02-01 00:00:00", "updated_at": "2026-02-01 00:00:00", "deleted_at": "2026-03-01 00:00:00" },
+    { "id": 3, "organisation_id": 4, "reference": "abc-2026-0050", "title": "Another tenant's", "opened_on": null, "created_at": "2026-02-01 00:00:00", "updated_at": "2026-02-01 00:00:00", "deleted_at": null },
+    { "id": 4, "organisation_id": 3, "reference": "scc-2026-0009", "title": "Slipway licence", "opened_on": "2026-01-15", "created_at": "2026-02-01 00:00:00", "updated_at": "2026-02-01 00:00:00", "deleted_at": null }
+  ],
+  "invoices": [{ "id": 1, "number": "inv-2025-0002", "amount": "120.5", "created_at": "2026-02-01 00:00:00", "updated_at": "2026-02-01 00:00:00" }]
 }

@@ -2257,7 +2257,7 @@ class ProfileResource extends JsonResource
             'avatar_url' => $this->avatar_url,
             'website' => $this->website,
             'twitter_handle' => $this->twitter_handle,
-            'birthday' => $this->birthday,
+            'birthday' => $this->birthday?->toDateString(),
             'created_at' => $this->created_at?->toISOString(),
             'updated_at' => $this->updated_at?->toISOString(),
 
@@ -2300,7 +2300,7 @@ class ProjectResource extends JsonResource
             'hours' => $this->hours,
             'seats' => $this->seats,
             'active' => $this->active,
-            'starts_on' => $this->starts_on,
+            'starts_on' => $this->starts_on?->toDateString(),
             'kickoff_at' => $this->kickoff_at,
             'daily_standup' => $this->daily_standup,
             'settings' => $this->settings,

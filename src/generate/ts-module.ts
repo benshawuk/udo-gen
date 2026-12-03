@@ -4,7 +4,8 @@ import { Eta } from 'eta';
 import type { ProjectConfig } from '../config.js';
 import type { UdoDocument, UdoField, PrimitiveType } from '../types.js';
 import { defaultTable } from '../utils/naming.js';
-import { issuedReferenceColumn, routeKeyColumn, serverManagedColumns, writesPolicy } from '../utils/doc.js';
+import { issuedReferenceColumn, isTypeOnly, routeKeyColumn, serverManagedColumns, writesPolicy } from '../utils/doc.js';
+import { buildModelTypes, readTs, relatedName, typeBody, zodBody, type ModelTypes } from './model-types.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const templateDir = resolve(here, '..', '..', 'templates');
@@ -127,45 +128,10 @@ function withModifiers(expr: string, field: UdoField): string {
   return result;
 }
 
-function tsType(field: UdoField): string {
-  let base: string;
-
-  if (Array.isArray(field.values) && field.values.length > 0) {
-    base = field.values
-      .map((v) => (typeof v === 'string' ? `'${v}'` : String(v)))
-      .join(' | ');
-  } else if (STRING_TYPES.includes(field.type)) {
-    base = 'string';
-  } else if (INT_TYPES.includes(field.type)) {
-    base = 'number';
-  } else if (field.type === 'decimal') {
-    base = 'string'; // decimals as strings
-  } else if (field.type === 'float' || field.type === 'double') {
-    base = 'number';
-  } else if (field.type === 'boolean') {
-    base = 'boolean';
-  } else if (field.type === 'date') {
-    base = 'DayString';
-  } else if (field.type === 'dateTime' || field.type === 'timestamp') {
-    base = 'InstantString';
-  } else if (field.type === 'time') {
-    base = 'string';
-  } else if (field.type === 'json') {
-    base = 'unknown';
-  } else if (field.type === 'uuid') {
-    base = 'string';
-  } else if (field.type === 'binary') {
-    base = 'string';
-  } else {
-    base = 'unknown';
-  }
-
-  return field.nullable ? `${base} | null` : base;
-}
-
 export interface TsField {
   name: string;
   zod: string;
+  /** The field's read type, as Shape and Related give it. */
   shapeType: string;
   isRequired: boolean;
 }
@@ -177,12 +143,19 @@ export interface TsModuleContext {
   queryKey: string;
   labelKey: string;
   fields: TsField[];
-  /** Fields that appear in the read Shape (all fields minus hidden ones). */
-  shapeFields: { name: string; shapeType: string }[];
-  /** Computed accessors ($appends) - read-only, serialized, not writable. */
-  appends: { name: string; shapeType: string }[];
   fieldsMetadata: { name: string; meta: string }[];
-  timestamps: boolean;
+  /** The columns the read Shape carries (not hidden, not `inResource: false`), with their read types. */
+  shapeFields: { name: string; shapeType: string }[];
+  /** The read types: Shape, Related, Relations and the read schemas (./model-types.ts). */
+  model: ModelTypes;
+  /** The `import type` lines for the wire aliases and relation targets, each ending in a newline. */
+  importLines: string;
+  /** importLines followed by a blank line, or nothing when there are none. */
+  importBlock: string;
+  /** The Shape, Related, Relations and Model declarations. */
+  readTypes: string;
+  readSchemaBody: string;
+  relatedSchemaBody: string;
   /** False for `writes: "readonly"`: no create/update schemas or types. */
   emitWriteSchemas: boolean;
   /** The routeKey field member URLs carry, or null for the id. */
@@ -224,21 +197,15 @@ export function buildTsModuleContext(
   const fields: TsField[] = writable.map(([name, field]) => ({
     name,
     zod: withModifiers(baseZodExpression(field), field),
-    shapeType: tsType(field),
+    shapeType: readTs(field, new Set()),
     isRequired: field.required ?? false,
   }));
   const fieldsMetadata = writable.map(([name, field]) => ({
     name,
     meta: fieldMetadataExpr(field),
   }));
-  // Read Shape = serialized fields (drop hidden) + computed appends.
-  const shapeFields = Object.entries(doc.fields)
-    .filter(([, field]) => !field.hidden)
-    .map(([name, field]) => ({ name, shapeType: tsType(field) }));
-  const appends = Object.entries(doc.appends ?? {}).map(([name, spec]) => ({
-    name,
-    shapeType: tsType({ type: spec.type, nullable: spec.nullable } as UdoField),
-  }));
+  const model = buildModelTypes(doc);
+  const importLines = moduleImports(model);
   return {
     resource: doc.resource,
     table,
@@ -246,10 +213,16 @@ export function buildTsModuleContext(
     queryKey: queryKeyFromTable(table),
     labelKey: table,
     fields,
-    shapeFields,
-    appends,
     fieldsMetadata,
-    timestamps: doc.timestamps ?? true,
+    shapeFields: model.shape
+      .filter((key) => Object.prototype.hasOwnProperty.call(doc.fields, key.name))
+      .map((key) => ({ name: key.name, shapeType: key.ts })),
+    model,
+    importLines,
+    importBlock: importLines ? `${importLines}\n` : '',
+    readTypes: readTypes(model),
+    readSchemaBody: zodBody(model.shape),
+    relatedSchemaBody: zodBody(model.related),
     emitWriteSchemas: writesPolicy(doc) !== 'readonly',
     routeKey: routeKeyColumn(doc),
     routeKeyInCreate: fields.some((f) => f.name === doc.routeKey),
@@ -257,14 +230,80 @@ export function buildTsModuleContext(
   };
 }
 
+/** The `import type` lines of a module: the wire aliases it uses, then each relation target's Related. */
+function moduleImports(model: ModelTypes): string {
+  const lines: string[] = [];
+  if (model.wireAliases.length > 0) {
+    lines.push(`import type { ${model.wireAliases.join(', ')} } from './wire-types';`);
+  }
+  for (const target of model.imports) {
+    lines.push(`import type { Related as ${relatedName(target, model.resource)} } from './${target}';`);
+  }
+  return lines.map((line) => `${line}\n`).join('');
+}
+
+/** Shape, Related, Relations and Model, with the comments for a full UDO or a type-only description. */
+function readTypes(model: ModelTypes): string {
+  const r = model.resource;
+  const shapeDoc = model.typeOnly
+    ? `/** A ${r} as the app's own resource sends it, as the description declares. */`
+    : `/** A ${r} as its API resource sends it (show, index rows, store, update), without relations. */`;
+  const relatedDoc = model.typeOnly
+    ? `/** A ${r} inside another resource that loaded it: the row as toArray() writes it. */`
+    : [
+        '/**',
+        ` * A ${r} inside another resource that loaded it (docs/WIRE.md 5.3): the row`,
+        " * as Eloquent's toArray() writes it. Columns the resource leaves out are here;",
+        ' * resource fields are not.',
+        ' */',
+      ].join('\n');
+  const relations =
+    model.relations.length === 0
+      ? `/** ${r} declares no relations. */\nexport type Relations = Record<never, never>;\n`
+      : `/** Each relation a ${r} body can carry, under its key, as it arrives when loaded. */\n` +
+        `export type Relations = {\n${model.relations.map((rel) => `  ${rel.key}: ${rel.ts};\n`).join('')}};\n`;
+  return (
+    `${shapeDoc}\nexport type Shape = {\n${typeBody(model.shape)}};\n\n` +
+    `${relatedDoc}\nexport type Related = {\n${typeBody(model.related)}};\n\n` +
+    `${relations}\n` +
+    `/** A ${r} with whichever relations were loaded. */\nexport type Model = Shape & Partial<Relations>;\n`
+  );
+}
+
+/**
+ * The relation targets this module imports whose module does not exist in
+ * the udo directory yet, as `udo gen` warnings. `exists` says whether a
+ * module file is there.
+ */
+export function missingTargetWarnings(doc: UdoDocument, exists: (resource: string) => boolean): string[] {
+  const model = buildModelTypes(doc);
+  return model.relations.flatMap((rel) =>
+    rel.targets
+      .filter((t) => t !== doc.resource && !exists(t))
+      .map(
+        (t) =>
+          `${doc.resource}: relation \`${rel.key}\` targets \`${t}\`, which has no module yet: generate its UDO or describe it type-only.`,
+      ),
+  );
+}
+
 export async function renderTsModule(
   doc: UdoDocument,
   config?: ProjectConfig,
 ): Promise<string> {
   const ctx = buildTsModuleContext(doc, config);
-  const rendered = await eta.renderAsync('ts-module', ctx);
+  const rendered = await eta.renderAsync(isTypeOnly(doc) ? 'ts-types-only' : 'ts-module', ctx);
   if (typeof rendered !== 'string') {
     throw new Error('Eta returned non-string output for ts-module template.');
+  }
+  return rendered.replace(/\n*$/, '\n');
+}
+
+/** The shared wire types file, `{frontendRoot}/udo/wire-types.ts`, for the project's `frontend.dates` mode. */
+export async function renderWireTypes(config?: ProjectConfig): Promise<string> {
+  const rendered = await eta.renderAsync('wire-types', { loose: config?.frontend?.dates === 'loose' });
+  if (typeof rendered !== 'string') {
+    throw new Error('Eta returned non-string output for wire-types template.');
   }
   return rendered.replace(/\n*$/, '\n');
 }

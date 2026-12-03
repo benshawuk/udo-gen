@@ -19,6 +19,13 @@ import type { UdoDiff } from './migration-alter.js';
  *   frontend.base.finalize       (manifests built from what was just written)
  *   backend.finalize             (e.g. route registration)
  *
+ * A type-only description (`typeOnly: true`) skips both backend stages, and
+ * runs only the frontend artifacts whose `appliesTo` admits it (the module,
+ * the wire types and the manifests).
+ *
+ * `udo check` plans the same stages dry, over a whole directory of UDOs, and
+ * compares every artifact whose `check` is true against the disk.
+ *
  * `udo migrate` is separate from a generation run: the CLI diffs the UDO
  * against its snapshot (backend-neutral, `diffUdo`) and hands the diff to the
  * backend's optional `migrate` hook, which plans the schema-change files.
@@ -75,6 +82,14 @@ export interface ArtifactContext {
 export interface EmitHelpers {
   /** Write unless the file already holds exactly these contents. Returns true when it (would have) changed. */
   writeIfNeeded(path: string, contents: string): boolean;
+  /**
+   * A file's contents as this run sees it: what an earlier artifact of the
+   * run wrote (or would have written, under --dry-run and `udo check`), else
+   * the disk; null when there is none.
+   */
+  read(path: string): string | null;
+  /** The file names in a directory as this run sees it (planned writes included), sorted. */
+  list(dir: string): string[];
 }
 
 interface ArtifactBase {
@@ -89,6 +104,20 @@ interface ArtifactBase {
   enabled?(ctx: ArtifactContext): boolean;
   /** A warning the plan carries for this artifact whether it is written or skipped. */
   warning?(ctx: ArtifactContext): string | undefined;
+  /**
+   * Which documents the artifact runs for: 'resource' (a full UDO, the
+   * default), 'typeOnly' (a type-only description) or 'both'. Backend stages
+   * never run for a type-only description, whatever this says.
+   */
+  appliesTo?: 'resource' | 'typeOnly' | 'both';
+  /**
+   * Whether `udo check` compares this artifact's output with the disk.
+   * Defaults to true for `regenerate`, false for `scaffold-once` and
+   * `custom`. A custom artifact whose output is a function of the UDOs (a
+   * manifest, a routes block, a registry) opts in; create-once migrations and
+   * snapshots are history, not a function of the UDO, and stay out.
+   */
+  check?: boolean;
 }
 
 /** Rewritten on every run; identical contents are reported SKIP-UNCHANGED. */
@@ -227,4 +256,16 @@ export function previewableArtifacts(preferBackend?: string): Map<string, Artifa
     add(f);
   }
   return seen;
+}
+
+/** Whether an artifact runs for a document, by its `appliesTo` and the document's `typeOnly`. */
+export function appliesToDoc(artifact: Artifact, doc: UdoDocument): boolean {
+  const applies = artifact.appliesTo ?? 'resource';
+  if (applies === 'both') return true;
+  return doc.typeOnly === true ? applies === 'typeOnly' : applies === 'resource';
+}
+
+/** Whether `udo check` compares an artifact: its `check`, else true only for `regenerate`. */
+export function checkedArtifact(artifact: Artifact): boolean {
+  return artifact.check ?? artifact.mode === 'regenerate';
 }

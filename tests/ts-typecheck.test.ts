@@ -5,53 +5,24 @@ import { fileURLToPath } from 'node:url';
 import { renderTsModule } from '../src/generate/ts-module.js';
 import { parseUdoFile } from '../src/parse.js';
 import type { UdoDocument } from '../src/types.js';
+import { moduleCompanions, typecheckFiles } from './support/typecheck.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const projectRoot = resolve(here, '..');
 const examplesDir = resolve(projectRoot, 'examples');
 
-const compilerOptions: ts.CompilerOptions = {
-  target: ts.ScriptTarget.ES2022,
-  module: ts.ModuleKind.ES2022,
-  moduleResolution: ts.ModuleResolutionKind.Bundler,
-  strict: true,
-  noEmit: true,
-  skipLibCheck: true,
-  esModuleInterop: true,
-  resolveJsonModule: true,
-  // Resolve packages from udo-gen's node_modules (where we have zod).
-  baseUrl: projectRoot,
-};
-
 /**
  * Typecheck a single in-memory TS source file against the real node_modules
- * for module resolution (zod et al). Uses the TypeScript Compiler API.
+ * for module resolution (zod et al). Uses the TypeScript Compiler API. A
+ * module's companions (wire-types.ts and stand-ins for its relation targets)
+ * sit beside it, in a directory of its own.
  */
-function typecheck(source: string, virtualFilename = 'generated.ts'): ts.Diagnostic[] {
-  const virtualPath = resolve(projectRoot, virtualFilename);
-  const sourceFile = ts.createSourceFile(virtualPath, source, ts.ScriptTarget.ES2022, true);
-  const realHost = ts.createCompilerHost(compilerOptions, true);
-
-  const host: ts.CompilerHost = {
-    ...realHost,
-    getSourceFile(fileName, languageVersion, onError, shouldCreateNewSourceFile) {
-      if (fileName === virtualPath) return sourceFile;
-      return realHost.getSourceFile(fileName, languageVersion, onError, shouldCreateNewSourceFile);
-    },
-    fileExists(fileName) {
-      if (fileName === virtualPath) return true;
-      return realHost.fileExists(fileName);
-    },
-    readFile(fileName) {
-      if (fileName === virtualPath) return source;
-      return realHost.readFile(fileName);
-    },
-  };
-
-  const program = ts.createProgram([virtualPath], compilerOptions, host);
-  return ts
-    .getPreEmitDiagnostics(program)
-    .filter((d) => !!d.file && d.file.fileName === virtualPath);
+function typecheck(source: string, virtualFilename = 'generated.ts', companions: Record<string, string> = {}): ts.Diagnostic[] {
+  const dir = resolve(projectRoot, `__tscheck_${virtualFilename.replace(/\.ts$/, '')}__`);
+  const virtualPath = resolve(dir, virtualFilename);
+  const virtual = new Map<string, string>([[virtualPath, source]]);
+  for (const [name, contents] of Object.entries(companions)) virtual.set(resolve(dir, name), contents);
+  return typecheckFiles([virtualPath], virtual).filter((d) => d.file?.fileName === virtualPath);
 }
 
 function formatDiagnostic(d: ts.Diagnostic): string {
@@ -63,8 +34,8 @@ function formatDiagnostic(d: ts.Diagnostic): string {
   return msg;
 }
 
-function assertNoDiagnostics(source: string, label: string) {
-  const diagnostics = typecheck(source, `${label}.ts`);
+async function assertNoDiagnostics(source: string, label: string, doc: UdoDocument) {
+  const diagnostics = typecheck(source, `${label}.ts`, await moduleCompanions(doc));
   if (diagnostics.length > 0) {
     const formatted = diagnostics.map(formatDiagnostic).join('\n');
     throw new Error(
@@ -79,7 +50,7 @@ describe('Generated TS UDO modules typecheck under strict mode', () => {
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
     const source = await renderTsModule(parsed.document);
-    assertNoDiagnostics(source, 'VerificationCode');
+    await assertNoDiagnostics(source, 'VerificationCode', parsed.document);
   });
 
   it('Product.udo.json → typechecks', async () => {
@@ -87,7 +58,7 @@ describe('Generated TS UDO modules typecheck under strict mode', () => {
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
     const source = await renderTsModule(parsed.document);
-    assertNoDiagnostics(source, 'Product');
+    await assertNoDiagnostics(source, 'Product', parsed.document);
   });
 
   it('every primitive type produces typechecking-valid TS', async () => {
@@ -114,7 +85,7 @@ describe('Generated TS UDO modules typecheck under strict mode', () => {
         fields: { sample: field },
       };
       const source = await renderTsModule(doc);
-      assertNoDiagnostics(source, `Sample_${t}`);
+      await assertNoDiagnostics(source, `Sample_${t}`, doc);
     }
   });
 
@@ -134,7 +105,7 @@ describe('Generated TS UDO modules typecheck under strict mode', () => {
         },
       };
       const source = await renderTsModule(doc);
-      assertNoDiagnostics(source, `Nullable_${v.label}`);
+      await assertNoDiagnostics(source, `Nullable_${v.label}`, doc);
     }
   });
 
@@ -149,8 +120,8 @@ describe('Generated TS UDO modules typecheck under strict mode', () => {
       resource: 'P',
       fields: { priority: { type: 'integer', required: true, values: [1, 2, 3] } },
     };
-    assertNoDiagnostics(await renderTsModule(stringEnum), 'EnumString');
-    assertNoDiagnostics(await renderTsModule(numericEnum), 'EnumNumeric');
+    await assertNoDiagnostics(await renderTsModule(stringEnum), 'EnumString', stringEnum);
+    await assertNoDiagnostics(await renderTsModule(numericEnum), 'EnumNumeric', numericEnum);
   });
 
   it('rejects invalid TS - sanity check that our typechecker actually fails on errors', () => {

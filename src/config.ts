@@ -52,6 +52,37 @@ export interface RustConfig {
   guard?: string;
 }
 
+/** How the combined model-types file is written (docs/specs/model-types.md section 6.5). */
+export interface ModelTypesConfig {
+  /**
+   * Where the combined file goes, relative to the frontend root. Default
+   * 'udo/model-types.ts'. An app replacing a laravel-typegen file points it at
+   * the old path (e.g. 'types/model.ts') so every import keeps working.
+   */
+  path?: string;
+  /**
+   * How a nullable value is typed in the combined file. 'null' (the default)
+   * is the truth: the key is always present and the value is `T | null`.
+   * 'optional' is the laravel-typegen convention, `key?: T`, applied to each
+   * `{R}` export through one mapped type (`NullAsOptional`); a compatibility
+   * mode for moving an app across, to be left once it compiles.
+   */
+  nullable?: 'null' | 'optional';
+}
+
+/** Project-wide frontend settings. */
+export interface FrontendConfig {
+  /** The combined model-types file. false writes none. Default: written at udo/model-types.ts. */
+  modelTypes?: ModelTypesConfig | false;
+  /**
+   * 'strict' (the default): `DayString` and `InstantString` are template
+   * literal types, so an instant in a day field is a compile error. 'loose':
+   * both are plain `string`, a compatibility mode for an app whose fixtures
+   * are loosely typed. The read schemas check the formats at run time either way.
+   */
+  dates?: 'strict' | 'loose';
+}
+
 export interface ProjectConfig {
   $schema?: string;
   /**
@@ -64,6 +95,15 @@ export interface ProjectConfig {
   tenant?: TenantConfig;
   /** laravel-rust backend settings; other backends ignore it. */
   rust?: RustConfig;
+  /** Frontend settings every target shares. */
+  frontend?: FrontendConfig;
+}
+
+/** The combined model-types file's path relative to the frontend root, or null when it is turned off. */
+export function modelTypesPath(config?: ProjectConfig): string | null {
+  const setting = config?.frontend?.modelTypes;
+  if (setting === false) return null;
+  return setting?.path ?? 'udo/model-types.ts';
 }
 
 /** An empty config: every project that has no udo/config.json behaves like this. */

@@ -1,3 +1,4 @@
+import { moduleCompanions } from '../support/typecheck.js';
 import { describe, expect, it } from 'vitest';
 import * as ts from 'typescript';
 import { dirname, resolve, join } from 'node:path';
@@ -127,7 +128,11 @@ function formatDiagnostic(d: ts.Diagnostic): string {
 
 async function buildBundle(doc: UdoDocument): Promise<Bundle> {
   const { featureDir, filename } = scaffoldPagePath(doc);
+  const companions = Object.fromEntries(
+    Object.entries(await moduleCompanions(doc)).map(([name, contents]) => [`udo/${name}`, contents]),
+  );
   const roots: Record<string, string> = {
+    ...companions,
     [`udo/${doc.resource}.ts`]: await renderTsModule(doc),
     // Manifest shape the generator emits for this single module.
     ['udo/index.ts']: `export * as ${doc.resource} from './${doc.resource}';\n`,

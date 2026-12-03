@@ -49,14 +49,16 @@ export async function renderUrpcResource(doc: UdoDocument): Promise<string> {
  * single `urpc` object, e.g. `export const urpc = { promotion, review } as const;`.
  * Sibling of buildManifest(), which handles the type modules.
  */
-export function buildUrpcManifest(udoDir: string): string {
+function listDir(dir: string): string[] {
+  return existsSync(dir) ? readdirSync(dir) : [];
+}
+
+export function buildUrpcManifest(udoDir: string, list: (dir: string) => string[] = listDir): string {
   const header =
     '// AUTO-GENERATED URPC client manifest. DO NOT EDIT.\n' +
     '// Refreshed on every `udo gen` run.\n\n';
 
-  if (!existsSync(udoDir)) return header;
-
-  const resources = readdirSync(udoDir)
+  const resources = list(udoDir)
     .filter((f) => f.endsWith('.urpc.ts'))
     .map((f) => f.slice(0, -'.urpc.ts'.length))
     .sort();

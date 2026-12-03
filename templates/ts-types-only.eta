@@ -1,0 +1,6 @@
+// AUTO-GENERATED from the <%= it.resource %> type-only description by udo-gen.
+// DO NOT EDIT. Types only: the app's own code serves a <%= it.resource %>; udo-gen writes nothing else for it.
+
+<%= it.importBlock %>export type { DayString, InstantString } from './wire-types';
+
+<%= it.readTypes %>

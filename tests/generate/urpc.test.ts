@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { renderTsModule } from '../../src/generate/ts-module.js';
+import { moduleCompanions } from '../support/typecheck.js';
 import { renderUrpcRuntime, renderUrpcResource, buildUrpcManifest } from '../../src/generate/urpc.js';
 import { buildManifest } from '../../src/generate/manifest.js';
 import { parseUdoFile } from '../../src/parse.js';
@@ -153,7 +154,11 @@ describe('URPC generator', () => {
 
   it('the generated URPC bundle typechecks together (types flow from the UDO)', async () => {
     const doc = parseUdoFile(join(projectRoot, 'examples/Product.udo.json')).document as UdoDocument;
+    const companions = Object.fromEntries(
+      Object.entries(await moduleCompanions(doc)).map(([name, contents]) => [`udo/${name}`, contents]),
+    );
     const diagnostics = typecheck({
+      ...companions,
       'udo/Product.ts': await renderTsModule(doc),
       'udo/Product.urpc.ts': await renderUrpcResource(doc),
       'lib/urpc/client.ts': await renderUrpcRuntime(),

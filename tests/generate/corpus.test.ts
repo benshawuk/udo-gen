@@ -1,3 +1,4 @@
+import { moduleCompanions, strictOptions, typecheckFiles } from '../support/typecheck.js';
 import { describe, expect, it } from 'vitest';
 import * as ts from 'typescript';
 import { execFileSync } from 'node:child_process';
@@ -58,40 +59,16 @@ function assertValidPhp(label: string, contents: string): void {
   }
 }
 
-const tsCompilerOptions: ts.CompilerOptions = {
-  target: ts.ScriptTarget.ES2022,
-  module: ts.ModuleKind.ES2022,
-  moduleResolution: ts.ModuleResolutionKind.Bundler,
-  strict: true,
-  noEmit: true,
-  skipLibCheck: true,
-  esModuleInterop: true,
-  baseUrl: projectRoot,
-};
+const tsCompilerOptions: ts.CompilerOptions = strictOptions;
 
-function assertValidTs(label: string, source: string): void {
-  const virtualPath = resolve(projectRoot, `__corpus_${label}.ts`);
-  const sourceFile = ts.createSourceFile(virtualPath, source, ts.ScriptTarget.ES2022, true);
-  const realHost = ts.createCompilerHost(tsCompilerOptions, true);
-  const host: ts.CompilerHost = {
-    ...realHost,
-    getSourceFile(fileName, lang, onErr, shouldCreate) {
-      if (fileName === virtualPath) return sourceFile;
-      return realHost.getSourceFile(fileName, lang, onErr, shouldCreate);
-    },
-    fileExists(fileName) {
-      if (fileName === virtualPath) return true;
-      return realHost.fileExists(fileName);
-    },
-    readFile(fileName) {
-      if (fileName === virtualPath) return source;
-      return realHost.readFile(fileName);
-    },
-  };
-  const program = ts.createProgram([virtualPath], tsCompilerOptions, host);
-  const diagnostics = ts
-    .getPreEmitDiagnostics(program)
-    .filter((d) => !!d.file && d.file.fileName === virtualPath);
+function assertValidTs(label: string, source: string, companions: Record<string, string>): void {
+  const dir = resolve(projectRoot, `__corpus_${label}__`);
+  const virtualPath = resolve(dir, `${label}.ts`);
+  const virtual = new Map<string, string>([[virtualPath, source]]);
+  for (const [name, contents] of Object.entries(companions)) virtual.set(resolve(dir, name), contents);
+  const diagnostics = typecheckFiles([virtualPath], virtual, tsCompilerOptions).filter(
+    (d) => d.file?.fileName === virtualPath,
+  );
   if (diagnostics.length > 0) {
     const formatted = diagnostics
       .map((d) => {
@@ -164,7 +141,7 @@ describe('corpus: every fixture parses, validates, and generates valid output', 
 
       it('TS module type-checks under strict mode', async () => {
         // zod resolves via baseUrl=projectRoot against this repo's node_modules.
-        assertValidTs(doc.resource, await renderTsModule(doc));
+        assertValidTs(doc.resource, await renderTsModule(doc), await moduleCompanions(doc));
       });
     });
   }

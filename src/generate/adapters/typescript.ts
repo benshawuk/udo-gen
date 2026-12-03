@@ -1,6 +1,8 @@
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Adapter, ArtifactContext, CustomArtifact, FrontendAdapter } from '../adapter.js';
-import { renderTsModule } from '../ts-module.js';
+import { modelTypesPath } from '../../config.js';
+import type { Adapter, ArtifactContext, CustomArtifact, EmitHelpers, FrontendAdapter } from '../adapter.js';
+import { missingTargetWarnings, renderTsModule, renderWireTypes } from '../ts-module.js';
 import { renderUrpcRuntime, renderUrpcResource, buildUrpcManifest } from '../urpc.js';
 import {
   autoformRouteKeyWarning,
@@ -8,28 +10,39 @@ import {
   renderAutoformConfig,
   renderAutoformForm,
 } from '../autoform.js';
-import { buildManifest } from '../manifest.js';
+import { buildManifest, buildModelTypesFile, type DirectoryView } from '../manifest.js';
 import { renderScaffoldPage, renderResourcePageRuntime, scaffoldPagePath } from '../react-scaffold.js';
 
 const udoDir = (ctx: ArtifactContext) => join(ctx.frontendDir, 'udo');
 
-/** A regenerated file whose contents come from a whole directory, not one UDO. */
+const view = (helpers: EmitHelpers): DirectoryView => ({ list: helpers.list, read: helpers.read });
+
+/**
+ * A regenerated file whose contents come from a whole directory, not one UDO.
+ * It sees the directory as the run does (planned writes included), so
+ * `udo check` builds it from what generation would leave there.
+ */
 function directoryManifest(
   name: string,
-  file: string,
-  build: (dir: string) => string,
+  file: (ctx: ArtifactContext) => string | null,
+  build: (ctx: ArtifactContext, path: string, view: DirectoryView) => string,
 ): CustomArtifact {
   return {
     name,
     mode: 'custom',
-    emit(ctx, { writeIfNeeded }) {
-      const path = join(udoDir(ctx), file);
-      const contents = build(udoDir(ctx));
-      const changed = writeIfNeeded(path, contents);
+    appliesTo: 'both',
+    check: true,
+    enabled: (ctx) => file(ctx) !== null,
+    emit(ctx, helpers) {
+      const path = file(ctx)!;
+      const contents = build(ctx, path, view(helpers));
+      const changed = helpers.writeIfNeeded(path, contents);
       return [{ artifact: name, kind: changed ? 'WRITE' : 'SKIP-UNCHANGED', path, contents }];
     },
   };
 }
+
+const inUdoDir = (file: string) => (ctx: ArtifactContext) => join(udoDir(ctx), file);
 
 /**
  * The shared TypeScript layer every frontend target builds on: the typed UDO
@@ -42,8 +55,19 @@ export const typescriptCore: Adapter = {
     {
       name: 'ts-module',
       mode: 'regenerate',
+      appliesTo: 'both',
       path: (ctx) => join(udoDir(ctx), `${ctx.doc.resource}.ts`),
       render: (ctx) => renderTsModule(ctx.doc, ctx.config),
+      warning: (ctx) =>
+        missingTargetWarnings(ctx.doc, (t) => existsSync(join(udoDir(ctx), `${t}.ts`))).join('\n! ') || undefined,
+    },
+    {
+      // DayString, InstantString, Loaded and NullAsOptional, shared by every module.
+      name: 'wire-types',
+      mode: 'regenerate',
+      appliesTo: 'both',
+      path: (ctx) => join(udoDir(ctx), 'wire-types.ts'),
+      render: (ctx) => renderWireTypes(ctx.config),
     },
     {
       // The project owns the transport wiring.
@@ -60,9 +84,18 @@ export const typescriptCore: Adapter = {
     },
   ],
   finalize: [
-    directoryManifest('manifest', 'index.ts', buildManifest),
+    directoryManifest('manifest', inUdoDir('index.ts'), (ctx, _path, v) => buildManifest(udoDir(ctx), v)),
     // The single `urpc` object over all *.urpc.ts.
-    directoryManifest('urpc-manifest', 'urpc.ts', buildUrpcManifest),
+    directoryManifest('urpc-manifest', inUdoDir('urpc.ts'), (ctx, _path, v) => buildUrpcManifest(udoDir(ctx), v.list)),
+    // Every module's model types by name, at frontend.modelTypes.path (false: none).
+    directoryManifest(
+      'model-types',
+      (ctx) => {
+        const rel = modelTypesPath(ctx.config);
+        return rel === null ? null : join(ctx.frontendDir, rel);
+      },
+      (ctx, path, v) => buildModelTypesFile(udoDir(ctx), path, ctx.config, v),
+    ),
   ],
 };
 

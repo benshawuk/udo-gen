@@ -1,16 +1,19 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import type { ProjectConfig } from '../config.js';
 import { loadProjectConfig } from '../config.js';
 import type { UdoDocument } from '../types.js';
 import {
+  appliesToDoc,
   getFrontend,
   frontendNames,
   requireBackend,
   resolveBackendName,
+  type Adapter,
   type Artifact,
   type ArtifactContext,
   type EmitHelpers,
+  type FrontendAdapter,
   type PlannedAction,
 } from './adapter.js';
 import type { UdoDiff } from './migration-alter.js';
@@ -67,27 +70,65 @@ export interface GenOptions {
   config?: ProjectConfig;
 }
 
-function writeIfNeeded(path: string, contents: string, dryRun: boolean): boolean {
-  if (existsSync(path) && readFileSync(path, 'utf8') === contents) return false;
-  if (dryRun) return true;
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, contents, 'utf8');
-  return true;
+/**
+ * The filesystem helpers lent to artifacts and migrate hooks. Every write the
+ * run makes (or would make, under dry-run) is remembered, so a later artifact
+ * of the same run, a directory manifest above all, sees the directory as the
+ * run leaves it, and a dry run plans exactly what a real one writes.
+ */
+export function createEmitHelpers(dryRun: boolean): EmitHelpers & { planned: ReadonlyMap<string, string> } {
+  const planned = new Map<string, string>();
+  const read = (path: string): string | null => {
+    const mine = planned.get(path);
+    if (mine !== undefined) return mine;
+    return existsSync(path) ? readFileSync(path, 'utf8') : null;
+  };
+  return {
+    planned,
+    read,
+    writeIfNeeded(path, contents) {
+      if (read(path) === contents) return false;
+      planned.set(path, contents);
+      if (dryRun) return true;
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, contents, 'utf8');
+      return true;
+    },
+    list(dir) {
+      const names = new Set(existsSync(dir) ? readdirSync(dir) : []);
+      for (const path of planned.keys()) if (dirname(path) === dir) names.add(basename(path));
+      return [...names].sort();
+    },
+  };
 }
 
-/** The filesystem helpers lent to custom artifacts and migrate hooks. */
-export function createEmitHelpers(dryRun: boolean): EmitHelpers {
-  return { writeIfNeeded: (path, contents) => writeIfNeeded(path, contents, dryRun) };
+/** One artifact's actions in a plan, kept with the artifact that planned them. */
+export interface ArtifactActions {
+  artifact: Artifact;
+  /** Which stage it ran in: the backend's or the frontend's. */
+  side: 'backend' | 'frontend';
+  actions: PlannedAction[];
 }
 
-export async function planAndGenerate(
-  doc: UdoDocument,
-  options: GenOptions,
-): Promise<PlannedAction[]> {
+/** Which stages of a run to plan; every one by default. */
+export interface StageSelection {
+  backend?: boolean;
+  /** The frontend base and target artifacts (the per-document files). */
+  frontendArtifacts?: boolean;
+  /** The frontend finalize stage (the directory manifests). */
+  frontendFinalize?: boolean;
+}
+
+/** The resolved adapters and context of a run, shared by `udo gen` and `udo check`. */
+export interface RunSetup {
+  backend: Adapter;
+  frontend: FrontendAdapter;
+  ctx: ArtifactContext;
+}
+
+export function resolveRun(doc: UdoDocument, options: GenOptions): RunSetup {
   const root = resolve(options.out);
-  const dryRun = options.dryRun ?? false;
   const config = options.config ?? loadProjectConfig(root);
-
   const backend = requireBackend(resolveBackendName(options.backend, config));
   const targetName = options.target ?? 'react';
   const frontend = getFrontend(targetName);
@@ -96,7 +137,6 @@ export async function planAndGenerate(
       `Unknown frontend target '${targetName}'. Known: ${frontendNames().join(', ')}`,
     );
   }
-
   const ctx: ArtifactContext = {
     doc,
     config,
@@ -105,27 +145,51 @@ export async function planAndGenerate(
     now: (options.now ?? (() => new Date()))(),
     force: options.force ?? false,
     forceScaffold: options.forceScaffold ?? false,
-    dryRun,
+    dryRun: options.dryRun ?? false,
     options: { reactPage: options.reactPage },
   };
-  const helpers = createEmitHelpers(dryRun);
+  return { backend, frontend, ctx };
+}
 
-  const stages: (Artifact[] | undefined)[] = [
-    backend.artifacts,
-    frontend.base?.artifacts,
-    frontend.artifacts,
-    frontend.base?.finalize,
-    frontend.finalize,
-    backend.finalize,
+/**
+ * Plan every stage of a run for one document, in order, through `helpers`.
+ * A type-only description skips both backend stages, and each frontend
+ * artifact runs only when its `appliesTo` admits the document.
+ */
+export async function planStages(
+  setup: RunSetup,
+  helpers: EmitHelpers,
+  select: StageSelection = {},
+): Promise<ArtifactActions[]> {
+  const { backend, frontend, ctx } = setup;
+  const withBackend = select.backend !== false && ctx.doc.typeOnly !== true;
+  const stages: { side: 'backend' | 'frontend'; artifacts: Artifact[] | undefined; run: boolean }[] = [
+    { side: 'backend', artifacts: backend.artifacts, run: withBackend },
+    { side: 'frontend', artifacts: frontend.base?.artifacts, run: select.frontendArtifacts !== false },
+    { side: 'frontend', artifacts: frontend.artifacts, run: select.frontendArtifacts !== false },
+    { side: 'frontend', artifacts: frontend.base?.finalize, run: select.frontendFinalize !== false },
+    { side: 'frontend', artifacts: frontend.finalize, run: select.frontendFinalize !== false },
+    { side: 'backend', artifacts: backend.finalize, run: withBackend },
   ];
 
-  const plan: PlannedAction[] = [];
+  const out: ArtifactActions[] = [];
   for (const stage of stages) {
-    for (const artifact of stage ?? []) {
-      plan.push(...(await emitArtifact(artifact, ctx, helpers)));
+    if (!stage.run) continue;
+    for (const artifact of stage.artifacts ?? []) {
+      if (stage.side === 'frontend' && !appliesToDoc(artifact, ctx.doc)) continue;
+      out.push({ artifact, side: stage.side, actions: await emitArtifact(artifact, ctx, helpers) });
     }
   }
-  return plan;
+  return out;
+}
+
+export async function planAndGenerate(
+  doc: UdoDocument,
+  options: GenOptions,
+): Promise<PlannedAction[]> {
+  const setup = resolveRun(doc, options);
+  const planned = await planStages(setup, createEmitHelpers(setup.ctx.dryRun));
+  return planned.flatMap((p) => p.actions);
 }
 
 export interface MigrateOptions {

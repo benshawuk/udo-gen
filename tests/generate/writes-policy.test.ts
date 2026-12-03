@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { renderControllerBase } from '../../src/generate/controller-base.js';
 import { renderFormRequest } from '../../src/generate/form-request.js';
 import { renderTsModule } from '../../src/generate/ts-module.js';
+import { moduleCompanions } from '../support/typecheck.js';
 import { renderUrpcRuntime, renderUrpcResource } from '../../src/generate/urpc.js';
 import { writesPolicy, offersWrites } from '../../src/utils/doc.js';
 import type { UdoDocument } from '../../src/types.js';
@@ -212,7 +213,9 @@ describe('frontend under a closed write policy', () => {
     const module = await renderTsModule(ledger({ writes: 'readonly' }));
     expect(module).not.toContain('createSchema');
     expect(module).not.toContain('export type Create');
-    expect(module).not.toContain("import { z } from 'zod';");
+    // Zod stays for the read schemas.
+    expect(module).toContain("import { z } from 'zod';");
+    expect(module).toContain('export const readSchema');
     // The read half is untouched.
     expect(module).toContain('export type Shape');
     expect(module).toContain('export const fields');
@@ -237,7 +240,11 @@ describe('frontend under a closed write policy', () => {
 
   it('the readonly bundle typechecks, and calling create is a type error', async () => {
     const doc = ledger({ writes: 'readonly' });
+    const companions = Object.fromEntries(
+      Object.entries(await moduleCompanions(doc)).map(([name, contents]) => [`udo/${name}`, contents]),
+    );
     const files = {
+      ...companions,
       'udo/Ledger.ts': await renderTsModule(doc),
       'udo/Ledger.urpc.ts': await renderUrpcResource(doc),
       'lib/urpc/client.ts': await renderUrpcRuntime(),

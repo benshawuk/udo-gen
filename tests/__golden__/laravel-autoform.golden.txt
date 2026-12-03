@@ -10,7 +10,8 @@ factory WRITE database/factories/CommentFactory.php
 controller-base WRITE app/Http/Controllers/Generated/CommentControllerBase.php
 controller-extension WRITE app/Http/Controllers/CommentController.php
 lang-starter WRITE lang/en/comments.php
-ts-module WRITE resources/js/udo/Comment.ts
+ts-module WRITE resources/js/udo/Comment.ts !
+wire-types WRITE resources/js/udo/wire-types.ts
 urpc-runtime WRITE resources/js/lib/urpc/client.ts
 urpc-resource WRITE resources/js/udo/Comment.urpc.ts
 autoform-generated WRITE resources/js/features/comments/validation/generated.ts
@@ -18,6 +19,7 @@ autoform-config WRITE resources/js/features/comments/validation/autoform-config.
 autoform-form WRITE resources/js/features/comments/comment-form.tsx
 manifest WRITE resources/js/udo/index.ts
 urpc-manifest WRITE resources/js/udo/urpc.ts
+model-types WRITE resources/js/udo/model-types.ts
 routes PATCH routes/api.php !
 # tests/fixtures/corpus/Company.udo.json
 model-base WRITE app/Models/Generated/CompanyBase.php
@@ -30,7 +32,8 @@ factory WRITE database/factories/CompanyFactory.php
 controller-base WRITE app/Http/Controllers/Generated/CompanyControllerBase.php
 controller-extension WRITE app/Http/Controllers/CompanyController.php
 lang-starter WRITE lang/en/companies.php
-ts-module WRITE resources/js/udo/Company.ts
+ts-module WRITE resources/js/udo/Company.ts !
+wire-types SKIP-UNCHANGED resources/js/udo/wire-types.ts
 urpc-runtime SKIP-EXISTS resources/js/lib/urpc/client.ts
 urpc-resource WRITE resources/js/udo/Company.urpc.ts
 autoform-generated WRITE resources/js/features/companies/validation/generated.ts
@@ -38,6 +41,7 @@ autoform-config WRITE resources/js/features/companies/validation/autoform-config
 autoform-form WRITE resources/js/features/companies/company-form.tsx
 manifest WRITE resources/js/udo/index.ts
 urpc-manifest WRITE resources/js/udo/urpc.ts
+model-types WRITE resources/js/udo/model-types.ts
 routes PATCH routes/api.php !
 # tests/fixtures/corpus/Event.udo.json
 model-base WRITE app/Models/Generated/EventBase.php
@@ -50,7 +54,8 @@ factory WRITE database/factories/EventFactory.php
 controller-base WRITE app/Http/Controllers/Generated/EventControllerBase.php
 controller-extension WRITE app/Http/Controllers/EventController.php
 lang-starter WRITE lang/en/events.php
-ts-module WRITE resources/js/udo/Event.ts
+ts-module WRITE resources/js/udo/Event.ts !
+wire-types SKIP-UNCHANGED resources/js/udo/wire-types.ts
 urpc-runtime SKIP-EXISTS resources/js/lib/urpc/client.ts
 urpc-resource WRITE resources/js/udo/Event.urpc.ts
 autoform-generated WRITE resources/js/features/events/validation/generated.ts
@@ -58,6 +63,7 @@ autoform-config WRITE resources/js/features/events/validation/autoform-config.ts
 autoform-form WRITE resources/js/features/events/event-form.tsx
 manifest WRITE resources/js/udo/index.ts
 urpc-manifest WRITE resources/js/udo/urpc.ts
+model-types WRITE resources/js/udo/model-types.ts
 routes PATCH routes/api.php !
 # tests/fixtures/corpus/Image.udo.json
 model-base WRITE app/Models/Generated/ImageBase.php
@@ -71,6 +77,7 @@ controller-base WRITE app/Http/Controllers/Generated/ImageControllerBase.php
 controller-extension WRITE app/Http/Controllers/ImageController.php
 lang-starter WRITE lang/en/images.php
 ts-module WRITE resources/js/udo/Image.ts
+wire-types SKIP-UNCHANGED resources/js/udo/wire-types.ts
 urpc-runtime SKIP-EXISTS resources/js/lib/urpc/client.ts
 urpc-resource WRITE resources/js/udo/Image.urpc.ts
 autoform-generated WRITE resources/js/features/images/validation/generated.ts
@@ -78,6 +85,7 @@ autoform-config WRITE resources/js/features/images/validation/autoform-config.ts
 autoform-form WRITE resources/js/features/images/image-form.tsx
 manifest WRITE resources/js/udo/index.ts
 urpc-manifest WRITE resources/js/udo/urpc.ts
+model-types WRITE resources/js/udo/model-types.ts
 routes PATCH routes/api.php !
 # tests/fixtures/corpus/Ledger.udo.json
 model-base WRITE app/Models/Generated/LedgerBase.php
@@ -91,6 +99,7 @@ controller-base WRITE app/Http/Controllers/Generated/LedgerControllerBase.php
 controller-extension WRITE app/Http/Controllers/LedgerController.php
 lang-starter WRITE lang/en/ledgers.php
 ts-module WRITE resources/js/udo/Ledger.ts
+wire-types SKIP-UNCHANGED resources/js/udo/wire-types.ts
 urpc-runtime SKIP-EXISTS resources/js/lib/urpc/client.ts
 urpc-resource WRITE resources/js/udo/Ledger.urpc.ts
 autoform-generated WRITE resources/js/features/ledgers/validation/generated.ts
@@ -98,6 +107,7 @@ autoform-config WRITE resources/js/features/ledgers/validation/autoform-config.t
 autoform-form WRITE resources/js/features/ledgers/ledger-form.tsx
 manifest WRITE resources/js/udo/index.ts
 urpc-manifest WRITE resources/js/udo/urpc.ts
+model-types WRITE resources/js/udo/model-types.ts
 routes PATCH routes/api.php !
 # tests/fixtures/corpus/Order.udo.json
 model-base WRITE app/Models/Generated/OrderBase.php
@@ -110,7 +120,8 @@ factory WRITE database/factories/OrderFactory.php
 controller-base WRITE app/Http/Controllers/Generated/OrderControllerBase.php
 controller-extension WRITE app/Http/Controllers/OrderController.php
 lang-starter WRITE lang/en/orders.php
-ts-module WRITE resources/js/udo/Order.ts
+ts-module WRITE resources/js/udo/Order.ts !
+wire-types SKIP-UNCHANGED resources/js/udo/wire-types.ts
 urpc-runtime SKIP-EXISTS resources/js/lib/urpc/client.ts
 urpc-resource WRITE resources/js/udo/Order.urpc.ts
 autoform-generated WRITE resources/js/features/orders/validation/generated.ts
@@ -118,6 +129,7 @@ autoform-config WRITE resources/js/features/orders/validation/autoform-config.ts
 autoform-form WRITE resources/js/features/orders/order-form.tsx
 manifest WRITE resources/js/udo/index.ts
 urpc-manifest WRITE resources/js/udo/urpc.ts
+model-types WRITE resources/js/udo/model-types.ts
 routes PATCH routes/api.php !
 # tests/fixtures/corpus/Person.udo.json
 model-base WRITE app/Models/Generated/PersonBase.php
@@ -131,6 +143,7 @@ controller-base WRITE app/Http/Controllers/Generated/PersonControllerBase.php
 controller-extension WRITE app/Http/Controllers/PersonController.php
 lang-starter WRITE lang/en/people.php
 ts-module WRITE resources/js/udo/Person.ts
+wire-types SKIP-UNCHANGED resources/js/udo/wire-types.ts
 urpc-runtime SKIP-EXISTS resources/js/lib/urpc/client.ts
 urpc-resource WRITE resources/js/udo/Person.urpc.ts
 autoform-generated WRITE resources/js/features/people/validation/generated.ts
@@ -138,6 +151,7 @@ autoform-config WRITE resources/js/features/people/validation/autoform-config.ts
 autoform-form WRITE resources/js/features/people/person-form.tsx
 manifest WRITE resources/js/udo/index.ts
 urpc-manifest WRITE resources/js/udo/urpc.ts
+model-types WRITE resources/js/udo/model-types.ts
 routes PATCH routes/api.php !
 # tests/fixtures/corpus/Profile.udo.json
 model-base WRITE app/Models/Generated/ProfileBase.php
@@ -151,7 +165,8 @@ factory WRITE database/factories/ProfileFactory.php
 controller-base WRITE app/Http/Controllers/Generated/ProfileControllerBase.php
 controller-extension WRITE app/Http/Controllers/ProfileController.php
 lang-starter WRITE lang/en/profiles.php
-ts-module WRITE resources/js/udo/Profile.ts
+ts-module WRITE resources/js/udo/Profile.ts !
+wire-types SKIP-UNCHANGED resources/js/udo/wire-types.ts
 urpc-runtime SKIP-EXISTS resources/js/lib/urpc/client.ts
 urpc-resource WRITE resources/js/udo/Profile.urpc.ts
 autoform-generated WRITE resources/js/features/profiles/validation/generated.ts
@@ -159,6 +174,7 @@ autoform-config WRITE resources/js/features/profiles/validation/autoform-config.
 autoform-form WRITE resources/js/features/profiles/profile-form.tsx
 manifest WRITE resources/js/udo/index.ts
 urpc-manifest WRITE resources/js/udo/urpc.ts
+model-types WRITE resources/js/udo/model-types.ts
 routes PATCH routes/api.php !
 # tests/fixtures/corpus/Tag.udo.json
 model-base WRITE app/Models/Generated/TagBase.php
@@ -171,7 +187,8 @@ factory WRITE database/factories/TagFactory.php
 controller-base WRITE app/Http/Controllers/Generated/TagControllerBase.php
 controller-extension WRITE app/Http/Controllers/TagController.php
 lang-starter WRITE lang/en/tags.php
-ts-module WRITE resources/js/udo/Tag.ts
+ts-module WRITE resources/js/udo/Tag.ts !
+wire-types SKIP-UNCHANGED resources/js/udo/wire-types.ts
 urpc-runtime SKIP-EXISTS resources/js/lib/urpc/client.ts
 urpc-resource WRITE resources/js/udo/Tag.urpc.ts
 autoform-generated WRITE resources/js/features/tags/validation/generated.ts
@@ -179,6 +196,7 @@ autoform-config WRITE resources/js/features/tags/validation/autoform-config.ts
 autoform-form WRITE resources/js/features/tags/tag-form.tsx
 manifest WRITE resources/js/udo/index.ts
 urpc-manifest WRITE resources/js/udo/urpc.ts
+model-types WRITE resources/js/udo/model-types.ts
 routes PATCH routes/api.php !
 # tests/fixtures/wire/Project.udo.json
 model-base WRITE app/Models/Generated/ProjectBase.php
@@ -192,7 +210,8 @@ factory WRITE database/factories/ProjectFactory.php
 controller-base WRITE app/Http/Controllers/Generated/ProjectControllerBase.php
 controller-extension WRITE app/Http/Controllers/ProjectController.php
 lang-starter WRITE lang/en/projects.php
-ts-module WRITE resources/js/udo/Project.ts
+ts-module WRITE resources/js/udo/Project.ts !
+wire-types SKIP-UNCHANGED resources/js/udo/wire-types.ts
 urpc-runtime SKIP-EXISTS resources/js/lib/urpc/client.ts
 urpc-resource WRITE resources/js/udo/Project.urpc.ts
 autoform-generated WRITE resources/js/features/projects/validation/generated.ts
@@ -200,6 +219,7 @@ autoform-config WRITE resources/js/features/projects/validation/autoform-config.
 autoform-form WRITE resources/js/features/projects/project-form.tsx
 manifest WRITE resources/js/udo/index.ts
 urpc-manifest WRITE resources/js/udo/urpc.ts
+model-types WRITE resources/js/udo/model-types.ts
 routes PATCH routes/api.php !
 # examples/Article.pudo.php
 model-base WRITE app/Models/Generated/ArticleBase.php
@@ -212,7 +232,8 @@ factory WRITE database/factories/ArticleFactory.php
 controller-base WRITE app/Http/Controllers/Generated/ArticleControllerBase.php
 controller-extension WRITE app/Http/Controllers/ArticleController.php
 lang-starter WRITE lang/en/articles.php
-ts-module WRITE resources/js/udo/Article.ts
+ts-module WRITE resources/js/udo/Article.ts !
+wire-types SKIP-UNCHANGED resources/js/udo/wire-types.ts
 urpc-runtime SKIP-EXISTS resources/js/lib/urpc/client.ts
 urpc-resource WRITE resources/js/udo/Article.urpc.ts
 autoform-generated WRITE resources/js/features/articles/validation/generated.ts
@@ -220,6 +241,7 @@ autoform-config WRITE resources/js/features/articles/validation/autoform-config.
 autoform-form WRITE resources/js/features/articles/article-form.tsx
 manifest WRITE resources/js/udo/index.ts
 urpc-manifest WRITE resources/js/udo/urpc.ts
+model-types WRITE resources/js/udo/model-types.ts
 routes PATCH routes/api.php !
 # examples/Article.udo.json
 model-base SKIP-UNCHANGED app/Models/Generated/ArticleBase.php
@@ -231,7 +253,8 @@ factory SKIP-UNCHANGED database/factories/ArticleFactory.php
 controller-base SKIP-UNCHANGED app/Http/Controllers/Generated/ArticleControllerBase.php
 controller-extension SKIP-EXISTS app/Http/Controllers/ArticleController.php
 lang-starter SKIP-EXISTS lang/en/articles.php
-ts-module SKIP-UNCHANGED resources/js/udo/Article.ts
+ts-module SKIP-UNCHANGED resources/js/udo/Article.ts !
+wire-types SKIP-UNCHANGED resources/js/udo/wire-types.ts
 urpc-runtime SKIP-EXISTS resources/js/lib/urpc/client.ts
 urpc-resource SKIP-UNCHANGED resources/js/udo/Article.urpc.ts
 autoform-generated SKIP-UNCHANGED resources/js/features/articles/validation/generated.ts
@@ -239,6 +262,7 @@ autoform-config SKIP-EXISTS resources/js/features/articles/validation/autoform-c
 autoform-form SKIP-EXISTS resources/js/features/articles/article-form.tsx
 manifest SKIP-UNCHANGED resources/js/udo/index.ts
 urpc-manifest SKIP-UNCHANGED resources/js/udo/urpc.ts
+model-types SKIP-UNCHANGED resources/js/udo/model-types.ts
 routes SKIP-PATCH-PRESENT routes/api.php
 # examples/Product.pudo.php
 model-base WRITE app/Models/Generated/ProductBase.php
@@ -251,7 +275,8 @@ factory WRITE database/factories/ProductFactory.php
 controller-base WRITE app/Http/Controllers/Generated/ProductControllerBase.php
 controller-extension WRITE app/Http/Controllers/ProductController.php
 lang-starter WRITE lang/en/products.php
-ts-module WRITE resources/js/udo/Product.ts
+ts-module WRITE resources/js/udo/Product.ts !
+wire-types SKIP-UNCHANGED resources/js/udo/wire-types.ts
 urpc-runtime SKIP-EXISTS resources/js/lib/urpc/client.ts
 urpc-resource WRITE resources/js/udo/Product.urpc.ts
 autoform-generated WRITE resources/js/features/products/validation/generated.ts
@@ -259,6 +284,7 @@ autoform-config WRITE resources/js/features/products/validation/autoform-config.
 autoform-form WRITE resources/js/features/products/product-form.tsx
 manifest WRITE resources/js/udo/index.ts
 urpc-manifest WRITE resources/js/udo/urpc.ts
+model-types WRITE resources/js/udo/model-types.ts
 routes PATCH routes/api.php !
 # examples/Product.udo.json
 model-base SKIP-UNCHANGED app/Models/Generated/ProductBase.php
@@ -270,7 +296,8 @@ factory SKIP-UNCHANGED database/factories/ProductFactory.php
 controller-base SKIP-UNCHANGED app/Http/Controllers/Generated/ProductControllerBase.php
 controller-extension SKIP-EXISTS app/Http/Controllers/ProductController.php
 lang-starter SKIP-EXISTS lang/en/products.php
-ts-module SKIP-UNCHANGED resources/js/udo/Product.ts
+ts-module SKIP-UNCHANGED resources/js/udo/Product.ts !
+wire-types SKIP-UNCHANGED resources/js/udo/wire-types.ts
 urpc-runtime SKIP-EXISTS resources/js/lib/urpc/client.ts
 urpc-resource SKIP-UNCHANGED resources/js/udo/Product.urpc.ts
 autoform-generated SKIP-UNCHANGED resources/js/features/products/validation/generated.ts
@@ -278,6 +305,7 @@ autoform-config SKIP-EXISTS resources/js/features/products/validation/autoform-c
 autoform-form SKIP-EXISTS resources/js/features/products/product-form.tsx
 manifest SKIP-UNCHANGED resources/js/udo/index.ts
 urpc-manifest SKIP-UNCHANGED resources/js/udo/urpc.ts
+model-types SKIP-UNCHANGED resources/js/udo/model-types.ts
 routes SKIP-PATCH-PRESENT routes/api.php
 # examples/VerificationCode.udo.json
 model-base WRITE app/Models/Generated/VerificationCodeBase.php
@@ -291,6 +319,7 @@ controller-base SKIP-OPTED-OUT app/Http/Controllers/Generated/VerificationCodeCo
 controller-extension SKIP-OPTED-OUT app/Http/Controllers/VerificationCodeController.php
 lang-starter WRITE lang/en/verification_codes.php
 ts-module WRITE resources/js/udo/VerificationCode.ts
+wire-types SKIP-UNCHANGED resources/js/udo/wire-types.ts
 urpc-runtime SKIP-EXISTS resources/js/lib/urpc/client.ts
 urpc-resource WRITE resources/js/udo/VerificationCode.urpc.ts
 autoform-generated WRITE resources/js/features/verification-codes/validation/generated.ts
@@ -298,6 +327,7 @@ autoform-config WRITE resources/js/features/verification-codes/validation/autofo
 autoform-form WRITE resources/js/features/verification-codes/verification-code-form.tsx
 manifest WRITE resources/js/udo/index.ts
 urpc-manifest WRITE resources/js/udo/urpc.ts
+model-types WRITE resources/js/udo/model-types.ts
 routes SKIP-PATCH-PRESENT routes/api.php
 
 ##### FILES #####
@@ -7053,6 +7083,14 @@ export function defineResource<Shape, Create, Update>(
 // DO NOT EDIT. Regenerate with `pnpm udo gen Article`.
 
 import { z } from 'zod';
+import type { InstantString } from './wire-types';
+import type { Related as CommentRelated } from './Comment';
+import type { Related as ImageRelated } from './Image';
+import type { Related as RevisionRelated } from './Revision';
+import type { Related as TagRelated } from './Tag';
+import type { Related as UserRelated } from './User';
+
+export type { DayString, InstantString } from './wire-types';
 
 /** Per-field metadata for use by runtime helpers. */
 export const fields = {
@@ -7095,11 +7133,7 @@ export type Create = z.infer<typeof createSchema>;
 /** Type derived from updateSchema. */
 export type Update = z.infer<typeof updateSchema>;
 
-/** Date-only values use YYYY-MM-DD; instants include a time and offset. */
-export type DayString = `${number}-${number}-${number}`;
-export type InstantString = `${number}-${number}-${number}T${string}`;
-
-/** Full record shape returned by the API. */
+/** A Article as its API resource sends it (show, index rows, store, update), without relations. */
 export type Shape = {
   id: number;
   title: string;
@@ -7110,13 +7144,88 @@ export type Shape = {
   reading_minutes: number;
   rating: string | null;
   is_featured: boolean;
-  metadata: unknown | null;
+  metadata: unknown;
   external_id: string | null;
   author_id: number;
   published_at: InstantString | null;
-  created_at: string;
-  updated_at: string;
+  created_at: InstantString;
+  updated_at: InstantString;
 };
+
+/**
+ * A Article inside another resource that loaded it (docs/WIRE.md 5.3): the row
+ * as Eloquent's toArray() writes it. Columns the resource leaves out are here;
+ * resource fields are not.
+ */
+export type Related = {
+  id: number;
+  title: string;
+  slug: string;
+  body: string | null;
+  excerpt: string | null;
+  status: 'draft' | 'review' | 'published' | 'archived';
+  reading_minutes: number;
+  rating: string | null;
+  is_featured: boolean;
+  metadata: unknown;
+  external_id: string | null;
+  author_id: number;
+  published_at: InstantString | null;
+  created_at: InstantString;
+  updated_at: InstantString;
+  deleted_at: InstantString | null;
+};
+
+/** Each relation a Article body can carry, under its key, as it arrives when loaded. */
+export type Relations = {
+  author: UserRelated | null;
+  featuredImage: ImageRelated | null;
+  revisions: RevisionRelated[];
+  tags: (TagRelated & { pivot: { article_id: number; tag_id: number } })[];
+  comments: CommentRelated[];
+};
+
+/** A Article with whichever relations were loaded. */
+export type Model = Shape & Partial<Relations>;
+
+/** Checks a Shape at run time. Not strict: a key the type does not know passes. */
+export const readSchema = z.object({
+  id: z.number().int(),
+  title: z.string(),
+  slug: z.string(),
+  body: z.string().nullable(),
+  excerpt: z.string().nullable(),
+  status: z.enum(['draft', 'review', 'published', 'archived']),
+  reading_minutes: z.number().int(),
+  rating: z.string().regex(/^-?\d+(\.\d+)?$/, 'Must be a decimal').nullable(),
+  is_featured: z.boolean(),
+  metadata: z.unknown(),
+  external_id: z.string().nullable(),
+  author_id: z.number().int(),
+  published_at: z.string().datetime({ offset: true }).nullable(),
+  created_at: z.string().datetime({ offset: true }),
+  updated_at: z.string().datetime({ offset: true }),
+});
+
+/** Checks a Related at run time. Not strict. */
+export const relatedSchema = z.object({
+  id: z.number().int(),
+  title: z.string(),
+  slug: z.string(),
+  body: z.string().nullable(),
+  excerpt: z.string().nullable(),
+  status: z.enum(['draft', 'review', 'published', 'archived']),
+  reading_minutes: z.number().int(),
+  rating: z.string().regex(/^-?\d+(\.\d+)?$/, 'Must be a decimal').nullable(),
+  is_featured: z.boolean(),
+  metadata: z.unknown(),
+  external_id: z.string().nullable(),
+  author_id: z.number().int(),
+  published_at: z.string().datetime({ offset: true }).nullable(),
+  created_at: z.string().datetime({ offset: true }),
+  updated_at: z.string().datetime({ offset: true }),
+  deleted_at: z.string().datetime({ offset: true }).nullable(),
+});
 
 /** API endpoint for this resource. */
 export const endpoint = '/api/articles' as const;
@@ -7155,6 +7264,11 @@ export const article = defineResource<Shape, Create, Update>({
 // DO NOT EDIT. Regenerate with `pnpm udo gen Comment`.
 
 import { z } from 'zod';
+import type { InstantString } from './wire-types';
+import type { Related as PostRelated } from './Post';
+import type { Related as UserRelated } from './User';
+
+export type { DayString, InstantString } from './wire-types';
 
 /** Per-field metadata for use by runtime helpers. */
 export const fields = {
@@ -7185,11 +7299,7 @@ export type Create = z.infer<typeof createSchema>;
 /** Type derived from updateSchema. */
 export type Update = z.infer<typeof updateSchema>;
 
-/** Date-only values use YYYY-MM-DD; instants include a time and offset. */
-export type DayString = `${number}-${number}-${number}`;
-export type InstantString = `${number}-${number}-${number}T${string}`;
-
-/** Full record shape returned by the API. */
+/** A Comment as its API resource sends it (show, index rows, store, update), without relations. */
 export type Shape = {
   id: number;
   body: string;
@@ -7198,9 +7308,65 @@ export type Shape = {
   author_id: number;
   post_id: number;
   parent_id: number | null;
-  created_at: string;
-  updated_at: string;
+  created_at: InstantString;
+  updated_at: InstantString;
 };
+
+/**
+ * A Comment inside another resource that loaded it (docs/WIRE.md 5.3): the row
+ * as Eloquent's toArray() writes it. Columns the resource leaves out are here;
+ * resource fields are not.
+ */
+export type Related = {
+  id: number;
+  body: string;
+  status: 'pending' | 'approved' | 'spam';
+  is_pinned: boolean;
+  author_id: number;
+  post_id: number;
+  parent_id: number | null;
+  created_at: InstantString;
+  updated_at: InstantString;
+  deleted_at: InstantString | null;
+};
+
+/** Each relation a Comment body can carry, under its key, as it arrives when loaded. */
+export type Relations = {
+  author: UserRelated | null;
+  post: PostRelated | null;
+  parent: Related | null;
+  replies: Related[];
+};
+
+/** A Comment with whichever relations were loaded. */
+export type Model = Shape & Partial<Relations>;
+
+/** Checks a Shape at run time. Not strict: a key the type does not know passes. */
+export const readSchema = z.object({
+  id: z.number().int(),
+  body: z.string(),
+  status: z.enum(['pending', 'approved', 'spam']),
+  is_pinned: z.boolean(),
+  author_id: z.number().int(),
+  post_id: z.number().int(),
+  parent_id: z.number().int().nullable(),
+  created_at: z.string().datetime({ offset: true }),
+  updated_at: z.string().datetime({ offset: true }),
+});
+
+/** Checks a Related at run time. Not strict. */
+export const relatedSchema = z.object({
+  id: z.number().int(),
+  body: z.string(),
+  status: z.enum(['pending', 'approved', 'spam']),
+  is_pinned: z.boolean(),
+  author_id: z.number().int(),
+  post_id: z.number().int(),
+  parent_id: z.number().int().nullable(),
+  created_at: z.string().datetime({ offset: true }),
+  updated_at: z.string().datetime({ offset: true }),
+  deleted_at: z.string().datetime({ offset: true }).nullable(),
+});
 
 /** API endpoint for this resource. */
 export const endpoint = '/api/comments' as const;
@@ -7239,6 +7405,11 @@ export const comment = defineResource<Shape, Create, Update>({
 // DO NOT EDIT. Regenerate with `pnpm udo gen Company`.
 
 import { z } from 'zod';
+import type { InstantString } from './wire-types';
+import type { Related as CommentRelated } from './Comment';
+import type { Related as PersonRelated } from './Person';
+
+export type { DayString, InstantString } from './wire-types';
 
 /** Per-field metadata for use by runtime helpers. */
 export const fields = {
@@ -7269,11 +7440,7 @@ export type Create = z.infer<typeof createSchema>;
 /** Type derived from updateSchema. */
 export type Update = z.infer<typeof updateSchema>;
 
-/** Date-only values use YYYY-MM-DD; instants include a time and offset. */
-export type DayString = `${number}-${number}-${number}`;
-export type InstantString = `${number}-${number}-${number}T${string}`;
-
-/** Full record shape returned by the API. */
+/** A Company as its API resource sends it (show, index rows, store, update), without relations. */
 export type Shape = {
   id: number;
   name: string;
@@ -7282,9 +7449,61 @@ export type Shape = {
   vat_number: string | null;
   is_active: boolean;
   employee_count: number;
-  created_at: string;
-  updated_at: string;
+  created_at: InstantString;
+  updated_at: InstantString;
 };
+
+/**
+ * A Company inside another resource that loaded it (docs/WIRE.md 5.3): the row
+ * as Eloquent's toArray() writes it. Columns the resource leaves out are here;
+ * resource fields are not.
+ */
+export type Related = {
+  id: number;
+  name: string;
+  email: string;
+  phone: string | null;
+  vat_number: string | null;
+  is_active: boolean;
+  employee_count: number;
+  created_at: InstantString;
+  updated_at: InstantString;
+};
+
+/** Each relation a Company body can carry, under its key, as it arrives when loaded. */
+export type Relations = {
+  people: PersonRelated[];
+  comments: CommentRelated[];
+};
+
+/** A Company with whichever relations were loaded. */
+export type Model = Shape & Partial<Relations>;
+
+/** Checks a Shape at run time. Not strict: a key the type does not know passes. */
+export const readSchema = z.object({
+  id: z.number().int(),
+  name: z.string(),
+  email: z.string(),
+  phone: z.string().nullable(),
+  vat_number: z.string().nullable(),
+  is_active: z.boolean(),
+  employee_count: z.number().int(),
+  created_at: z.string().datetime({ offset: true }),
+  updated_at: z.string().datetime({ offset: true }),
+});
+
+/** Checks a Related at run time. Not strict. */
+export const relatedSchema = z.object({
+  id: z.number().int(),
+  name: z.string(),
+  email: z.string(),
+  phone: z.string().nullable(),
+  vat_number: z.string().nullable(),
+  is_active: z.boolean(),
+  employee_count: z.number().int(),
+  created_at: z.string().datetime({ offset: true }),
+  updated_at: z.string().datetime({ offset: true }),
+});
 
 /** API endpoint for this resource. */
 export const endpoint = '/api/companies' as const;
@@ -7323,6 +7542,10 @@ export const company = defineResource<Shape, Create, Update>({
 // DO NOT EDIT. Regenerate with `pnpm udo gen Event`.
 
 import { z } from 'zod';
+import type { InstantString } from './wire-types';
+import type { Related as UserRelated } from './User';
+
+export type { DayString, InstantString } from './wire-types';
 
 /** Per-field metadata for use by runtime helpers. */
 export const fields = {
@@ -7361,11 +7584,7 @@ export type Create = z.infer<typeof createSchema>;
 /** Type derived from updateSchema. */
 export type Update = z.infer<typeof updateSchema>;
 
-/** Date-only values use YYYY-MM-DD; instants include a time and offset. */
-export type DayString = `${number}-${number}-${number}`;
-export type InstantString = `${number}-${number}-${number}T${string}`;
-
-/** Full record shape returned by the API. */
+/** A Event as its API resource sends it (show, index rows, store, update), without relations. */
 export type Shape = {
   id: number;
   title: string;
@@ -7378,9 +7597,72 @@ export type Shape = {
   priority: 1 | 2 | 3;
   color: string | null;
   organizer_id: number;
-  created_at: string;
-  updated_at: string;
+  created_at: InstantString;
+  updated_at: InstantString;
 };
+
+/**
+ * A Event inside another resource that loaded it (docs/WIRE.md 5.3): the row
+ * as Eloquent's toArray() writes it. Columns the resource leaves out are here;
+ * resource fields are not.
+ */
+export type Related = {
+  id: number;
+  title: string;
+  description: string | null;
+  starts_at: InstantString;
+  ends_at: InstantString;
+  all_day: boolean;
+  start_time: string | null;
+  capacity: number | null;
+  priority: 1 | 2 | 3;
+  color: string | null;
+  organizer_id: number;
+  created_at: InstantString;
+  updated_at: InstantString;
+};
+
+/** Each relation a Event body can carry, under its key, as it arrives when loaded. */
+export type Relations = {
+  organizer: UserRelated | null;
+};
+
+/** A Event with whichever relations were loaded. */
+export type Model = Shape & Partial<Relations>;
+
+/** Checks a Shape at run time. Not strict: a key the type does not know passes. */
+export const readSchema = z.object({
+  id: z.number().int(),
+  title: z.string(),
+  description: z.string().nullable(),
+  starts_at: z.string().datetime({ offset: true }),
+  ends_at: z.string().datetime({ offset: true }),
+  all_day: z.boolean(),
+  start_time: z.string().regex(/^\d{2}:\d{2}(:\d{2})?$/).nullable(),
+  capacity: z.number().int().nullable(),
+  priority: z.union([z.literal(1), z.literal(2), z.literal(3)]),
+  color: z.string().nullable(),
+  organizer_id: z.number().int(),
+  created_at: z.string().datetime({ offset: true }),
+  updated_at: z.string().datetime({ offset: true }),
+});
+
+/** Checks a Related at run time. Not strict. */
+export const relatedSchema = z.object({
+  id: z.number().int(),
+  title: z.string(),
+  description: z.string().nullable(),
+  starts_at: z.string().datetime({ offset: true }),
+  ends_at: z.string().datetime({ offset: true }),
+  all_day: z.boolean(),
+  start_time: z.string().regex(/^\d{2}:\d{2}(:\d{2})?$/).nullable(),
+  capacity: z.number().int().nullable(),
+  priority: z.union([z.literal(1), z.literal(2), z.literal(3)]),
+  color: z.string().nullable(),
+  organizer_id: z.number().int(),
+  created_at: z.string().datetime({ offset: true }),
+  updated_at: z.string().datetime({ offset: true }),
+});
 
 /** API endpoint for this resource. */
 export const endpoint = '/api/events' as const;
@@ -7419,6 +7701,9 @@ export const event = defineResource<Shape, Create, Update>({
 // DO NOT EDIT. Regenerate with `pnpm udo gen Image`.
 
 import { z } from 'zod';
+import type { InstantString } from './wire-types';
+
+export type { DayString, InstantString } from './wire-types';
 
 /** Per-field metadata for use by runtime helpers. */
 export const fields = {
@@ -7447,11 +7732,7 @@ export type Create = z.infer<typeof createSchema>;
 /** Type derived from updateSchema. */
 export type Update = z.infer<typeof updateSchema>;
 
-/** Date-only values use YYYY-MM-DD; instants include a time and offset. */
-export type DayString = `${number}-${number}-${number}`;
-export type InstantString = `${number}-${number}-${number}T${string}`;
-
-/** Full record shape returned by the API. */
+/** A Image as its API resource sends it (show, index rows, store, update), without relations. */
 export type Shape = {
   id: number;
   path: string;
@@ -7459,9 +7740,57 @@ export type Shape = {
   width: number | null;
   height: number | null;
   size_bytes: number | null;
-  created_at: string;
-  updated_at: string;
+  created_at: InstantString;
+  updated_at: InstantString;
 };
+
+/**
+ * A Image inside another resource that loaded it (docs/WIRE.md 5.3): the row
+ * as Eloquent's toArray() writes it. Columns the resource leaves out are here;
+ * resource fields are not.
+ */
+export type Related = {
+  id: number;
+  path: string;
+  alt_text: string | null;
+  width: number | null;
+  height: number | null;
+  size_bytes: number | null;
+  created_at: InstantString;
+  updated_at: InstantString;
+};
+
+/** Each relation a Image body can carry, under its key, as it arrives when loaded. */
+export type Relations = {
+  imageable: unknown;
+};
+
+/** A Image with whichever relations were loaded. */
+export type Model = Shape & Partial<Relations>;
+
+/** Checks a Shape at run time. Not strict: a key the type does not know passes. */
+export const readSchema = z.object({
+  id: z.number().int(),
+  path: z.string(),
+  alt_text: z.string().nullable(),
+  width: z.number().int().nullable(),
+  height: z.number().int().nullable(),
+  size_bytes: z.number().int().nullable(),
+  created_at: z.string().datetime({ offset: true }),
+  updated_at: z.string().datetime({ offset: true }),
+});
+
+/** Checks a Related at run time. Not strict. */
+export const relatedSchema = z.object({
+  id: z.number().int(),
+  path: z.string(),
+  alt_text: z.string().nullable(),
+  width: z.number().int().nullable(),
+  height: z.number().int().nullable(),
+  size_bytes: z.number().int().nullable(),
+  created_at: z.string().datetime({ offset: true }),
+  updated_at: z.string().datetime({ offset: true }),
+});
 
 /** API endpoint for this resource. */
 export const endpoint = '/api/images' as const;
@@ -7499,6 +7828,11 @@ export const image = defineResource<Shape, Create, Update>({
 // AUTO-GENERATED from the Ledger UDO by udo-gen.
 // DO NOT EDIT. Regenerate with `pnpm udo gen Ledger`.
 
+import { z } from 'zod';
+import type { InstantString } from './wire-types';
+
+export type { DayString, InstantString } from './wire-types';
+
 /** Per-field metadata for use by runtime helpers. */
 export const fields = {
   reference: { type: 'string', required: true, unique: true, max: 32 },
@@ -7511,20 +7845,59 @@ export const fields = {
 // so the API offers index and show only and there is nothing to validate a
 // write against. Drop the declaration to get them back.
 
-/** Date-only values use YYYY-MM-DD; instants include a time and offset. */
-export type DayString = `${number}-${number}-${number}`;
-export type InstantString = `${number}-${number}-${number}T${string}`;
-
-/** Full record shape returned by the API. */
+/** A Ledger as its API resource sends it (show, index rows, store, update), without relations. */
 export type Shape = {
   id: number;
   reference: string;
   state: 'open' | 'settled' | 'void';
   balance: string;
   recorded_at: InstantString;
-  created_at: string;
-  updated_at: string;
+  created_at: InstantString;
+  updated_at: InstantString;
 };
+
+/**
+ * A Ledger inside another resource that loaded it (docs/WIRE.md 5.3): the row
+ * as Eloquent's toArray() writes it. Columns the resource leaves out are here;
+ * resource fields are not.
+ */
+export type Related = {
+  id: number;
+  reference: string;
+  state: 'open' | 'settled' | 'void';
+  balance: string;
+  recorded_at: InstantString;
+  created_at: InstantString;
+  updated_at: InstantString;
+};
+
+/** Ledger declares no relations. */
+export type Relations = Record<never, never>;
+
+/** A Ledger with whichever relations were loaded. */
+export type Model = Shape & Partial<Relations>;
+
+/** Checks a Shape at run time. Not strict: a key the type does not know passes. */
+export const readSchema = z.object({
+  id: z.number().int(),
+  reference: z.string(),
+  state: z.enum(['open', 'settled', 'void']),
+  balance: z.string().regex(/^-?\d+(\.\d+)?$/, 'Must be a decimal'),
+  recorded_at: z.string().datetime({ offset: true }),
+  created_at: z.string().datetime({ offset: true }),
+  updated_at: z.string().datetime({ offset: true }),
+});
+
+/** Checks a Related at run time. Not strict. */
+export const relatedSchema = z.object({
+  id: z.number().int(),
+  reference: z.string(),
+  state: z.enum(['open', 'settled', 'void']),
+  balance: z.string().regex(/^-?\d+(\.\d+)?$/, 'Must be a decimal'),
+  recorded_at: z.string().datetime({ offset: true }),
+  created_at: z.string().datetime({ offset: true }),
+  updated_at: z.string().datetime({ offset: true }),
+});
 
 /** API endpoint for this resource. */
 export const endpoint = '/api/ledgers' as const;
@@ -7562,6 +7935,10 @@ export const ledger: Pick<
 // DO NOT EDIT. Regenerate with `pnpm udo gen Order`.
 
 import { z } from 'zod';
+import type { InstantString } from './wire-types';
+import type { Related as UserRelated } from './User';
+
+export type { DayString, InstantString } from './wire-types';
 
 /** Per-field metadata for use by runtime helpers. */
 export const fields = {
@@ -7602,11 +7979,7 @@ export type Create = z.infer<typeof createSchema>;
 /** Type derived from updateSchema. */
 export type Update = z.infer<typeof updateSchema>;
 
-/** Date-only values use YYYY-MM-DD; instants include a time and offset. */
-export type DayString = `${number}-${number}-${number}`;
-export type InstantString = `${number}-${number}-${number}T${string}`;
-
-/** Full record shape returned by the API. */
+/** A Order as its API resource sends it (show, index rows, store, update), without relations. */
 export type Shape = {
   id: number;
   reference: string;
@@ -7617,12 +7990,80 @@ export type Shape = {
   total: string;
   discount_percent: string | null;
   notes: string | null;
-  metadata: unknown | null;
+  metadata: unknown;
   placed_at: InstantString | null;
   shipped_at: InstantString | null;
-  created_at: string;
-  updated_at: string;
+  created_at: InstantString;
+  updated_at: InstantString;
 };
+
+/**
+ * A Order inside another resource that loaded it (docs/WIRE.md 5.3): the row
+ * as Eloquent's toArray() writes it. Columns the resource leaves out are here;
+ * resource fields are not.
+ */
+export type Related = {
+  id: number;
+  reference: string;
+  customer_id: number;
+  status: 'pending' | 'paid' | 'shipped' | 'delivered' | 'cancelled' | 'refunded';
+  subtotal: string;
+  tax: string;
+  total: string;
+  discount_percent: string | null;
+  notes: string | null;
+  metadata: unknown;
+  placed_at: InstantString | null;
+  shipped_at: InstantString | null;
+  created_at: InstantString;
+  updated_at: InstantString;
+  deleted_at: InstantString | null;
+};
+
+/** Each relation a Order body can carry, under its key, as it arrives when loaded. */
+export type Relations = {
+  customer: UserRelated | null;
+};
+
+/** A Order with whichever relations were loaded. */
+export type Model = Shape & Partial<Relations>;
+
+/** Checks a Shape at run time. Not strict: a key the type does not know passes. */
+export const readSchema = z.object({
+  id: z.number().int(),
+  reference: z.string(),
+  customer_id: z.number().int(),
+  status: z.enum(['pending', 'paid', 'shipped', 'delivered', 'cancelled', 'refunded']),
+  subtotal: z.string().regex(/^-?\d+(\.\d+)?$/, 'Must be a decimal'),
+  tax: z.string().regex(/^-?\d+(\.\d+)?$/, 'Must be a decimal'),
+  total: z.string().regex(/^-?\d+(\.\d+)?$/, 'Must be a decimal'),
+  discount_percent: z.string().regex(/^-?\d+(\.\d+)?$/, 'Must be a decimal').nullable(),
+  notes: z.string().nullable(),
+  metadata: z.unknown(),
+  placed_at: z.string().datetime({ offset: true }).nullable(),
+  shipped_at: z.string().datetime({ offset: true }).nullable(),
+  created_at: z.string().datetime({ offset: true }),
+  updated_at: z.string().datetime({ offset: true }),
+});
+
+/** Checks a Related at run time. Not strict. */
+export const relatedSchema = z.object({
+  id: z.number().int(),
+  reference: z.string(),
+  customer_id: z.number().int(),
+  status: z.enum(['pending', 'paid', 'shipped', 'delivered', 'cancelled', 'refunded']),
+  subtotal: z.string().regex(/^-?\d+(\.\d+)?$/, 'Must be a decimal'),
+  tax: z.string().regex(/^-?\d+(\.\d+)?$/, 'Must be a decimal'),
+  total: z.string().regex(/^-?\d+(\.\d+)?$/, 'Must be a decimal'),
+  discount_percent: z.string().regex(/^-?\d+(\.\d+)?$/, 'Must be a decimal').nullable(),
+  notes: z.string().nullable(),
+  metadata: z.unknown(),
+  placed_at: z.string().datetime({ offset: true }).nullable(),
+  shipped_at: z.string().datetime({ offset: true }).nullable(),
+  created_at: z.string().datetime({ offset: true }),
+  updated_at: z.string().datetime({ offset: true }),
+  deleted_at: z.string().datetime({ offset: true }).nullable(),
+});
 
 /** API endpoint for this resource. */
 export const endpoint = '/api/orders' as const;
@@ -7661,6 +8102,10 @@ export const order = defineResource<Shape, Create, Update>({
 // DO NOT EDIT. Regenerate with `pnpm udo gen Person`.
 
 import { z } from 'zod';
+import type { InstantString } from './wire-types';
+import type { Related as CompanyRelated } from './Company';
+
+export type { DayString, InstantString } from './wire-types';
 
 /** Per-field metadata for use by runtime helpers. */
 export const fields = {
@@ -7689,11 +8134,7 @@ export type Create = z.infer<typeof createSchema>;
 /** Type derived from updateSchema. */
 export type Update = z.infer<typeof updateSchema>;
 
-/** Date-only values use YYYY-MM-DD; instants include a time and offset. */
-export type DayString = `${number}-${number}-${number}`;
-export type InstantString = `${number}-${number}-${number}T${string}`;
-
-/** Full record shape returned by the API. */
+/** A Person as its API resource sends it (show, index rows, store, update), without relations. */
 export type Shape = {
   id: number;
   first_name: string;
@@ -7701,9 +8142,57 @@ export type Shape = {
   email: string | null;
   company_id: number | null;
   ssn: string | null;
-  created_at: string;
-  updated_at: string;
+  created_at: InstantString;
+  updated_at: InstantString;
 };
+
+/**
+ * A Person inside another resource that loaded it (docs/WIRE.md 5.3): the row
+ * as Eloquent's toArray() writes it. Columns the resource leaves out are here;
+ * resource fields are not.
+ */
+export type Related = {
+  id: number;
+  first_name: string;
+  last_name: string;
+  email: string | null;
+  company_id: number | null;
+  ssn: string | null;
+  created_at: InstantString;
+  updated_at: InstantString;
+};
+
+/** Each relation a Person body can carry, under its key, as it arrives when loaded. */
+export type Relations = {
+  company: CompanyRelated | null;
+};
+
+/** A Person with whichever relations were loaded. */
+export type Model = Shape & Partial<Relations>;
+
+/** Checks a Shape at run time. Not strict: a key the type does not know passes. */
+export const readSchema = z.object({
+  id: z.number().int(),
+  first_name: z.string(),
+  last_name: z.string(),
+  email: z.string().nullable(),
+  company_id: z.number().int().nullable(),
+  ssn: z.string().nullable(),
+  created_at: z.string().datetime({ offset: true }),
+  updated_at: z.string().datetime({ offset: true }),
+});
+
+/** Checks a Related at run time. Not strict. */
+export const relatedSchema = z.object({
+  id: z.number().int(),
+  first_name: z.string(),
+  last_name: z.string(),
+  email: z.string().nullable(),
+  company_id: z.number().int().nullable(),
+  ssn: z.string().nullable(),
+  created_at: z.string().datetime({ offset: true }),
+  updated_at: z.string().datetime({ offset: true }),
+});
 
 /** API endpoint for this resource. */
 export const endpoint = '/api/people' as const;
@@ -7742,6 +8231,12 @@ export const person = defineResource<Shape, Create, Update>({
 // DO NOT EDIT. Regenerate with `pnpm udo gen Product`.
 
 import { z } from 'zod';
+import type { InstantString } from './wire-types';
+import type { Related as CategoryRelated } from './Category';
+import type { Related as ReviewRelated } from './Review';
+import type { Related as TagRelated } from './Tag';
+
+export type { DayString, InstantString } from './wire-types';
 
 /** Per-field metadata for use by runtime helpers. */
 export const fields = {
@@ -7776,11 +8271,7 @@ export type Create = z.infer<typeof createSchema>;
 /** Type derived from updateSchema. */
 export type Update = z.infer<typeof updateSchema>;
 
-/** Date-only values use YYYY-MM-DD; instants include a time and offset. */
-export type DayString = `${number}-${number}-${number}`;
-export type InstantString = `${number}-${number}-${number}T${string}`;
-
-/** Full record shape returned by the API. */
+/** A Product as its API resource sends it (show, index rows, store, update), without relations. */
 export type Shape = {
   id: number;
   title: string;
@@ -7791,9 +8282,70 @@ export type Shape = {
   category_id: number;
   stock_count: number;
   published_at: InstantString | null;
-  created_at: string;
-  updated_at: string;
+  created_at: InstantString;
+  updated_at: InstantString;
 };
+
+/**
+ * A Product inside another resource that loaded it (docs/WIRE.md 5.3): the row
+ * as Eloquent's toArray() writes it. Columns the resource leaves out are here;
+ * resource fields are not.
+ */
+export type Related = {
+  id: number;
+  title: string;
+  slug: string;
+  description: string | null;
+  price: string;
+  status: 'draft' | 'published' | 'archived';
+  category_id: number;
+  stock_count: number;
+  published_at: InstantString | null;
+  created_at: InstantString;
+  updated_at: InstantString;
+  deleted_at: InstantString | null;
+};
+
+/** Each relation a Product body can carry, under its key, as it arrives when loaded. */
+export type Relations = {
+  category: CategoryRelated | null;
+  tags: (TagRelated & { pivot: { product_id: number; tag_id: number } })[];
+  reviews: ReviewRelated[];
+};
+
+/** A Product with whichever relations were loaded. */
+export type Model = Shape & Partial<Relations>;
+
+/** Checks a Shape at run time. Not strict: a key the type does not know passes. */
+export const readSchema = z.object({
+  id: z.number().int(),
+  title: z.string(),
+  slug: z.string(),
+  description: z.string().nullable(),
+  price: z.string().regex(/^-?\d+(\.\d+)?$/, 'Must be a decimal'),
+  status: z.enum(['draft', 'published', 'archived']),
+  category_id: z.number().int(),
+  stock_count: z.number().int(),
+  published_at: z.string().datetime({ offset: true }).nullable(),
+  created_at: z.string().datetime({ offset: true }),
+  updated_at: z.string().datetime({ offset: true }),
+});
+
+/** Checks a Related at run time. Not strict. */
+export const relatedSchema = z.object({
+  id: z.number().int(),
+  title: z.string(),
+  slug: z.string(),
+  description: z.string().nullable(),
+  price: z.string().regex(/^-?\d+(\.\d+)?$/, 'Must be a decimal'),
+  status: z.enum(['draft', 'published', 'archived']),
+  category_id: z.number().int(),
+  stock_count: z.number().int(),
+  published_at: z.string().datetime({ offset: true }).nullable(),
+  created_at: z.string().datetime({ offset: true }),
+  updated_at: z.string().datetime({ offset: true }),
+  deleted_at: z.string().datetime({ offset: true }).nullable(),
+});
 
 /** API endpoint for this resource. */
 export const endpoint = '/api/products' as const;
@@ -7832,6 +8384,10 @@ export const product = defineResource<Shape, Create, Update>({
 // DO NOT EDIT. Regenerate with `pnpm udo gen Profile`.
 
 import { z } from 'zod';
+import type { DayString, InstantString } from './wire-types';
+import type { Related as UserRelated } from './User';
+
+export type { DayString, InstantString } from './wire-types';
 
 /** Per-field metadata for use by runtime helpers. */
 export const fields = {
@@ -7862,11 +8418,7 @@ export type Create = z.infer<typeof createSchema>;
 /** Type derived from updateSchema. */
 export type Update = z.infer<typeof updateSchema>;
 
-/** Date-only values use YYYY-MM-DD; instants include a time and offset. */
-export type DayString = `${number}-${number}-${number}`;
-export type InstantString = `${number}-${number}-${number}T${string}`;
-
-/** Full record shape returned by the API. */
+/** A Profile as its API resource sends it (show, index rows, store, update), without relations. */
 export type Shape = {
   id: number;
   user_id: number;
@@ -7875,9 +8427,60 @@ export type Shape = {
   website: string | null;
   twitter_handle: string | null;
   birthday: DayString | null;
-  created_at: string;
-  updated_at: string;
+  created_at: InstantString;
+  updated_at: InstantString;
 };
+
+/**
+ * A Profile inside another resource that loaded it (docs/WIRE.md 5.3): the row
+ * as Eloquent's toArray() writes it. Columns the resource leaves out are here;
+ * resource fields are not.
+ */
+export type Related = {
+  id: number;
+  user_id: number;
+  bio: string | null;
+  avatar_url: string | null;
+  website: string | null;
+  twitter_handle: string | null;
+  birthday: DayString | null;
+  created_at: InstantString;
+  updated_at: InstantString;
+};
+
+/** Each relation a Profile body can carry, under its key, as it arrives when loaded. */
+export type Relations = {
+  user: UserRelated | null;
+};
+
+/** A Profile with whichever relations were loaded. */
+export type Model = Shape & Partial<Relations>;
+
+/** Checks a Shape at run time. Not strict: a key the type does not know passes. */
+export const readSchema = z.object({
+  id: z.number().int(),
+  user_id: z.number().int(),
+  bio: z.string().nullable(),
+  avatar_url: z.string().nullable(),
+  website: z.string().nullable(),
+  twitter_handle: z.string().nullable(),
+  birthday: z.string().date().nullable(),
+  created_at: z.string().datetime({ offset: true }),
+  updated_at: z.string().datetime({ offset: true }),
+});
+
+/** Checks a Related at run time. Not strict. */
+export const relatedSchema = z.object({
+  id: z.number().int(),
+  user_id: z.number().int(),
+  bio: z.string().nullable(),
+  avatar_url: z.string().nullable(),
+  website: z.string().nullable(),
+  twitter_handle: z.string().nullable(),
+  birthday: z.string().date().nullable(),
+  created_at: z.string().datetime({ offset: true }),
+  updated_at: z.string().datetime({ offset: true }),
+});
 
 /** API endpoint for this resource. */
 export const endpoint = '/api/profiles' as const;
@@ -7916,6 +8519,12 @@ export const profile = defineResource<Shape, Create, Update>({
 // DO NOT EDIT. Regenerate with `pnpm udo gen Project`.
 
 import { z } from 'zod';
+import type { DayString, InstantString } from './wire-types';
+import type { Related as ClientRelated } from './Client';
+import type { Related as OrganisationRelated } from './Organisation';
+import type { Related as UserRelated } from './User';
+
+export type { DayString, InstantString } from './wire-types';
 
 /** Per-field metadata for use by runtime helpers. */
 export const fields = {
@@ -7962,11 +8571,7 @@ export type Create = z.infer<typeof createSchema>;
 /** Type derived from updateSchema. */
 export type Update = z.infer<typeof updateSchema>;
 
-/** Date-only values use YYYY-MM-DD; instants include a time and offset. */
-export type DayString = `${number}-${number}-${number}`;
-export type InstantString = `${number}-${number}-${number}T${string}`;
-
-/** Full record shape returned by the API. */
+/** A Project as its API resource sends it (show, index rows, store, update), without relations. */
 export type Shape = {
   id: number;
   organisation_id: number;
@@ -7981,12 +8586,94 @@ export type Shape = {
   starts_on: DayString;
   kickoff_at: InstantString | null;
   daily_standup: string | null;
-  settings: unknown | null;
+  settings: unknown;
   status: 'draft' | 'live' | 'closed';
   display_name: string;
-  created_at: string;
-  updated_at: string;
+  created_at: InstantString;
+  updated_at: InstantString;
 };
+
+/**
+ * A Project inside another resource that loaded it (docs/WIRE.md 5.3): the row
+ * as Eloquent's toArray() writes it. Columns the resource leaves out are here;
+ * resource fields are not.
+ */
+export type Related = {
+  id: number;
+  organisation_id: number;
+  owner_id: number;
+  client_id: number | null;
+  name: string;
+  code: string;
+  budget: string;
+  hours: number | null;
+  seats: number;
+  active: boolean;
+  starts_on: DayString;
+  kickoff_at: InstantString | null;
+  daily_standup: string | null;
+  settings: unknown;
+  status: 'draft' | 'live' | 'closed';
+  created_at: InstantString;
+  updated_at: InstantString;
+  deleted_at: InstantString | null;
+  display_name: string;
+};
+
+/** Each relation a Project body can carry, under its key, as it arrives when loaded. */
+export type Relations = {
+  organisation: OrganisationRelated | null;
+  owner: UserRelated | null;
+  client: ClientRelated | null;
+};
+
+/** A Project with whichever relations were loaded. */
+export type Model = Shape & Partial<Relations>;
+
+/** Checks a Shape at run time. Not strict: a key the type does not know passes. */
+export const readSchema = z.object({
+  id: z.number().int(),
+  organisation_id: z.number().int(),
+  owner_id: z.number().int(),
+  client_id: z.number().int().nullable(),
+  name: z.string(),
+  code: z.string(),
+  budget: z.string().regex(/^-?\d+(\.\d+)?$/, 'Must be a decimal'),
+  hours: z.number().nullable(),
+  seats: z.number().int(),
+  active: z.boolean(),
+  starts_on: z.string().date(),
+  kickoff_at: z.string().datetime({ offset: true }).nullable(),
+  daily_standup: z.string().regex(/^\d{2}:\d{2}(:\d{2})?$/).nullable(),
+  settings: z.unknown(),
+  status: z.enum(['draft', 'live', 'closed']),
+  display_name: z.string(),
+  created_at: z.string().datetime({ offset: true }),
+  updated_at: z.string().datetime({ offset: true }),
+});
+
+/** Checks a Related at run time. Not strict. */
+export const relatedSchema = z.object({
+  id: z.number().int(),
+  organisation_id: z.number().int(),
+  owner_id: z.number().int(),
+  client_id: z.number().int().nullable(),
+  name: z.string(),
+  code: z.string(),
+  budget: z.string().regex(/^-?\d+(\.\d+)?$/, 'Must be a decimal'),
+  hours: z.number().nullable(),
+  seats: z.number().int(),
+  active: z.boolean(),
+  starts_on: z.string().date(),
+  kickoff_at: z.string().datetime({ offset: true }).nullable(),
+  daily_standup: z.string().regex(/^\d{2}:\d{2}(:\d{2})?$/).nullable(),
+  settings: z.unknown(),
+  status: z.enum(['draft', 'live', 'closed']),
+  created_at: z.string().datetime({ offset: true }),
+  updated_at: z.string().datetime({ offset: true }),
+  deleted_at: z.string().datetime({ offset: true }).nullable(),
+  display_name: z.string(),
+});
 
 /** API endpoint for this resource. */
 export const endpoint = '/api/projects' as const;
@@ -8025,6 +8712,11 @@ export const project = defineResource<Shape, Create, Update>({
 // DO NOT EDIT. Regenerate with `pnpm udo gen Tag`.
 
 import { z } from 'zod';
+import type { InstantString } from './wire-types';
+import type { Related as PostRelated } from './Post';
+import type { Related as ProductRelated } from './Product';
+
+export type { DayString, InstantString } from './wire-types';
 
 /** Per-field metadata for use by runtime helpers. */
 export const fields = {
@@ -8047,18 +8739,54 @@ export type Create = z.infer<typeof createSchema>;
 /** Type derived from updateSchema. */
 export type Update = z.infer<typeof updateSchema>;
 
-/** Date-only values use YYYY-MM-DD; instants include a time and offset. */
-export type DayString = `${number}-${number}-${number}`;
-export type InstantString = `${number}-${number}-${number}T${string}`;
-
-/** Full record shape returned by the API. */
+/** A Tag as its API resource sends it (show, index rows, store, update), without relations. */
 export type Shape = {
   id: number;
   name: string;
   slug: string;
-  created_at: string;
-  updated_at: string;
+  created_at: InstantString;
+  updated_at: InstantString;
 };
+
+/**
+ * A Tag inside another resource that loaded it (docs/WIRE.md 5.3): the row
+ * as Eloquent's toArray() writes it. Columns the resource leaves out are here;
+ * resource fields are not.
+ */
+export type Related = {
+  id: number;
+  name: string;
+  slug: string;
+  created_at: InstantString;
+  updated_at: InstantString;
+};
+
+/** Each relation a Tag body can carry, under its key, as it arrives when loaded. */
+export type Relations = {
+  posts: (PostRelated & { pivot: { tag_id: number; post_id: number } })[];
+  products: (ProductRelated & { pivot: { tag_id: number; product_id: number } })[];
+};
+
+/** A Tag with whichever relations were loaded. */
+export type Model = Shape & Partial<Relations>;
+
+/** Checks a Shape at run time. Not strict: a key the type does not know passes. */
+export const readSchema = z.object({
+  id: z.number().int(),
+  name: z.string(),
+  slug: z.string(),
+  created_at: z.string().datetime({ offset: true }),
+  updated_at: z.string().datetime({ offset: true }),
+});
+
+/** Checks a Related at run time. Not strict. */
+export const relatedSchema = z.object({
+  id: z.number().int(),
+  name: z.string(),
+  slug: z.string(),
+  created_at: z.string().datetime({ offset: true }),
+  updated_at: z.string().datetime({ offset: true }),
+});
 
 /** API endpoint for this resource. */
 export const endpoint = '/api/tags' as const;
@@ -8097,6 +8825,9 @@ export const tag = defineResource<Shape, Create, Update>({
 // DO NOT EDIT. Regenerate with `pnpm udo gen VerificationCode`.
 
 import { z } from 'zod';
+import type { InstantString } from './wire-types';
+
+export type { DayString, InstantString } from './wire-types';
 
 /** Per-field metadata for use by runtime helpers. */
 export const fields = {
@@ -8125,11 +8856,7 @@ export type Create = z.infer<typeof createSchema>;
 /** Type derived from updateSchema. */
 export type Update = z.infer<typeof updateSchema>;
 
-/** Date-only values use YYYY-MM-DD; instants include a time and offset. */
-export type DayString = `${number}-${number}-${number}`;
-export type InstantString = `${number}-${number}-${number}T${string}`;
-
-/** Full record shape returned by the API. */
+/** A VerificationCode as its API resource sends it (show, index rows, store, update), without relations. */
 export type Shape = {
   id: number;
   identifier: string;
@@ -8137,9 +8864,55 @@ export type Shape = {
   expires_at: InstantString;
   verified_at: InstantString | null;
   ip_address: string | null;
-  created_at: string;
-  updated_at: string;
+  created_at: InstantString;
+  updated_at: InstantString;
 };
+
+/**
+ * A VerificationCode inside another resource that loaded it (docs/WIRE.md 5.3): the row
+ * as Eloquent's toArray() writes it. Columns the resource leaves out are here;
+ * resource fields are not.
+ */
+export type Related = {
+  id: number;
+  identifier: string;
+  code: string;
+  expires_at: InstantString;
+  verified_at: InstantString | null;
+  ip_address: string | null;
+  created_at: InstantString;
+  updated_at: InstantString;
+};
+
+/** VerificationCode declares no relations. */
+export type Relations = Record<never, never>;
+
+/** A VerificationCode with whichever relations were loaded. */
+export type Model = Shape & Partial<Relations>;
+
+/** Checks a Shape at run time. Not strict: a key the type does not know passes. */
+export const readSchema = z.object({
+  id: z.number().int(),
+  identifier: z.string(),
+  code: z.string(),
+  expires_at: z.string().datetime({ offset: true }),
+  verified_at: z.string().datetime({ offset: true }).nullable(),
+  ip_address: z.string().nullable(),
+  created_at: z.string().datetime({ offset: true }),
+  updated_at: z.string().datetime({ offset: true }),
+});
+
+/** Checks a Related at run time. Not strict. */
+export const relatedSchema = z.object({
+  id: z.number().int(),
+  identifier: z.string(),
+  code: z.string(),
+  expires_at: z.string().datetime({ offset: true }),
+  verified_at: z.string().datetime({ offset: true }).nullable(),
+  ip_address: z.string().nullable(),
+  created_at: z.string().datetime({ offset: true }),
+  updated_at: z.string().datetime({ offset: true }),
+});
 
 /** API endpoint for this resource. */
 export const endpoint = '/api/verification-codes' as const;
@@ -8191,6 +8964,27 @@ export * as Project from './Project';
 export * as Tag from './Tag';
 export * as VerificationCode from './VerificationCode';
 
+===== resources/js/udo/model-types.ts =====
+// AUTO-GENERATED by udo-gen: the model types of every module in this directory.
+// DO NOT EDIT. Refreshed on every `udo gen`; `udo check` fails when it is stale.
+// Types only: every line is erased at compile time.
+
+export type { DayString, InstantString, Loaded } from './wire-types';
+
+export type { Model as Article, Related as ArticleRelated, Relations as ArticleRelations } from './Article';
+export type { Model as Comment, Related as CommentRelated, Relations as CommentRelations } from './Comment';
+export type { Model as Company, Related as CompanyRelated, Relations as CompanyRelations } from './Company';
+export type { Model as Event, Related as EventRelated, Relations as EventRelations } from './Event';
+export type { Model as Image, Related as ImageRelated, Relations as ImageRelations } from './Image';
+export type { Model as Ledger, Related as LedgerRelated, Relations as LedgerRelations } from './Ledger';
+export type { Model as Order, Related as OrderRelated, Relations as OrderRelations } from './Order';
+export type { Model as Person, Related as PersonRelated, Relations as PersonRelations } from './Person';
+export type { Model as Product, Related as ProductRelated, Relations as ProductRelations } from './Product';
+export type { Model as Profile, Related as ProfileRelated, Relations as ProfileRelations } from './Profile';
+export type { Model as Project, Related as ProjectRelated, Relations as ProjectRelations } from './Project';
+export type { Model as Tag, Related as TagRelated, Relations as TagRelations } from './Tag';
+export type { Model as VerificationCode, Related as VerificationCodeRelated, Relations as VerificationCodeRelations } from './VerificationCode';
+
 ===== resources/js/udo/urpc.ts =====
 // AUTO-GENERATED URPC client manifest. DO NOT EDIT.
 // Refreshed on every `udo gen` run.
@@ -8224,6 +9018,30 @@ export const urpc = {
   tag,
   verificationCode,
 } as const;
+
+===== resources/js/udo/wire-types.ts =====
+// AUTO-GENERATED by udo-gen. DO NOT EDIT.
+// The wire types every module in this directory shares (docs/WIRE.md section 6).
+
+/** A day-only value: `YYYY-MM-DD`, never an instant (WIRE 6.2). */
+export type DayString = `${number}-${number}-${number}`;
+
+/** An instant, in UTC: `2026-03-01T09:30:00.000000Z` (WIRE 6.3). */
+export type InstantString = `${number}-${number}-${number}T${string}`;
+
+/** T with the relations K present, because they were loaded: `Loaded<Project, 'tags'>`. */
+export type Loaded<T, K extends keyof T> = Omit<T, K> & { [P in K]-?: Exclude<T[P], undefined> };
+
+/**
+ * T with every key that may be null made optional and non-null instead: the
+ * laravel-typegen convention, used by `frontend.modelTypes.nullable: "optional"`.
+ * Shallow: related objects keep their truthful types.
+ */
+export type NullAsOptional<T> = {
+  [K in keyof T as null extends T[K] ? never : K]: T[K];
+} & {
+  [K in keyof T as null extends T[K] ? K : never]?: Exclude<T[K], null>;
+};
 
 ===== routes/api.php =====
 <?php

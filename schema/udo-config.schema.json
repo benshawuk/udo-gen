@@ -15,6 +15,41 @@
       "pattern": "^[a-z][a-z0-9-]*$",
       "description": "Backend adapter used for every UDO in this project: 'laravel' (default, PHP), 'laravel-go' (Laravel Go) or 'laravel-rust' (Laravel Rust). Checked against the registered backends when udo-gen runs. The --backend CLI flag overrides it."
     },
+    "frontend": {
+      "type": "object",
+      "description": "Frontend settings every target shares.",
+      "additionalProperties": false,
+      "properties": {
+        "modelTypes": {
+          "description": "The combined model-types file: one `export type` line per module in the udo directory ({R}, {R}Related, {R}Relations) plus the shared wire types. Written by default at udo/model-types.ts; false writes none.",
+          "oneOf": [
+            { "const": false },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_.@-]+(/[A-Za-z0-9_.@-]+)*\\.ts$",
+                  "default": "udo/model-types.ts",
+                  "description": "Where the combined file goes, relative to the frontend root, e.g. 'types/model.ts' to replace a laravel-typegen file in place so every import keeps working."
+                },
+                "nullable": {
+                  "enum": ["null", "optional"],
+                  "default": "null",
+                  "description": "How a nullable value is typed in the combined file. 'null' (default): the key is always present and the value is T | null, which is what the API sends. 'optional': the laravel-typegen convention key?: T, through one mapped type over each {R} export. A compatibility mode for moving an app across."
+                }
+              }
+            }
+          ]
+        },
+        "dates": {
+          "enum": ["strict", "loose"],
+          "default": "strict",
+          "description": "'strict' (default): DayString and InstantString are template literal types, so an instant in a day field is a compile error. 'loose': both are plain string, a compatibility mode. The read schemas check the formats at run time either way."
+        }
+      }
+    },
     "rust": {
       "type": "object",
       "description": "Settings only the laravel-rust backend reads. Other backends ignore this object.",

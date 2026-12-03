@@ -1,9 +1,11 @@
 // AUTO-GENERATED from the <%= it.resource %> UDO by udo-gen.
 // DO NOT EDIT. Regenerate with `pnpm udo gen <%= it.resource %>`.
 
-<% if (it.emitWriteSchemas !== false) { %>import { z } from 'zod';
+import { z } from 'zod';
+<%= it.importLines %>
+export type { DayString, InstantString } from './wire-types';
 
-<% } %>/** Per-field metadata for use by runtime helpers. */
+/** Per-field metadata for use by runtime helpers. */
 export const fields = {
 <% it.fieldsMetadata.forEach(function (f) { %>  <%= f.name %>: <%= f.meta %>,
 <% }) %>} as const;
@@ -26,18 +28,14 @@ export type Update = z.infer<typeof updateSchema>;
 // so the API offers index and show only and there is nothing to validate a
 // write against. Drop the declaration to get them back.
 <% } %>
-/** Date-only values use YYYY-MM-DD; instants include a time and offset. */
-export type DayString = `${number}-${number}-${number}`;
-export type InstantString = `${number}-${number}-${number}T${string}`;
+<%= it.readTypes %>
+/** Checks a Shape at run time. Not strict: a key the type does not know passes. */
+export const readSchema = z.object({
+<%= it.readSchemaBody %>});
 
-/** Full record shape returned by the API. */
-export type Shape = {
-  id: number;
-<% it.shapeFields.forEach(function (f) { %>  <%= f.name === it.routeKey ? 'readonly ' : '' %><%= f.name %>: <%= f.shapeType %>;
-<% }) %><% it.appends.forEach(function (a) { %>  <%= a.name %>: <%= a.shapeType %>;
-<% }) %><% if (it.timestamps) { %>  created_at: string;
-  updated_at: string;
-<% } %>};
+/** Checks a Related at run time. Not strict. */
+export const relatedSchema = z.object({
+<%= it.relatedSchemaBody %>});
 
 /** API endpoint for this resource. */
 export const endpoint = '<%= it.endpoint %>' as const;

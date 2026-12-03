@@ -184,7 +184,8 @@ describe('TS layer', () => {
 
   it('leaves an issued reference out of Create and offers displayReference', async () => {
     const ts = await renderTsModule(matter, config);
-    expect(ts).not.toMatch(/^ {2}reference: z\./m);
+    const create = ts.slice(ts.indexOf('export const createSchema'), ts.indexOf('export const updateSchema'));
+    expect(create).not.toMatch(/^ {2}reference: z\./m);
     expect(ts).toContain('export const updateSchema = createSchema.partial();');
     expect(ts).toContain('export function displayReference(reference: string): string {\n  return reference.toUpperCase();');
   });

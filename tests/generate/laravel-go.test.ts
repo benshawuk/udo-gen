@@ -127,6 +127,7 @@ describe('laravel-go backend: every corpus UDO and the wire fixture', () => {
         'go-factory',
         'go-handlers',
         'go-handlers-extension',
+        'go-fields',
       ]),
     );
     expect(new Set(names).size).toBe(names.length);
@@ -743,6 +744,197 @@ describe('laravel-go backend: review fixes, relations, handlers and routes', () 
         gen({ udoVersion: 1, resource: 'Bad', fields: { n: { type: 'integer', cast } } }, skeleton()),
       ).rejects.toThrow(new RegExp(`Bad\\.n: cast '${cast.replace(/[.:]/g, '.')}' is not supported by the laravel-go backend`));
     }
+  });
+});
+
+describe('laravel-go backend: model types (docs/specs/model-types.md 8.2)', () => {
+  const mt = (name: string) => load(join(repo, 'tests/fixtures/model-types', `${name}.udo.json`));
+
+  /** The corpus in an app whose models/user.go is the app's own User. */
+  async function corpusApp(): Promise<{ root: string; plans: PlannedAction[][] }> {
+    const root = skeleton();
+    const plans: PlannedAction[][] = [];
+    for (const name of ['Company', 'Tag', 'Project', 'User', 'Company', 'Tag', 'Project']) plans.push(await gen(mt(name), root));
+    return { root, plans };
+  }
+
+  it('leaves inResource: false fields and appends out of the resource, and keeps them in the related form', async () => {
+    const root = skeleton();
+    const doc: UdoDocument = {
+      ...mt('Project'),
+      appends: { display_name: { type: 'string' }, sort_key: { type: 'string', inResource: false } },
+    };
+    await gen(doc, root);
+    const resource = read(root, 'handlers/projects/resource_udo.go');
+    const model = read(root, 'models/project_udo.go');
+    expect(resource).not.toContain('"internal_note"');
+    expect(resource).not.toContain('"access_token"');
+    expect(resource).toContain('m.UdoResourceAppends(o)');
+    expect(model).toContain('o.Raw("internal_note", udogen.StringPtr(m.InternalNote))');
+    expect(model).toMatch(/func \(m \*Project\) UdoAppends\(o \*udogen\.Object\) \{[^}]*"display_name"[\s\S]*?"sort_key"/);
+    const resourceAppends = /func \(m \*Project\) UdoResourceAppends\(o \*udogen\.Object\) \{\n([\s\S]*?)\n\}/.exec(model)![1]!;
+    expect(resourceAppends).toContain('"display_name"');
+    expect(resourceAppends).not.toContain('sort_key');
+    // The related form: the columns, the timestamps and deleted_at, then every append.
+    const marshal = /func \(m Project\) MarshalJSON\(\) \(\[\]byte, error\) \{\n([\s\S]*?)\n\}/.exec(model)![1]!;
+    const keys = [...marshal.matchAll(/o\.Raw\("([a-z_]+)"/g)].map((m) => m[1]);
+    expect(keys.slice(0, 15)).toEqual([
+      'id', 'reference', 'company_id', 'owner_id', 'reviewed_by', 'name', 'status', 'starts_on', 'due_at',
+      'budget', 'settings', 'internal_note', 'created_at', 'updated_at', 'deleted_at',
+    ]);
+    expect(marshal.indexOf('m.UdoAppends(o)')).toBeGreaterThan(marshal.indexOf('"deleted_at"'));
+
+    // Only inResource: false appends: the resource writes none of them.
+    await gen({ ...doc, appends: { sort_key: { type: 'string', inResource: false } } }, root);
+    expect(read(root, 'handlers/projects/resource_udo.go')).not.toMatch(/UdoAppends|UdoResourceAppends/);
+    expect(read(root, 'models/project_udo.go')).toContain('\t_ = o\n');
+  });
+
+  it('calls a hook per resource field, after the appends and before the timestamps, and fails the request on its error', async () => {
+    const { root } = await corpusApp();
+    const resource = read(root, 'handlers/projects/resource_udo.go');
+    expect(resource).toContain('func projectResource(r *web.Request, m *models.Project, relations bool) ([]byte, error) {');
+    const order = [...resource.matchAll(/o\.Raw\("([a-z_]+)"|m\.(UdoAppends)\(o\)/g)].map((m) => m[1] ?? m[2]);
+    expect(order).toEqual([
+      'id', 'reference', 'company_id', 'owner_id', 'reviewed_by', 'name', 'status', 'starts_on', 'due_at', 'budget',
+      'settings', 'UdoAppends', 'can_edit', 'next_review_on', 'watchers', 'created_at', 'updated_at',
+      'company', 'owner', 'reviewer', 'tags',
+      'id', 'name', 'since_on',
+    ]);
+    expect(resource).toContain('\tcanEditValue, err := fieldCanEdit(r, m)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n');
+    expect(resource).toContain('o.Raw("can_edit", udogen.Bool(canEditValue))');
+    expect(resource).toContain('o.Raw("next_review_on", udogen.DayPtr(nextReviewOnValue))');
+    expect(resource).toContain('o.Raw("watchers", udogen.Each(watchersValue, projectWatchers.udoJSON))');
+    expect(resource).toMatch(/type projectWatchers struct \{\n\tID +int64\n\tName +string\n\tSinceOn date\.Date\n\}/);
+    expect(resource).toContain('o.Raw("since_on", udogen.Day(v.SinceOn))');
+    expect(resource).toContain('"go.laravel.com/date"');
+
+    const handlers = read(root, 'handlers/projects/projects_udo.go');
+    expect(handlers).toContain('\t\t\titem, err := projectResource(r, &rows[i], true)\n\t\t\tif err != nil {\n\t\t\t\treturn udogen.Fail(err)\n');
+    expect(handlers.match(/body, err := projectResource\(r, &row, (true|false)\)\n\tif err != nil \{\n\t\treturn udogen\.Fail\(err\)/g)).toHaveLength(3);
+
+    const fields = read(root, 'handlers/projects/fields.go');
+    expect(fields).toContain('func fieldCanEdit(r *web.Request, m *models.Project) (bool, error) {');
+    expect(fields).toContain('func fieldNextReviewOn(r *web.Request, m *models.Project) (*date.Date, error) {');
+    expect(fields).toContain('func fieldWatchers(r *web.Request, m *models.Project) ([]projectWatchers, error) {');
+    expect(fields).toContain('return value, errors.New("udo: Project.watchers is not written yet")');
+    expect(fields).not.toMatch(/^\/\/ Code generated/m);
+
+    // A resource without resource fields keeps its signature, so no hand-written caller breaks.
+    expect(read(root, 'handlers/companies/resource_udo.go')).toContain('func companyResource(m *models.Company, relations bool) []byte {');
+    expect(read(root, 'handlers/companies/companies_udo.go')).toContain('return udogen.Item(http.StatusOK, companyResource(&row, true))');
+    expect(existsSync(join(root, 'handlers/companies/fields.go'))).toBe(false);
+  });
+
+  it('types every value shape: nullable scalars as pointers, lists, nested and nullable objects, json', async () => {
+    const root = skeleton();
+    const doc: UdoDocument = {
+      udoVersion: 1,
+      resource: 'Widget',
+      fields: { name: { type: 'string' } },
+      resourceFields: {
+        score: { type: 'float', nullable: true },
+        seen_at: { type: 'timestamp' },
+        meta: { type: 'json' },
+        level: { type: 'integer', values: [1, 2, 3] },
+        labels: { type: 'list', of: { type: 'string', nullable: true }, nullable: true },
+        grid: { type: 'list', of: { type: 'list', of: { type: 'date' } } },
+        owner: {
+          type: 'object',
+          nullable: true,
+          fields: { id: { type: 'integer' }, address: { type: 'object', fields: { line_one: { type: 'string' } } } },
+        },
+      },
+    };
+    await gen(doc, root);
+    const resource = read(root, 'handlers/widgets/resource_udo.go');
+    expect(resource).toContain('o.Raw("score", udogen.FloatPtr(scoreValue))');
+    expect(resource).toContain('o.Raw("seen_at", udogen.Instant(seenAtValue))');
+    expect(resource).toContain('o.Raw("meta", udogen.Any(metaValue))');
+    expect(resource).toContain('o.Raw("level", udogen.Int(levelValue))');
+    expect(resource).toContain('o.Raw("labels", udogen.EachOrNull(labelsValue, udogen.StringPtr))');
+    expect(resource).toContain('o.Raw("grid", udogen.Each(gridValue, func(v []date.Date) []byte { return udogen.Each(v, udogen.Day) }))');
+    expect(resource).toContain('o.Raw("owner", ownerValue.udoJSONOrNull())');
+    expect(resource).toMatch(/type widgetOwner struct \{\n\tID +int64\n\tAddress widgetOwnerAddress\n\}/);
+    expect(resource).toContain('o.Raw("address", v.Address.udoJSON())');
+    expect(resource).toContain('func (v *widgetOwner) udoJSONOrNull() []byte {');
+    expect(resource).not.toContain('func (v *widgetOwnerAddress) udoJSONOrNull');
+    expect(resource).toContain('"go.laravel.com/date"');
+    expect(resource).not.toContain('"time"');
+    const fields = read(root, 'handlers/widgets/fields.go');
+    for (const sig of [
+      'fieldScore(r *web.Request, m *models.Widget) (*float64, error)',
+      'fieldSeenAt(r *web.Request, m *models.Widget) (time.Time, error)',
+      'fieldMeta(r *web.Request, m *models.Widget) (any, error)',
+      'fieldLevel(r *web.Request, m *models.Widget) (int64, error)',
+      'fieldLabels(r *web.Request, m *models.Widget) ([]*string, error)',
+      'fieldGrid(r *web.Request, m *models.Widget) ([][]date.Date, error)',
+      'fieldOwner(r *web.Request, m *models.Widget) (*widgetOwner, error)',
+    ]) {
+      expect(fields).toContain(`func ${sig} {`);
+    }
+    expect(fields).toMatch(/import \(\n\t"errors"\n\t"time"\n\n\t"go.laravel.com\/date"\n\t"go.laravel.com\/web"\n\n\t"app\/models"\n\)/);
+  });
+
+  it('prints the hook to add when the UDO gains a resource field, and names one no longer called', async () => {
+    const root = skeleton();
+    const doc: UdoDocument = { udoVersion: 1, resource: 'Widget', fields: { name: { type: 'string' } }, resourceFields: { can_edit: { type: 'boolean' } } };
+    const first = await gen(doc, root);
+    expect(first.find((a) => a.artifact === 'go-fields')?.kind).toBe('WRITE');
+    expect(first.find((a) => a.artifact === 'go-fields')?.warning).toBeUndefined();
+    const fields = read(root, 'handlers/widgets/fields.go');
+
+    const grown = await gen({ ...doc, resourceFields: { ...doc.resourceFields, next_review_on: { type: 'date', nullable: true } } }, root);
+    const action = grown.find((a) => a.artifact === 'go-fields')!;
+    expect(action.kind).toBe('SKIP-EXISTS');
+    expect(read(root, 'handlers/widgets/fields.go')).toBe(fields);
+    expect(action.warning).toContain('Widget: the generated resource calls fieldNextReviewOn, which handlers/widgets/ does not declare yet');
+    expect(action.warning).toContain('    func fieldNextReviewOn(r *web.Request, m *models.Widget) (*date.Date, error) {');
+
+    const shrunk = await gen({ ...doc, resourceFields: undefined }, root);
+    expect(shrunk.find((a) => a.artifact === 'go-fields')).toBeUndefined();
+    expect(shrunk.find((a) => a.artifact === 'go-resource')!.warning).toContain(
+      'Widget: fieldCanEdit in handlers/widgets/ is no longer called',
+    );
+    expect(read(root, 'handlers/widgets/resource_udo.go')).toContain('func widgetResource(m *models.Widget, relations bool) []byte {');
+  });
+
+  it('leaves the resource fields to a custom transformer, which keeps the old signature', async () => {
+    const root = skeleton();
+    const doc: UdoDocument = {
+      udoVersion: 1,
+      resource: 'Widget',
+      transformer: 'custom',
+      fields: { name: { type: 'string' } },
+      resourceFields: { can_edit: { type: 'boolean' } },
+    };
+    const plan = await gen(doc, root);
+    expect(plan.find((a) => a.artifact === 'go-fields')?.kind).toBe('SKIP-OPTED-OUT');
+    expect(existsSync(join(root, 'handlers/widgets/fields.go'))).toBe(false);
+    expect(read(root, 'handlers/widgets/widgets_udo.go')).toContain('widgetResource(&row, true)');
+  });
+
+  it('names the implied relation by belongsTo in the model, the resource and the eager load, and drops it for false', async () => {
+    const { root } = await corpusApp();
+    const model = read(root, 'models/project_udo.go');
+    expect(model).toMatch(/Reviewer +\*User +`json:"reviewer,omitzero" model:"belongs_to,foreign_key=reviewed_by"`/);
+    expect(model).toMatch(/Owner +\*User +`json:"owner,omitzero" model:"belongs_to,foreign_key=owner_id"`/);
+    expect(read(root, 'handlers/projects/resource_udo.go')).toContain('o.Raw("reviewer", udogen.One(m.Reviewer))');
+    expect(read(root, 'handlers/projects/projects_udo.go')).toMatch(/With\("reviewer"\)/);
+
+    const dropped = mt('Project');
+    dropped.fields.reviewed_by = { ...dropped.fields.reviewed_by!, belongsTo: false };
+    dropped.controller = { mode: 'auto', eagerLoad: ['company', 'owner', 'tags'] };
+    await gen(dropped, root);
+    expect(read(root, 'models/project_udo.go')).not.toMatch(/Reviewer|reviewed_by,/);
+    expect(read(root, 'models/project_udo.go')).toContain('ReviewedBy');
+  });
+
+  it('writes nothing for the Go backend from a type-only description', async () => {
+    const root = skeleton();
+    const plan = await gen(mt('User'), root);
+    expect(plan.filter((a) => a.path.endsWith('.go'))).toEqual([]);
+    expect(read(root, 'models/user.go')).toBe('package models\n\ntype User struct {\n\tID int64 `json:"id"`\n}\n');
   });
 });
 

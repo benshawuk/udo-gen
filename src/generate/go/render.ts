@@ -117,6 +117,21 @@ export function renderModel(r: GoResource): string {
     }
     lines.push('}');
     lines.push('');
+    if (r.appends.some((a) => !a.inResource)) {
+      lines.push('// UdoResourceAppends adds the appended values the API resource sends: those');
+      lines.push('// the UDO does not mark inResource: false, which only the related form carries.');
+      lines.push(`func (m *${r.resource}) UdoResourceAppends(o *udogen.Object) {`);
+      for (const a of r.appends.filter((x) => x.inResource)) {
+        lines.push(`\tif a, ok := any(m).(${appendInterface(r, a)}); ok {`);
+        lines.push(`\t\to.Value(${goString(a.name)}, a.${a.go}())`);
+        lines.push('\t} else {');
+        lines.push(`\t\to.Raw(${goString(a.name)}, udogen.Null())`);
+        lines.push('\t}');
+      }
+      if (!r.appends.some((a) => a.inResource)) lines.push('\t_ = o');
+      lines.push('}');
+      lines.push('');
+    }
   }
   for (const rel of r.relations) {
     if (!rel.pivot) continue;
@@ -206,22 +221,54 @@ export function resourceFunc(r: GoResource): string {
   return `${localName(r.modelFile)}Resource`;
 }
 
+/** Whether the resource calls resource-field hooks, and so takes the request and can fail. */
+export function resourceHooks(r: GoResource): boolean {
+  return r.resourceFields.length > 0;
+}
+
 export function renderResource(r: GoResource): string {
   const imports = new Set<string>([`${r.module}/models`, `${r.module}/udogen`]);
   const fn = resourceFunc(r);
+  const hooks = resourceHooks(r);
   const lines: string[] = [];
   lines.push(`// ${fn} encodes a ${r.resource} as the generated API resource does (docs/WIRE.md`);
   lines.push('// section 5): id, the fields that are not hidden in UDO order, the appended');
-  lines.push('// values, the timestamps, then the eager-loaded relations when relations is');
-  lines.push('// true, which only index and show load.');
-  lines.push(`func ${fn}(m *models.${r.resource}, relations bool) []byte {`);
+  if (hooks) {
+    lines.push('// values, the resource fields from their hooks in fields.go, the timestamps,');
+    lines.push('// then the eager-loaded relations when relations is true, which only index');
+    lines.push('// and show load. A hook that fails fails the request.');
+  } else {
+    lines.push('// values, the timestamps, then the eager-loaded relations when relations is');
+    lines.push('// true, which only index and show load.');
+  }
+  if (r.fields.some((f) => !f.hidden && !f.inResource) || r.appends.some((a) => !a.inResource)) {
+    lines.push('// The keys the UDO marks inResource: false are left out; a related');
+    lines.push(`// ${r.resource} (its MarshalJSON) still carries them.`);
+  }
+  if (hooks) {
+    imports.add('go.laravel.com/web');
+    lines.push(`func ${fn}(r *web.Request, m *models.${r.resource}, relations bool) ([]byte, error) {`);
+  } else {
+    lines.push(`func ${fn}(m *models.${r.resource}, relations bool) []byte {`);
+  }
   lines.push('\to := udogen.NewObject()');
   lines.push('\to.Raw("id", udogen.Int(m.ID))');
   for (const f of r.fields) {
-    if (f.hidden) continue;
+    if (!f.inResource) continue;
     lines.push(`\to.Raw(${goString(f.name)}, ${encodeField(f, 'm', false)})`);
   }
-  if (r.appends.length > 0) lines.push('\tm.UdoAppends(o)');
+  if (r.appends.length > 0) {
+    if (r.appends.every((a) => a.inResource)) lines.push('\tm.UdoAppends(o)');
+    else if (r.appends.some((a) => a.inResource)) lines.push('\tm.UdoResourceAppends(o)');
+  }
+  for (const rf of r.resourceFields) {
+    const v = `${localName(rf.name)}Value`;
+    lines.push(`\t${v}, err := ${rf.hook}(r, m)`);
+    lines.push('\tif err != nil {');
+    lines.push('\t\treturn nil, err');
+    lines.push('\t}');
+    lines.push(`\to.Raw(${goString(rf.name)}, ${rf.encode(v)})`);
+  }
   if (r.timestamps) {
     lines.push('\to.Raw("created_at", udogen.InstantPtr(m.CreatedAt))');
     lines.push('\to.Raw("updated_at", udogen.InstantPtr(m.UpdatedAt))');
@@ -236,9 +283,85 @@ export function renderResource(r: GoResource): string {
     lines.push('\t_ = relations');
   }
   lines.push('');
-  lines.push('\treturn o.Bytes()');
+  lines.push(hooks ? '\treturn o.Bytes(), nil' : '\treturn o.Bytes()');
   lines.push('}');
-  return file(generated(r), r.pkg, imports, r.module, lines.join('\n'));
+  for (const st of r.valueStructs) {
+    lines.push('');
+    lines.push(`// ${st.name} is a value of ${st.of}.`);
+    lines.push('// Its JSON holds the declared keys in order, each encoded by its type');
+    lines.push('// (docs/WIRE.md section 6).');
+    lines.push(`type ${st.name} struct {`);
+    const width = Math.max(...st.fields.map((f) => f.go.length));
+    for (const f of st.fields) lines.push(`\t${f.go.padEnd(width + 1)}${f.type}`);
+    lines.push('}');
+    lines.push('');
+    lines.push(`// MarshalJSON encodes a ${st.name} as the resource sends it.`);
+    lines.push(`func (v ${st.name}) MarshalJSON() ([]byte, error) {`);
+    lines.push('\treturn v.udoJSON(), nil');
+    lines.push('}');
+    lines.push('');
+    lines.push(`func (v ${st.name}) udoJSON() []byte {`);
+    lines.push('\to := udogen.NewObject()');
+    for (const f of st.fields) lines.push(`\to.Raw(${goString(f.key)}, ${f.encode})`);
+    lines.push('');
+    lines.push('\treturn o.Bytes()');
+    lines.push('}');
+    if (st.pointer) {
+      lines.push('');
+      lines.push(`func (v *${st.name}) udoJSONOrNull() []byte {`);
+      lines.push('\tif v == nil {');
+      lines.push('\t\treturn udogen.Null()');
+      lines.push('\t}');
+      lines.push('');
+      lines.push('\treturn v.udoJSON()');
+      lines.push('}');
+    }
+  }
+  return file(generated(r), r.pkg, valueImports(imports, lines), r.module, lines.join('\n'));
+}
+
+/** Adds the date and time packages when the code names their types. */
+function valueImports(imports: Set<string>, lines: string[]): Set<string> {
+  const code = lines.filter((l) => !l.trimStart().startsWith('//')).join('\n');
+  if (/\bdate\.Date\b/.test(code)) imports.add('go.laravel.com/date');
+  if (/\btime\.Time\b/.test(code)) imports.add('time');
+  return imports;
+}
+
+/**
+ * The resource-field hooks, one stub per field, in {pkg}/fields.go: written
+ * once, then the developer's. Each stub fails until it is written.
+ */
+export function renderFieldsScaffold(r: GoResource): string {
+  const imports = new Set<string>(['errors', 'go.laravel.com/web', `${r.module}/models`]);
+  const header = [
+    `// The ${r.resource} resource fields: values the API resource sends that are`,
+    '// neither columns nor appended values (docs/specs/model-types.md section 5.4).',
+    '//',
+    '// udo gen wrote this file once and never touches it again: it is yours. The',
+    `// generated ${resourceFunc(r)} in resource_udo.go calls each function by name,`,
+    '// so a field the UDO gains later is a compile error until it is written here.',
+    '// A function that returns an error fails the request (500).',
+    '',
+  ].join('\n');
+  const lines: string[] = [];
+  r.resourceFields.forEach((rf, i) => {
+    if (i > 0) lines.push('');
+    lines.push(...hookStub(r, rf));
+  });
+  return file(header, r.pkg, valueImports(imports, lines), r.module, lines.join('\n'));
+}
+
+/** One hook's stub, as the scaffold writes it and as `udo gen` suggests it. */
+export function hookStub(r: GoResource, rf: { name: string; hook: string; type: string }): string[] {
+  return [
+    `// ${rf.hook} is the ${rf.name} value the ${r.resource} resource sends.`,
+    `func ${rf.hook}(r *web.Request, m *models.${r.resource}) (${rf.type}, error) {`,
+    `\tvar value ${rf.type}`,
+    '',
+    `\treturn value, errors.New(${goString(`udo: ${r.resource}.${rf.name} is not written yet`)})`,
+    '}',
+  ];
 }
 
 /* ------------------------------------------------------------------ forms */
@@ -651,6 +774,19 @@ export function renderHandlers(r: GoResource): string {
   const ownerField = r.ownedBy ? r.fields.find((f) => f.name === r.ownedBy) : undefined;
   if (tenantField || ownerField) imports.add(`${r.module}/udogen/hooks`);
   const eager = r.eagerLoad;
+  const hooks = resourceHooks(r) && (r.doc.transformer ?? 'auto') !== 'custom';
+  /** The lines that answer one row through the resource, failing the request when a hook fails. */
+  const answer = (status: string, row: string, relations: boolean): string[] =>
+    hooks
+      ? [
+          `\tbody, err := ${fn}(r, ${row}, ${relations})`,
+          '\tif err != nil {',
+          '\t\treturn udogen.Fail(err)',
+          '\t}',
+          '',
+          `\treturn udogen.Item(${status}, body)`,
+        ]
+      : [`\treturn udogen.Item(${status}, ${fn}(${row}, ${relations}))`];
   const L: string[] = [];
   // The route parameter names the row: its integer id, or its route key.
   const keyColumn = goString(r.routeKey?.name ?? 'id');
@@ -825,7 +961,15 @@ export function renderHandlers(r: GoResource): string {
   L.push('\t\t\treturn udogen.Fail(err)');
   L.push('\t\t}');
   L.push('\t\tfor i := range rows {');
-  L.push(`\t\t\titems = append(items, ${fn}(&rows[i], true))`);
+  if (hooks) {
+    L.push(`\t\t\titem, err := ${fn}(r, &rows[i], true)`);
+    L.push('\t\t\tif err != nil {');
+    L.push('\t\t\t\treturn udogen.Fail(err)');
+    L.push('\t\t\t}');
+    L.push('\t\t\titems = append(items, item)');
+  } else {
+    L.push(`\t\t\titems = append(items, ${fn}(&rows[i], true))`);
+  }
   L.push('\t\t}');
   L.push('\t}');
   L.push('');
@@ -852,7 +996,7 @@ export function renderHandlers(r: GoResource): string {
     L.push('\t}');
   }
   L.push('');
-  L.push(`\treturn udogen.Item(http.StatusOK, ${fn}(&row, true))`);
+  L.push(...answer('http.StatusOK', '&row', true));
   L.push('}');
 
   {
@@ -922,7 +1066,7 @@ export function renderHandlers(r: GoResource): string {
       L.push('\t}');
     }
     L.push('');
-    L.push(`\treturn udogen.Item(http.StatusCreated, ${fn}(&row, false))`);
+    L.push(...answer('http.StatusCreated', '&row', false));
     L.push('}');
     L.push('');
     L.push(`// udoUpdate changes the fields the request sends (PUT and PATCH alike) and`);
@@ -944,7 +1088,7 @@ export function renderHandlers(r: GoResource): string {
     L.push('\t\treturn udogen.Fail(err)');
     L.push('\t}');
     L.push('');
-    L.push(`\treturn udogen.Item(http.StatusOK, ${fn}(&row, false))`);
+    L.push(...answer('http.StatusOK', '&row', false));
     L.push('}');
     L.push('');
     L.push(`// udoDestroy deletes a ${r.resource}${r.softDeletes ? ' softly, setting deleted_at' : ''}.`);

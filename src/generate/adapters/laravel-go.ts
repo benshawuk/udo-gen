@@ -1,11 +1,13 @@
 import { basename, join } from 'node:path';
 import type { Adapter, ArtifactContext, PlannedAction } from '../adapter.js';
 import { snapshotPath } from '../snapshot.js';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { goModule, handlerPackage, knownFactories, modelFile, scanModels, tableOf } from '../go/names.js';
 import { buildGoResource, type GoResource } from '../go/resource.js';
 import {
   renderFactory,
+  hookStub,
+  renderFieldsScaffold,
   renderForms,
   renderHandlerScaffold,
   renderHandlers,
@@ -60,6 +62,51 @@ function missingAppends(ctx: ArtifactContext, r: GoResource): string[] {
         `${r.resource}: the appended value ${a.name} answers null until models/${r.modelFile}.go declares\n` +
         `    func (m ${r.resource}) ${a.go}() ${a.returnType} {\n        // ...\n    }`,
     );
+}
+
+/** The `field...` hooks the developer's files in the handler package declare (fields.go, or any other). */
+function declaredHooks(ctx: ArtifactContext): Set<string> {
+  const dir = pkgDir(ctx);
+  const hooks = new Set<string>();
+  if (!existsSync(dir)) return hooks;
+  for (const name of readdirSync(dir)) {
+    if (!name.endsWith('.go') || name.endsWith('_udo.go') || name.endsWith('_test.go')) continue;
+    for (const m of readFileSync(join(dir, name), 'utf8').matchAll(/^func (field[A-Z]\w*)\(/gm)) hooks.add(m[1]!);
+  }
+  return hooks;
+}
+
+/**
+ * Resource-field hooks the generated resource calls that the package does
+ * not declare yet, each with its stub: until they exist the app does not
+ * build (`undefined: fieldNextReviewOn`).
+ */
+function missingHooks(ctx: ArtifactContext): string | undefined {
+  if (!existsSync(join(pkgDir(ctx), 'fields.go'))) return undefined;
+  const r = res(ctx);
+  const declared = declaredHooks(ctx);
+  const missing = r.resourceFields.filter((rf) => !declared.has(rf.hook));
+  if (missing.length === 0) return undefined;
+  const pkg = r.pkg;
+  return (
+    `${r.resource}: the generated resource calls ${missing.map((m) => m.hook).join(', ')}, which handlers/${pkg}/ does not declare yet, ` +
+    `so the app does not build until handlers/${pkg}/fields.go has
+` +
+    missing.map((rf) => hookStub(r, rf).map((l) => `    ${l.replace(/\t/g, '    ')}`).join('\n')).join('\n')
+  );
+}
+
+/** Hooks the package still declares for resource fields the UDO no longer has. */
+function surplusHooks(ctx: ArtifactContext): string | undefined {
+  const r = res(ctx);
+  const called = new Set(r.resourceFields.map((rf) => rf.hook));
+  const surplus = [...declaredHooks(ctx)].filter((h) => !called.has(h)).sort();
+  if (surplus.length === 0) return undefined;
+  return (
+    `${r.resource}: ${surplus.join(', ')} in handlers/${r.pkg}/ ${surplus.length === 1 ? 'is' : 'are'} no longer called: ` +
+    'the UDO declares no such resource field. Delete ' + (surplus.length === 1 ? 'it' : 'them') +
+    ' (a hook returning a type udo gen no longer generates stops the build).'
+  );
 }
 
 /** A handler scaffold from before Override: its exported actions are no longer routed. */
@@ -235,6 +282,20 @@ export const laravelGoAdapter: Adapter = {
       render: (ctx) => renderResource(res(ctx)),
       optOut: (ctx) =>
         (ctx.doc.transformer ?? 'auto') === 'custom' ? 'transformer: "custom" in UDO' : null,
+      warning: surplusHooks,
+    },
+    {
+      // The resource-field hooks, written once (docs/specs/model-types.md
+      // 8.2). The generated resource calls each by name, so a field added
+      // later is a compile error; the plan prints the stub to add.
+      name: 'go-fields',
+      mode: 'scaffold-once',
+      path: (ctx) => join(pkgDir(ctx), 'fields.go'),
+      render: (ctx) => renderFieldsScaffold(res(ctx)),
+      enabled: (ctx) => Object.keys(ctx.doc.resourceFields ?? {}).length > 0,
+      optOut: (ctx) =>
+        (ctx.doc.transformer ?? 'auto') === 'custom' ? 'transformer: "custom" in UDO' : null,
+      warning: missingHooks,
     },
     {
       name: 'go-factory',

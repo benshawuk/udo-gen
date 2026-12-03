@@ -1,5 +1,7 @@
 import { registerBackend, registerFrontend } from '../adapter.js';
 import { laravelAdapter } from './laravel.js';
+import { laravelGoAdapter } from './laravel-go.js';
+import { laravelRustAdapter } from './laravel-rust.js';
 import { autoformAdapter, reactAdapter } from './typescript.js';
 
 /**
@@ -8,8 +10,10 @@ import { autoformAdapter, reactAdapter } from './typescript.js';
  * planAndGenerate().
  */
 registerBackend(laravelAdapter);
+registerBackend(laravelGoAdapter);
+registerBackend(laravelRustAdapter);
 registerFrontend(reactAdapter);
 registerFrontend(autoformAdapter);
 
-export { laravelAdapter, reactAdapter, autoformAdapter };
+export { laravelAdapter, laravelGoAdapter, laravelRustAdapter, reactAdapter, autoformAdapter };
 export { typescriptCore } from './typescript.js';

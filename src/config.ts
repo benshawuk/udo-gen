@@ -34,6 +34,16 @@ export interface TenantConfig {
   parentValidation?: boolean;
 }
 
+/** Settings only the laravel-rust backend reads (docs/backends/laravel-rust.md). */
+export interface RustConfig {
+  /** Path of `async fn(&Request) -> laravel::Result<u64>` giving the current tenant. */
+  tenant?: string;
+  /** Path of `async fn(&Request) -> laravel::Result<Option<u64>>` giving the user, for ownedBy. */
+  user?: string;
+  /** Rust middleware expressions for the generated route group; overrides routes.middleware. */
+  middleware?: string[];
+}
+
 export interface ProjectConfig {
   $schema?: string;
   /**
@@ -44,6 +54,8 @@ export interface ProjectConfig {
   backend?: string;
   routes?: RoutesConfig;
   tenant?: TenantConfig;
+  /** laravel-rust backend settings; other backends ignore it. */
+  rust?: RustConfig;
 }
 
 /** An empty config: every project that has no udo/config.json behaves like this. */

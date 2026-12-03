@@ -15,6 +15,26 @@
       "pattern": "^[a-z][a-z0-9-]*$",
       "description": "Backend adapter used for every UDO in this project: 'laravel' (default, PHP), 'laravel-go' (Laravel Go) or 'laravel-rust' (Laravel Rust). Checked against the registered backends when udo-gen runs. The --backend CLI flag overrides it."
     },
+    "rust": {
+      "type": "object",
+      "description": "Settings only the laravel-rust backend reads. Other backends ignore this object.",
+      "additionalProperties": false,
+      "properties": {
+        "tenant": {
+          "type": "string",
+          "description": "Path of an `async fn(&Request) -> laravel::Result<u64>` returning the current tenant's id. Default crate::udo::hooks::current_tenant (scaffolded once in src/udo/hooks.rs)."
+        },
+        "user": {
+          "type": "string",
+          "description": "Path of an `async fn(&Request) -> laravel::Result<Option<u64>>` returning the authenticated user's id, for ownedBy. Default crate::udo::hooks::current_user_id."
+        },
+        "middleware": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Rust middleware expressions wrapped around the generated routes, e.g. [\"laravel::auth::Authenticate\"]. Overrides the mapping of routes.middleware."
+        }
+      }
+    },
     "routes": {
       "type": "object",
       "description": "How generated apiResource lines are registered in routes/api.php.",

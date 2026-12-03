@@ -112,19 +112,25 @@ function buildApp(): void {
   for (const udoFile of [join(wireDir, 'Project.udo.json'), ...corpus()]) {
     udo('gen', udoFile, '--backend', 'laravel-go', '-o', app, '--no-react-page');
   }
+  // The review-fix fixtures, Squad before the Member and Badge it relates to,
+  // then again so its relations (and Member's belongsTo) are declared.
+  for (const name of ['Squad', 'Member', 'Badge', 'Squad', 'Member']) {
+    udo('gen', join(harness, 'udo', `${name}.udo.json`), '--backend', 'laravel-go', '-o', app, '--no-react-page');
+  }
 
   cpSync(join(harness, 'udogen/hooks/hooks.go'), join(app, 'udogen/hooks/hooks.go'));
   cpSync(join(harness, 'models/project.go'), join(app, 'models/project.go'));
   cpSync(join(harness, 'tests/feature/udo_wire_test.go'), join(app, 'tests/feature/udo_wire_test.go'));
+  cpSync(join(harness, 'tests/feature/udo_fixes_test.go'), join(app, 'tests/feature/udo_fixes_test.go'));
   if (!existsSync(join(app, 'node_modules'))) symlinkSync(join(repo, 'node_modules'), join(app, 'node_modules'));
   run('go', ['mod', 'tidy']);
 }
 
 function replay(url: string): { passed: string[]; output: string } {
-  const output = run('go', ['test', './tests/feature', '-run', 'TestWire(Exchanges|Checklist)$', '-count=1', '-v'], {
+  const output = run('go', ['test', './tests/feature', '-run', 'Test(Wire(Exchanges|Checklist)|UdoReviewFixes)$', '-count=1', '-v'], {
     env: appEnv(url),
   });
-  const passed = [...output.matchAll(/--- PASS: (TestWire\S+)/g)].map((m) => m[1]!);
+  const passed = [...output.matchAll(/--- PASS: (Test(?:Wire|UdoReviewFixes)\S*)/g)].map((m) => m[1]!);
   return { passed, output: redact(output) };
 }
 
@@ -210,10 +216,52 @@ describe.skipIf(!LIVE)('laravel-go live (UDO_LIVE_GO=1)', () => {
       expect(passed.filter((p) => p.startsWith('TestWireExchanges/')).length, output).toBe(exchanges.length);
       expect(passed, output).toContain('TestWireExchanges');
       expect(passed, output).toContain('TestWireChecklist');
+      expect(passed, output).toContain('TestUdoReviewFixes');
+      expect(passed.filter((p) => p.startsWith('TestUdoReviewFixes/')).length, output).toBe(6);
 
       expect(await urpc(database.url(), database.port)).toMatch(/URPC OK/);
     }, 900_000);
   }
+
+  it('keeps building whatever order the examples and their related UDOs are generated in, warning where relations wait', () => {
+    const examples = join(cache, 'work', `go-live-examples-${process.pid}`);
+    rmSync(examples, { recursive: true, force: true });
+    cpSync(skeleton, examples, { recursive: true, filter: (src) => !/[/\\](\.git|node_modules)$/.test(src) });
+    try {
+      const gen = (file: string) => run('npx', ['tsx', join(repo, 'src/cli.ts'), 'gen', file, '--backend', 'laravel-go', '-o', examples, '--no-react-page'], { cwd: repo, env: process.env });
+      const build = () => run('go', ['build', './...'], { cwd: examples });
+      const ex = (n: string) => join(repo, 'examples', `${n}.udo.json`);
+      const co = (n: string) => join(repo, 'tests/fixtures/corpus', `${n}.udo.json`);
+      // Dependants first: every relation to Tag, Comment and Image waits.
+      const bad = [ex('Article'), ex('Product'), ex('VerificationCode'), co('Tag'), co('Comment'), co('Image')];
+      const warnings: string[] = [];
+      for (const file of bad) {
+        warnings.push(...gen(file).split('\n').filter((l) => l.startsWith('! ') && l.includes('left out')));
+        build();
+      }
+      expect(warnings.join('\n')).toMatch(/Article: relation tags left out: no Go model Tag under models\/ yet; generate the Tag UDO, then run `udo gen` on Article again\./);
+      expect(warnings.join('\n')).toMatch(/Article: eagerLoad 'tags' left out/);
+      // The good order: the related UDOs first, then the dependants again.
+      const after: string[] = [];
+      for (const file of [co('Tag'), co('Comment'), co('Image'), ex('Product'), ex('Article'), ex('VerificationCode')]) {
+        after.push(...gen(file).split('\n').filter((l) => l.startsWith('! ') && l.includes('left out')));
+        build();
+      }
+      expect(after.join('\n')).not.toMatch(/Article: relation tags left out/);
+      expect(after.join('\n')).toMatch(/Article: relation comments left out: a morphMany needs a morph_to field named Commentable on Comment/);
+      expect(readFileSync(join(examples, 'models/article_udo.go'), 'utf8')).toContain('[]ArticleTagsRow');
+      // A UDO change after the first run: writes closed and a new append.
+      const article = readFileSync(ex('Article'), 'utf8').replace('"writes": "open"', '"writes": "readonly"');
+      const changed = join(examples, 'Article.udo.json');
+      writeFileSync(changed, article.replace('"fields": {', '"appends": { "shout": { "type": "string" } },\n  "fields": {'));
+      expect(gen(changed)).toMatch(/the appended value shout answers null until models\/article\.go declares/);
+      build();
+      expect(run('gofmt', ['-l', '.'], { cwd: examples }).trim()).toBe('');
+      run('go', ['vet', './...'], { cwd: examples });
+    } finally {
+      rmSync(examples, { recursive: true, force: true });
+    }
+  }, 900_000);
 
   it('runs `udo migrate` for an added and a renamed field, then migrates again on both databases', async () => {
     const source = readFileSync(join(wireDir, 'Project.udo.json'), 'utf8');

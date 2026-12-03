@@ -1,0 +1,11 @@
+{
+  // Live regression fixture: a soft-deleting model reached through a pivot,
+  // with a table name long enough that a one-line TableName is not gofmt-clean.
+  "udoVersion": 1,
+  "resource": "Badge",
+  "table": "badges_awarded_for_truly_exceptional_contributions_to_squad",
+  "softDeletes": true,
+  "fields": {
+    "name": { "type": "string", "required": true, "max": 100 }
+  }
+}

@@ -1,0 +1,13 @@
+{
+  // Live regression fixture: a soft-deleting, tenant-scoped child whose
+  // belongsTo parent soft-deletes too.
+  "udoVersion": 1,
+  "resource": "Member",
+  "softDeletes": true,
+  "controller": { "mode": "auto", "eagerLoad": ["squad"] },
+  "fields": {
+    "organisation_id": { "type": "foreignId", "required": true, "references": "organisations.id" },
+    "squad_id": { "type": "foreignId", "nullable": true, "references": "squads.id" },
+    "name": { "type": "string", "required": true, "max": 100 }
+  }
+}

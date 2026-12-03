@@ -1,0 +1,23 @@
+{
+  // Live regression fixture for the laravel-go review fixes: a tenant-scoped,
+  // soft-deleting resource that eager-loads a hasMany, a belongsToMany with a
+  // pivot and a hand-written model, with a TEXT default, a unique uuid and the
+  // hashed and encrypted casts.
+  "udoVersion": 1,
+  "resource": "Squad",
+  "softDeletes": true,
+  "controller": { "mode": "auto", "eagerLoad": ["members", "badges", "client"] },
+  "fields": {
+    "organisation_id": { "type": "foreignId", "required": true, "references": "organisations.id" },
+    "client_id": { "type": "foreignId", "nullable": true, "references": "clients.id" },
+    "name": { "type": "string", "required": true, "max": 100 },
+    "motto": { "type": "text", "default": "none" },
+    "code": { "type": "uuid", "nullable": true, "unique": true },
+    "passcode": { "type": "string", "nullable": true, "cast": "hashed", "hidden": true },
+    "secret": { "type": "text", "nullable": true, "cast": "encrypted" }
+  },
+  "relationships": {
+    "members": { "type": "hasMany", "model": "Member" },
+    "badges": { "type": "belongsToMany", "model": "Badge", "pivot": "badge_squad" }
+  }
+}

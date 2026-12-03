@@ -287,6 +287,8 @@ function inputStruct(r: RustResource, update: boolean, warnings: InputWarning[])
     ? `/// The body of \`PUT\` and \`PATCH /api${r.path}/{${r.param}}\`: every field may be left out.`
     : `/// The body of \`POST /api${r.path}\`.`;
   const lines = [doc, `#[laravel::input(fills = ${r.resource})]`, '#[validate(anyone)]', `pub struct ${name} {`];
+  // A retried transaction fills a fresh create from the input each attempt.
+  if (!update && r.issue) lines.splice(1, 0, '#[derive(Clone)]');
   for (const c of r.columns) {
     if (c.serverManaged || c.udo.type === 'binary') continue;
     // The route key is fixed once created: an update drops it unread.
@@ -550,14 +552,18 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
         ? [`    if let Some(hash) = ${hashedVar(c)} {`, `        ${builder} = ${builder}.${c.ident}(hash);`, '    }']
         : [`    ${builder} = ${builder}.${c.ident}(${hashedVar(c)});`];
     });
+  // The route parameter names the row: its integer id, or its route key.
+  const keyColumn = r.routeKey ? `${R}::${r.routeKey.ident}` : `${R}::id`;
   const find = [
-    `    let key = wire::route_key(&request, PARAMETER)?;`,
+    ...(r.routeKey
+      ? ['    let key = request.route(PARAMETER).map(str::to_owned);', '    let key = key.ok_or_else(wire::not_found)?;']
+      : [`    let key = wire::route_key(&request, PARAMETER)?;`]),
     ...tenantLine,
     ...userLine(false),
   ];
   const lookup = (binding: string, eager: boolean) => [
     `    let mut query = visible(${visibleArgs});`,
-    `    query = query.filter(${R}::id.eq(key));`,
+    `    query = query.filter(${keyColumn}.eq(key));`,
     ...(eager ? eagerLines : []),
     `    let ${binding} = query.first().await?.ok_or_else(wire::not_found)?;`,
   ];
@@ -627,9 +633,23 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
     ...userLine(true),
     ...assign('    ', `let input: Store${R}`, `wire::validate(&request, ${validateTenant}).await?`),
     ...hashLines(true),
-    `    let ${managed.length > 0 ? 'mut ' : ''}create = ${R}::create().fill(input);`,
-    ...managed,
-    '    let created = create.await?;',
+    ...(r.issue
+      ? [
+          '    // The reference is issued and the row inserted in one transaction, so the lock taken to',
+          '    // number it lasts until the row commits. A deadlock or a lock timeout retries it all.',
+          '    let created = laravel::db::transaction_with_attempts(5, async move |tx| {',
+          ...assign('        ', 'let reference', `issue_reference(tx${r.issue.tenant ? ', tenant' : ''}).await?`),
+          `        let ${managed.length > 0 ? 'mut ' : ''}create = ${R}::create().fill(input);`,
+          ...managed.map((l) => `    ${l}`),
+          `        create.${r.routeKey!.ident}(reference).await`,
+          '    })',
+          '    .await?;',
+        ]
+      : [
+          `    let ${managed.length > 0 ? 'mut ' : ''}create = ${R}::create().fill(input);`,
+          ...managed,
+          '    let created = create.await?;',
+        ]),
     `    let record = ${R}::find_or_fail(created.id).await?;`,
     '    Ok((StatusCode::CREATED, wire::wrap(resource(&record))))',
     '}',
@@ -644,7 +664,7 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
     ...(hashed.length > 0
       ? [...hashLines(false), '    let mut changes = record.update().fill(input);', ...setHashed('changes', false), '    changes.await?;']
       : ['    record.update().fill(input).await?;']),
-    `    let record = ${R}::find_or_fail(key).await?;`,
+    `    let record = ${R}::find_or_fail(${r.routeKey ? 'record.id' : 'key'}).await?;`,
     '    Ok(wire::wrap(resource(&record)))',
     '}',
   ];
@@ -661,7 +681,9 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
     '}',
   ];
   const writes = r.writes === 'open';
-  const actions = [index, show, ...(writes ? [store, update, destroy] : [])].map((a) => a.join('\n'));
+  const actions = [index, show, ...(writes ? [store, update, destroy] : []), ...(writes && r.issue ? [issueReference(r)] : [])].map((a) =>
+    a.join('\n'),
+  );
 
   const imports = new Set([
     'laravel::db::Builder',
@@ -671,6 +693,10 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
     'crate::udo::runtime as wire',
   ]);
   if (byHand.length > 0) imports.add('serde_json::json');
+  if (writes && r.issue) {
+    imports.add('laravel::db::AnyTransaction');
+    imports.add('laravel::db::Driver');
+  }
   for (const rel of byHand) if (rel.model !== R) imports.add(`crate::models::${rel.model}`);
   imports.add(r.transformerCustom ? `super::super::${r.module}::resource` : `super::${r.module}_resource::resource`);
   if (writes) {
@@ -688,6 +714,103 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
     visible: visible.join('\n'),
     actions: actions.join('\n\n'),
   });
+}
+
+/** SQL text for each driver: PostgreSQL, MySQL and MariaDB, SQLite. */
+interface Dialects {
+  pg: string;
+  my: string;
+  lite: string;
+}
+
+/** A `match tx.driver()` that picks one SQL literal per driver. */
+function sqlMatch(name: string, sql: Dialects): string[] {
+  const arm = (pattern: string, text: string) => {
+    const one = `        ${pattern} => ${JSON.stringify(text)},`;
+    return one.length <= MAX_WIDTH ? [one] : [`        ${pattern} => {`, `            ${JSON.stringify(text)}`, '        }'];
+  };
+  return [
+    `    let ${name} = match tx.driver() {`,
+    ...arm('Driver::Postgres', sql.pg),
+    ...arm('Driver::MySql | Driver::MariaDb', sql.my),
+    ...arm('_', sql.lite),
+    '    };',
+  ];
+}
+
+/**
+ * `issue_reference`: the next reference, `{tenant code or prefix}-{year}-{NNNN}`, on the store's
+ * transaction. Tenant-scoped, it locks the tenant's row (`SELECT ... FOR UPDATE`), which also
+ * reads the tenant's code; otherwise it locks the table. The number is max+1 over every row in
+ * that scope, soft-deleted ones included.
+ */
+function issueReference(r: RustResource): string[] {
+  const issue = r.issue!;
+  const pg = (n: string) => `"${n}"`;
+  const my = (n: string) => `\`${n}\``;
+  const number = {
+    pg: `CAST(SUBSTRING(${pg(issue.column)} FROM '([0-9]+)$') AS BIGINT)`,
+    my: `CAST(SUBSTRING_INDEX(${my(issue.column)}, '-', -1) AS SIGNED)`,
+    lite: `CAST(SUBSTR(${pg(issue.column)}, LENGTH(RTRIM(${pg(issue.column)}, '0123456789')) + 1) AS INTEGER)`,
+  };
+  const out: string[] = [];
+  if (issue.tenant) {
+    const t = issue.tenant;
+    out.push(
+      `/// Issue the next ${r.resource} reference of \`tenant\`, \`{tenant code}-{year}-{number}\`. It locks the`,
+      "/// tenant's row first (`SELECT ... FOR UPDATE`), which serialises issuing within the tenant until",
+      "/// the transaction commits. The number is one more than the highest of the tenant's references,",
+      '/// soft-deleted rows included, and never resets with the year; the year is the year of issue.',
+      "async fn issue_reference(tx: &mut AnyTransaction<'_>, tenant: u64) -> laravel::Result<String> {",
+      ...sqlMatch('lock', {
+        pg: `SELECT ${pg(t.codeColumn)} FROM ${pg(t.table)} WHERE ${pg(t.keyColumn)} = $1 FOR UPDATE`,
+        my: `SELECT ${my(t.codeColumn)} FROM ${my(t.table)} WHERE ${my(t.keyColumn)} = ? FOR UPDATE`,
+        lite: `SELECT ${pg(t.codeColumn)} FROM ${pg(t.table)} WHERE ${pg(t.keyColumn)} = ?`,
+      }),
+      ...sqlMatch('last', {
+        pg: `SELECT MAX(${number.pg}) FROM ${pg(r.table)} WHERE ${pg(t.key)} = $1`,
+        my: `SELECT MAX(${number.my}) FROM ${my(r.table)} WHERE ${my(t.key)} = ?`,
+        lite: `SELECT MAX(${number.lite}) FROM ${pg(r.table)} WHERE ${pg(t.key)} = ?`,
+      }),
+      '    let code: Option<Option<String>> = tx.query(lock).bind(tenant).scalar().await?;',
+      '    let code = code.flatten().unwrap_or_default().trim().to_lowercase();',
+      '    let valid = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();',
+      '    if code.is_empty() || !code.bytes().all(valid) {',
+      ...call(
+        '        ',
+        'return Err(laravel::abort_with',
+        ['500', JSON.stringify(`Cannot issue a ${r.resource} reference: the tenant has no code in ${t.table}.${t.codeColumn}.`)],
+        ');',
+      ),
+      '    }',
+      '    let last: Option<Option<i64>> = tx.query(last).bind(tenant).scalar().await?;',
+      '    let next = last.flatten().unwrap_or(0) + 1;',
+      '    Ok(format!("{code}-{}-{next:04}", laravel::now().year()))',
+      '}',
+    );
+  } else {
+    out.push(
+      `/// Issue the next ${r.resource} reference, \`${issue.prefix}-{year}-{number}\`. It locks the table first, which`,
+      '/// serialises issuing until the transaction commits: `LOCK TABLE` on PostgreSQL, a locking read of',
+      '/// every row on MySQL and MariaDB. The number is one more than the highest in the table,',
+      '/// soft-deleted rows included, and never resets with the year; the year is the year of issue.',
+      "async fn issue_reference(tx: &mut AnyTransaction<'_>) -> laravel::Result<String> {",
+      '    if tx.driver() == Driver::Postgres {',
+      `        let lock = ${JSON.stringify(`LOCK TABLE ${pg(r.table)} IN SHARE ROW EXCLUSIVE MODE`)};`,
+      '        tx.query(lock).statement().await?;',
+      '    }',
+      ...sqlMatch('last', {
+        pg: `SELECT MAX(${number.pg}) FROM ${pg(r.table)}`,
+        my: `SELECT MAX(${number.my}) FROM ${my(r.table)} FOR UPDATE`,
+        lite: `SELECT MAX(${number.lite}) FROM ${pg(r.table)}`,
+      }),
+      '    let last: Option<Option<i64>> = tx.query(last).scalar().await?;',
+      '    let next = last.flatten().unwrap_or(0) + 1;',
+      `    Ok(format!(${JSON.stringify(`${issue.prefix}-{}-{next:04}`)}, laravel::now().year()))`,
+      '}',
+    );
+  }
+  return out;
 }
 
 /** `a`, `a and b`, `a, b and c`. */

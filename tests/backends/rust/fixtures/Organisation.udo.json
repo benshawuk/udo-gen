@@ -4,6 +4,8 @@
   "udoVersion": 1,
   "resource": "Organisation",
   "fields": {
-    "name": { "type": "string", "required": true }
+    "name": { "type": "string", "required": true },
+    // The tenant code issued references start with (tenant.codeColumn).
+    "code": { "type": "string", "nullable": true }
   }
 }

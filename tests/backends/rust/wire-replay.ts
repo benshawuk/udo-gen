@@ -26,6 +26,9 @@ export interface Scenario {
   tenantId: number;
   rows: Record<string, unknown>[];
   clients: { id: number; organisation_id: number }[];
+  organisations: { id: number; code: string }[];
+  matters: Record<string, unknown>[];
+  invoices: Record<string, unknown>[];
 }
 
 export const exchanges = (): Exchange[] =>
@@ -63,16 +66,16 @@ export function seedSql(driver: Driver): string {
     created_at: stamp,
     updated_at: stamp,
   }));
-  const organisations = [3, 4].map((id) => ({ id, name: `Organisation ${id}`, created_at: stamp, updated_at: stamp }));
+  const organisations = s.organisations.map((o) => ({ ...o, name: `Organisation ${o.id}`, created_at: stamp, updated_at: stamp }));
   const clients = s.clients.map((c) => ({ ...c, name: `Client ${c.id}`, created_at: stamp, updated_at: stamp }));
-  const tables = ['projects', 'clients', 'organisations', 'users'];
+  const tables = ['projects', 'matters', 'invoices', 'clients', 'organisations', 'users'];
   const reset =
     driver === 'postgres'
       ? [`TRUNCATE ${tables.join(', ')} RESTART IDENTITY CASCADE;`]
       : ['SET FOREIGN_KEY_CHECKS = 0;', ...tables.map((t) => `TRUNCATE TABLE ${t};`), 'SET FOREIGN_KEY_CHECKS = 1;'];
   const tail =
     driver === 'postgres'
-      ? ['users', 'organisations', 'clients', 'projects'].map(
+      ? ['users', 'organisations', 'clients', 'projects', 'matters', 'invoices'].map(
           (t) => `SELECT setval(pg_get_serial_sequence('${t}', 'id'), (SELECT MAX(id) FROM ${t}));`,
         )
       : [];
@@ -82,6 +85,8 @@ export function seedSql(driver: Driver): string {
     insert('organisations', organisations, driver),
     insert('clients', clients, driver),
     insert('projects', s.rows, driver),
+    insert('matters', s.matters, driver),
+    insert('invoices', s.invoices, driver),
     ...tail,
   ].join('\n');
 }

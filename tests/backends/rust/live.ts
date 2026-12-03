@@ -36,6 +36,8 @@ export const UDOS = [
   'tests/backends/rust/fixtures/Organisation.udo.json',
   'tests/backends/rust/fixtures/Client.udo.json',
   'tests/fixtures/wire/Project.udo.json',
+  'tests/fixtures/wire/route-key/Matter.udo.json',
+  'tests/fixtures/wire/route-key/Invoice.udo.json',
   'tests/backends/rust/fixtures/Post.udo.json',
   'tests/backends/rust/fixtures/Product.udo.json',
   'tests/fixtures/corpus/Company.udo.json',
@@ -243,6 +245,35 @@ async function probes(port: number): Promise<Step[]> {
   const count = (ignored.body as { data?: unknown[] } | undefined)?.data?.length;
   steps.push({ name: 'other query parameters are ignored (WIRE-14)', ok: count === 2, detail: `data.length=${String(count)}` });
   return steps;
+}
+
+/**
+ * Parallel stores for the same tenant, and for the table-locked invoices: every reference issued
+ * once, numbered on from the seeded highest without a gap.
+ */
+async function concurrentIssue(port: number, count: number): Promise<Step[]> {
+  const year = new Date().getUTCFullYear();
+  const sequence = (prefix: string, from: number) =>
+    [...Array(count).keys()].map((i) => `${prefix}-${year}-${String(from + i).padStart(4, '0')}`);
+  const post = async (path: string, body: unknown, key: string) => {
+    const answer = await send(port, 'POST', path, body);
+    const data = (answer.body as { data?: Record<string, unknown> } | undefined)?.data;
+    return answer.status === 201 ? String(data?.[key]) : `${answer.status} ${answer.text.slice(0, 160)}`;
+  };
+  const indexes = [...Array(count).keys()];
+  const [matters, invoices] = await Promise.all([
+    Promise.all(indexes.map((i) => post('/api/matters', { title: `Parallel ${i}` }, 'reference'))),
+    Promise.all(indexes.map(() => post('/api/invoices', { amount: '1' }, 'number'))),
+  ]);
+  const check = (name: string, got: string[], want: string[]) => ({
+    name,
+    ok: JSON.stringify([...got].sort()) === JSON.stringify(want),
+    detail: [...got].sort().join(' '),
+  });
+  return [
+    check(`${count} parallel stores in one tenant issue unique, sequential references`, matters, sequence('scc', 13)),
+    check(`${count} parallel stores under a table lock issue unique, sequential numbers`, invoices, sequence('inv', 3)),
+  ];
 }
 
 /** One value from the database, read directly: `<null>` for NULL. */
@@ -550,6 +581,8 @@ export async function runLive(options: { keep?: boolean; drivers?: Driver[] } = 
       });
       runSql(driver, database, sql, sqlEnv(driver));
       for (const s of await probes(port)) steps.push({ ...s, name: `${s.name} on ${driver}` });
+      runSql(driver, database, sql, sqlEnv(driver));
+      for (const s of await concurrentIssue(port, 8)) steps.push({ ...s, name: `${s.name} on ${driver}` });
       for (const s of await regressionProbes(port, driver, database)) steps.push({ ...s, name: `${s.name} on ${driver}` });
       runSql(driver, database, sql, sqlEnv(driver));
       const proof = urpcProof(app, port, work);

@@ -172,5 +172,44 @@ export function loadProjectConfig(root: string): ProjectConfig {
     throw new ProjectConfigError(path, (validate.errors ?? []).map(formatAjvError));
   }
 
+  const problems = configProblems(parsed as ProjectConfig);
+  if (problems.length > 0) throw new ProjectConfigError(path, problems);
+
   return parsed as ProjectConfig;
+}
+
+/** The files udo-gen itself owns in the frontend udo directory, besides `{R}.ts` and `{R}.urpc.ts`. */
+const UDO_DIR_MANIFESTS = new Set(['index.ts', 'urpc.ts', 'wire-types.ts']);
+
+/** Other machine-owned `.ts` files under the frontend root, relative to it. */
+const OTHER_OWNED = new Set(['lib/urpc/client.ts']);
+
+/**
+ * What the config schema cannot say. `frontend.modelTypes.path` must stay
+ * inside the frontend root (no `.` or `..` segment), and must not name a file
+ * udo-gen already owns there: a module (`udo/{R}.ts`, which the index would
+ * also export as a namespace), a URPC client (`udo/{R}.urpc.ts`), a manifest
+ * (`udo/index.ts`, `udo/urpc.ts`, `udo/wire-types.ts`) or the URPC runtime.
+ * Names are compared case-insensitively, as a macOS or Windows disk would.
+ */
+export function configProblems(config: ProjectConfig): string[] {
+  const problems: string[] = [];
+  const setting = config.frontend?.modelTypes;
+  if (setting && typeof setting === 'object' && setting.path !== undefined) {
+    const where = '/frontend/modelTypes/path';
+    const segments = setting.path.split('/');
+    if (segments.some((s) => s === '.' || s === '..')) {
+      problems.push(`${where}: '${setting.path}' must stay inside the frontend root, with no '.' or '..' segment`);
+    } else {
+      const lower = setting.path.toLowerCase();
+      const file = segments[segments.length - 1]!;
+      const inUdoDir = segments.length === 2 && segments[0]!.toLowerCase() === 'udo';
+      if (inUdoDir && (/^[A-Z][A-Za-z0-9]*\.ts$/.test(file) || /\.urpc\.ts$/i.test(file))) {
+        problems.push(`${where}: '${setting.path}' would be taken for a resource module or URPC client in the udo directory; choose a lower-case name such as udo/model-types.ts`);
+      } else if ((inUdoDir && UDO_DIR_MANIFESTS.has(file.toLowerCase())) || OTHER_OWNED.has(lower)) {
+        problems.push(`${where}: '${setting.path}' would overwrite a file udo-gen already writes; choose another path`);
+      }
+    }
+  }
+  return problems;
 }

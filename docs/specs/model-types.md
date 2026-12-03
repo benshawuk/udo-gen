@@ -474,7 +474,14 @@ Path: `frontend.modelTypes.path`, relative to the frontend root, default
 `udo/model-types.ts`. An app replacing a typegen file sets it to the old
 path (for example `types/model.ts`) so every existing import keeps working;
 import specifiers are computed relative to it (`'../udo/Project'`).
-`frontend.modelTypes: false` writes no combined file.
+`frontend.modelTypes: false` writes no combined file. The path must stay
+inside the frontend root (no `.` or `..` segment) and must not name a file
+udo-gen already owns: a module or URPC client in `udo/` (`udo/Types.ts`
+would be exported by the index as a namespace), a manifest (`udo/index.ts`,
+`udo/urpc.ts`, `udo/wire-types.ts`) or `lib/urpc/client.ts`, compared
+case-insensitively; loading the config fails otherwise. In the optional mode
+each module's `Model` is imported as `__udo_{R}`, a name no resource can
+have, so no import collides with an export.
 
 Contents, in the default mode: a header, the shared types, then one line per
 module, ordered by resource name in UTF-16 code unit order (plain `<`, never

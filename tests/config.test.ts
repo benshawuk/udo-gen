@@ -72,6 +72,35 @@ describe('loadProjectConfig', () => {
     expect(() => loadProjectConfig(projectWithConfig(`{ "backend": 3 }`))).toThrow(ProjectConfigError);
   });
 
+  it('accepts a model-types path outside the udo directory or under a lower-case name in it', () => {
+    for (const path of ['types/model.ts', 'udo/model-types.ts', 'udo/sub/Types.ts']) {
+      const root = projectWithConfig(`{ "frontend": { "modelTypes": { "path": "${path}" } } }`);
+      expect(loadProjectConfig(root).frontend?.modelTypes).toEqual({ path });
+    }
+  });
+
+  it('rejects a model-types path that is a module, a URPC client, a manifest, or outside the frontend root', () => {
+    const problem = (path: string) => {
+      const root = projectWithConfig(`{ "frontend": { "modelTypes": { "path": "${path}" } } }`);
+      try {
+        loadProjectConfig(root);
+      } catch (e) {
+        expect(e).toBeInstanceOf(ProjectConfigError);
+        return (e as ProjectConfigError).problems.join('\n');
+      }
+      return '';
+    };
+    expect(problem('udo/Types.ts')).toMatch(/taken for a resource module/);
+    expect(problem('UDO/Types.ts')).toMatch(/taken for a resource module/);
+    expect(problem('udo/types.urpc.ts')).toMatch(/taken for a resource module or URPC client/);
+    for (const path of ['udo/index.ts', 'udo/urpc.ts', 'udo/wire-types.ts', 'udo/Wire-Types.ts', 'lib/urpc/client.ts']) {
+      expect(problem(path)).toMatch(/would overwrite a file udo-gen already writes/);
+    }
+    for (const path of ['../model.ts', 'types/../../model.ts', './udo/Types.ts']) {
+      expect(problem(path)).toMatch(/must stay inside the frontend root/);
+    }
+  });
+
   it('rejects malformed JSON', () => {
     const root = projectWithConfig(`{ "routes": `);
     expect(() => loadProjectConfig(root)).toThrow(/not valid JSON/);

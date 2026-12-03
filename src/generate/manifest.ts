@@ -110,11 +110,13 @@ export function buildModelTypesFile(
   for (const name of names) {
     const from = specifier(path, join(udoDir, `${name}.ts`));
     if (optional) {
+      // The import's local name starts with `__udo_`, which no resource name
+      // (PascalCase) can, so it never collides with an export of this file.
       lines.push(
-        `import type { Model as ${name}Model } from '${from}';`,
+        `import type { Model as __udo_${name} } from '${from}';`,
         // The resource fields are the Shape keys the Related form lacks. Inline
-        // import types, so no name beyond {R}Model is added to the file.
-        `export type ${name} = NullAsOptional<${name}Model, Exclude<keyof import('${from}').Shape, keyof import('${from}').Related>>;`,
+        // import types, so no name beyond the alias is added to the file.
+        `export type ${name} = NullAsOptional<__udo_${name}, Exclude<keyof import('${from}').Shape, keyof import('${from}').Related>>;`,
         `export type { Related as ${name}Related, Relations as ${name}Relations } from '${from}';`,
       );
     } else {

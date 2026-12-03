@@ -36,6 +36,12 @@ export interface TenantConfig {
 
 export interface ProjectConfig {
   $schema?: string;
+  /**
+   * Backend adapter for every UDO in the project, e.g. 'laravel' (the
+   * default), 'laravel-go' or 'laravel-rust'. Checked against the registered
+   * backends when it is used; `--backend` on the command line wins over it.
+   */
+  backend?: string;
   routes?: RoutesConfig;
   tenant?: TenantConfig;
 }

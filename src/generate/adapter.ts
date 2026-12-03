@@ -1,5 +1,6 @@
 import type { ProjectConfig } from '../config.js';
 import type { UdoDocument } from '../types.js';
+import type { UdoDiff } from './migration-alter.js';
 
 /**
  * The adapter interface: how a target stack plugs into `udo gen`.
@@ -18,8 +19,18 @@ import type { UdoDocument } from '../types.js';
  *   frontend.base.finalize       (manifests built from what was just written)
  *   backend.finalize             (e.g. route registration)
  *
+ * `udo migrate` is separate from a generation run: the CLI diffs the UDO
+ * against its snapshot (backend-neutral, `diffUdo`) and hands the diff to the
+ * backend's optional `migrate` hook, which plans the schema-change files.
+ *
  * Register a new stack with `registerBackend()` / `registerFrontend()`; the
- * CLI's `--target` and `gen-preview --artifact` read the registry.
+ * CLI's `--backend`, `--target` and `gen-preview --artifact` read the registry.
+ *
+ * Artifact names must be unique across every registered adapter, because
+ * `gen-preview -a <name>` looks an artifact up by name alone. The `laravel`
+ * backend and the frontend layers own the unprefixed names (`model-base`,
+ * `ts-module`, ...). Every other backend prefixes its artifact names with its
+ * language: `go-model`, `go-migration`, `rust-model`, `rust-routes`, and so on.
  */
 
 export type ActionKind =
@@ -112,6 +123,30 @@ export interface Adapter {
   artifacts: Artifact[];
   /** Run after every frontend artifact of the run (manifests, route patches). */
   finalize?: Artifact[];
+  /**
+   * Backends only: plan the schema change for `udo migrate`.
+   *
+   * Called once the CLI has parsed the UDO (`ctx.doc` is the current
+   * document), read its snapshot and found a non-empty `diff`
+   * (`diffUdo(snapshot, ctx.doc)`). Returns every file the change touches:
+   * usually one new migration, plus any registry the framework needs patched
+   * (a Go `migrations.go` list, a Rust `mod.rs`). Writes go through
+   * `helpers.writeIfNeeded` so `--dry-run` writes nothing.
+   *
+   * The hook must not assume a reversible migration; a framework with
+   * forward-only migrations simply emits no down step. A `warning` on an
+   * action is printed after a real (non-dry) run, e.g. to flag changed fields
+   * that need a hand-written ALTER. The shared snapshot
+   * (`udo/.snapshots/{R}.snapshot.json`) is written by the CLI after the hook
+   * succeeds, never by the hook. A backend without this hook makes
+   * `udo migrate` fail with a clear error.
+   */
+  migrate?(
+    ctx: ArtifactContext,
+    snapshot: UdoDocument,
+    diff: UdoDiff,
+    helpers: EmitHelpers,
+  ): PlannedAction[] | Promise<PlannedAction[]>;
 }
 
 export interface FrontendAdapter extends Adapter {
@@ -142,15 +177,38 @@ export function backendNames(): string[] {
   return [...backends.keys()];
 }
 
+/** The backend used when neither `--backend` nor `config.backend` names one. */
+export const DEFAULT_BACKEND = 'laravel';
+
+/**
+ * Which backend a run uses: the explicit choice (`--backend`, or the
+ * `backend` option of planAndGenerate), else the project config's `backend`,
+ * else 'laravel'.
+ */
+export function resolveBackendName(explicit: string | undefined, config?: ProjectConfig): string {
+  return explicit ?? config?.backend ?? DEFAULT_BACKEND;
+}
+
+/** The registered backend of that name, or an error that lists the known ones. */
+export function requireBackend(name: string): Adapter {
+  const backend = backends.get(name);
+  if (!backend) {
+    throw new Error(`Unknown backend '${name}'. Known backends: ${backendNames().join(', ')}`);
+  }
+  return backend;
+}
+
 export function frontendNames(): string[] {
   return [...frontends.keys()];
 }
 
 /**
  * Every artifact that can render on its own, by name, across all registered
- * adapters, for `gen-preview`. Shared base layers are listed once.
+ * adapters, for `gen-preview`. Shared base layers are listed once. Names are
+ * globally unique (see the note at the top), so the order only matters for
+ * listing; `preferBackend` puts that backend's artifacts first.
  */
-export function previewableArtifacts(): Map<string, Artifact> {
+export function previewableArtifacts(preferBackend?: string): Map<string, Artifact> {
   const seen = new Map<string, Artifact>();
   const add = (adapter: Adapter | undefined) => {
     if (!adapter) return;
@@ -158,6 +216,7 @@ export function previewableArtifacts(): Map<string, Artifact> {
       if (a.render && !seen.has(a.name)) seen.set(a.name, a);
     }
   };
+  if (preferBackend !== undefined) add(backends.get(preferBackend));
   for (const b of backends.values()) add(b);
   for (const f of frontends.values()) {
     add(f.base);

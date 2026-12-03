@@ -4,6 +4,7 @@ import type { Adapter, ArtifactContext, PlannedAction } from '../adapter.js';
 import { renderModelBase } from '../model-base.js';
 import { renderModelExtension } from '../model-extension.js';
 import { renderMigration } from '../migration.js';
+import { renderAlterMigration } from '../migration-alter.js';
 import { renderFormRequest } from '../form-request.js';
 import { renderTransformer } from '../resource-transformer.js';
 import { renderFactory } from '../factory.js';
@@ -168,4 +169,26 @@ export const laravelAdapter: Adapter = {
       },
     },
   ],
+  // `udo migrate`: one reversible ALTER migration, timestamped by the run clock.
+  async migrate(ctx, _snapshot, diff, { writeIfNeeded }): Promise<PlannedAction[]> {
+    const contents = await renderAlterMigration(ctx.doc, diff);
+    const path = join(
+      ctx.root,
+      'database/migrations',
+      `${migrationTimestamp(ctx.now)}_alter_${table(ctx)}_table.php`,
+    );
+    const changed = writeIfNeeded(path, contents);
+    return [
+      {
+        artifact: 'migration-alter',
+        kind: changed ? 'WRITE' : 'SKIP-UNCHANGED',
+        path,
+        contents,
+        warning:
+          diff.changed.length > 0
+            ? `${diff.changed.length} field(s) have type/constraint changes - review TODO comments in the migration before running.`
+            : undefined,
+      },
+    ];
+  },
 };

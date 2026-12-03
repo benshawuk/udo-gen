@@ -4,14 +4,16 @@ import type { ProjectConfig } from '../config.js';
 import { loadProjectConfig } from '../config.js';
 import type { UdoDocument } from '../types.js';
 import {
-  getBackend,
   getFrontend,
   frontendNames,
+  requireBackend,
+  resolveBackendName,
   type Artifact,
   type ArtifactContext,
   type EmitHelpers,
   type PlannedAction,
 } from './adapter.js';
+import type { UdoDiff } from './migration-alter.js';
 import './adapters/index.js';
 
 export type { ActionKind, PlannedAction } from './adapter.js';
@@ -48,7 +50,7 @@ export interface GenOptions {
   now?: () => Date;
   /** Frontend target adapter. Defaults to 'react'. */
   target?: FrontendTarget;
-  /** Backend adapter. Defaults to 'laravel'. */
+  /** Backend adapter. Defaults to the project config's `backend`, else 'laravel'. */
   backend?: string;
   /** Emit the React page and its runtime. Defaults to true for compatibility. */
   reactPage?: boolean;
@@ -73,6 +75,11 @@ function writeIfNeeded(path: string, contents: string, dryRun: boolean): boolean
   return true;
 }
 
+/** The filesystem helpers lent to custom artifacts and migrate hooks. */
+export function createEmitHelpers(dryRun: boolean): EmitHelpers {
+  return { writeIfNeeded: (path, contents) => writeIfNeeded(path, contents, dryRun) };
+}
+
 export async function planAndGenerate(
   doc: UdoDocument,
   options: GenOptions,
@@ -81,9 +88,7 @@ export async function planAndGenerate(
   const dryRun = options.dryRun ?? false;
   const config = options.config ?? loadProjectConfig(root);
 
-  const backendName = options.backend ?? 'laravel';
-  const backend = getBackend(backendName);
-  if (!backend) throw new Error(`Unknown backend adapter '${backendName}'.`);
+  const backend = requireBackend(resolveBackendName(options.backend, config));
   const targetName = options.target ?? 'react';
   const frontend = getFrontend(targetName);
   if (!frontend) {
@@ -103,9 +108,7 @@ export async function planAndGenerate(
     dryRun,
     options: { reactPage: options.reactPage },
   };
-  const helpers: EmitHelpers = {
-    writeIfNeeded: (path, contents) => writeIfNeeded(path, contents, dryRun),
-  };
+  const helpers = createEmitHelpers(dryRun);
 
   const stages: (Artifact[] | undefined)[] = [
     backend.artifacts,
@@ -123,6 +126,50 @@ export async function planAndGenerate(
     }
   }
   return plan;
+}
+
+export interface MigrateOptions {
+  /** Project root. */
+  out: string;
+  dryRun?: boolean;
+  /** The migration clock. Defaults to now. */
+  now?: () => Date;
+  /** Backend adapter. Defaults to the project config's `backend`, else 'laravel'. */
+  backend?: string;
+  /** Defaults to reading `<out>/udo/config.json`. */
+  config?: ProjectConfig;
+}
+
+/**
+ * Plan (and, unless dry-run, write) the schema change for `udo migrate` by
+ * handing the snapshot diff to the backend's `migrate` hook. The snapshot
+ * itself is not written here; the caller writes it once this succeeds.
+ */
+export async function planMigration(
+  current: UdoDocument,
+  snapshot: UdoDocument,
+  diff: UdoDiff,
+  options: MigrateOptions,
+): Promise<PlannedAction[]> {
+  const root = resolve(options.out);
+  const dryRun = options.dryRun ?? false;
+  const config = options.config ?? loadProjectConfig(root);
+  const backend = requireBackend(resolveBackendName(options.backend, config));
+  if (!backend.migrate) {
+    throw new Error(`The '${backend.name}' backend does not support \`udo migrate\` yet.`);
+  }
+  const ctx: ArtifactContext = {
+    doc: current,
+    config,
+    root,
+    frontendDir: join(root, 'resources/js'),
+    now: (options.now ?? (() => new Date()))(),
+    force: false,
+    forceScaffold: false,
+    dryRun,
+    options: {},
+  };
+  return backend.migrate(ctx, snapshot, diff, createEmitHelpers(dryRun));
 }
 
 async function emitArtifact(

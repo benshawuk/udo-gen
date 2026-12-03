@@ -4,14 +4,34 @@ import kleur from 'kleur';
 import { parseUdoFile } from './parse.js';
 import { loadProjectConfig, type ProjectConfig } from './config.js';
 import { defaultTable } from './utils/naming.js';
-import { planAndGenerate, type PlannedAction } from './generate/index.js';
-import { frontendNames, previewableArtifacts, type ArtifactContext } from './generate/adapter.js';
-import { diffUdo, renderAlterMigration } from './generate/migration-alter.js';
+import { planAndGenerate, planMigration, type PlannedAction } from './generate/index.js';
+import {
+  backendNames,
+  frontendNames,
+  previewableArtifacts,
+  requireBackend,
+  resolveBackendName,
+  type Adapter,
+  type ArtifactContext,
+} from './generate/adapter.js';
+import { diffUdo } from './generate/migration-alter.js';
 import { readSnapshot, writeSnapshot } from './generate/snapshot.js';
-import { relative, join, dirname, resolve } from 'node:path';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { relative, join, resolve } from 'node:path';
 
 const program = new Command();
+
+const BACKEND_HELP = () =>
+  `Backend adapter: ${backendNames().join(', ')} (default: udo/config.json "backend", else laravel)`;
+
+/** The backend for this run, or exit 2 with the list of known backends. */
+function backendOrExit(flag: string | undefined, config: ProjectConfig): Adapter {
+  try {
+    return requireBackend(resolveBackendName(flag, config));
+  } catch (e) {
+    console.error(`${kleur.red('✗')} ${e instanceof Error ? e.message : String(e)}`);
+    process.exit(2);
+  }
+}
 
 program
   .name('udo')
@@ -20,7 +40,9 @@ program
 
 program
   .command('validate <path>')
-  .description('Parse a UDO file (.udo.json JSONC or .pudo.php PHP class) and validate against the v1 schema.')
+  .description(
+    'Parse a UDO file (.udo.json JSONC, .pudo.php PHP class, .gudo.go Go or .rudo.rs Rust) and validate against the v1 schema.',
+  )
   .action((path: string) => {
     const result = parseUdoFile(path);
 
@@ -48,7 +70,8 @@ program
   .description('Render one artifact to stdout for a validated UDO. Proves the template path end-to-end.')
   .option('-a, --artifact <name>', 'Artifact to render', 'model-base')
   .option('-o, --out <dir>', 'Laravel project root, read for udo/config.json', process.cwd())
-  .action(async (path: string, options: { artifact: string; out: string }) => {
+  .option('--backend <name>', BACKEND_HELP())
+  .action(async (path: string, options: { artifact: string; out: string; backend?: string }) => {
     const result = parseUdoFile(path);
     if (!result.ok) {
       console.error(`${kleur.red('✗')} UDO is invalid; fix errors before previewing.`);
@@ -64,7 +87,8 @@ program
       process.exit(2);
     }
 
-    const artifacts = previewableArtifacts();
+    const backend = backendOrExit(options.backend, config);
+    const artifacts = previewableArtifacts(backend.name);
     const artifact = artifacts.get(options.artifact);
     if (!artifact?.render) {
       console.error(
@@ -103,6 +127,7 @@ program
     false,
   )
   .option('--target <target>', `Frontend target: ${frontendNames().join(', ')} (default react)`, 'react')
+  .option('--backend <name>', BACKEND_HELP())
   .option('--no-react-page', 'Skip the React page scaffold and ResourcePage runtime')
   .option(
     '--frontend-root <dir>',
@@ -118,6 +143,7 @@ program
         force: boolean;
         forceScaffold: boolean;
         target: string;
+        backend?: string;
         reactPage: boolean;
         frontendRoot: string;
       },
@@ -145,12 +171,15 @@ program
       process.exit(2);
     }
 
+    const backend = backendOrExit(options.backend, config);
+
     const plan = await planAndGenerate(result.document, {
       out: options.out,
       dryRun: options.dryRun,
       force: options.force,
       forceScaffold: options.forceScaffold,
       target,
+      backend: backend.name,
       reactPage: options.reactPage,
       frontendRoot: options.frontendRoot,
       config,
@@ -201,10 +230,11 @@ function labelFor(action: PlannedAction): string {
 
 program
   .command('migrate <udoPath>')
-  .description('Diff a UDO against its snapshot and emit an additive ALTER migration.')
+  .description("Diff a UDO against its snapshot and emit the backend's schema-change migration.")
   .option('-o, --out <dir>', 'Laravel project root (defaults to cwd)', process.cwd())
   .option('--dry-run', 'Print the diff without writing the migration', false)
-  .action(async (udoPath: string, options: { out: string; dryRun: boolean }) => {
+  .option('--backend <name>', BACKEND_HELP())
+  .action(async (udoPath: string, options: { out: string; dryRun: boolean; backend?: string }) => {
     const result = parseUdoFile(udoPath);
     if (!result.ok) {
       console.error(`${kleur.red('✗')} UDO is invalid; fix errors before migrating.`);
@@ -212,6 +242,21 @@ program
       process.exit(1);
     }
     const current = result.document;
+
+    let config: ProjectConfig;
+    try {
+      config = loadProjectConfig(options.out);
+    } catch (e) {
+      console.error(`${kleur.red('✗')} ${e instanceof Error ? e.message : String(e)}`);
+      process.exit(2);
+    }
+    const backend = backendOrExit(options.backend, config);
+    if (!backend.migrate) {
+      console.error(
+        `${kleur.red('✗')} The '${backend.name}' backend does not support \`udo migrate\` yet.`,
+      );
+      process.exit(2);
+    }
 
     const snapshot = readSnapshot(options.out, current.resource);
     if (!snapshot) {
@@ -251,40 +296,34 @@ program
       console.log(`  ${kleur.yellow('~ WARN')} ${c.name} (${props}) - manual ALTER required`);
     }
 
-    const table = current.table ?? defaultTable(current.resource);
-    const contents = await renderAlterMigration(current, diff);
-
-    const ts = migrationTs(new Date());
-    const filename = `${ts}_alter_${table}_table.php`;
-    const path = join(options.out, 'database/migrations', filename);
+    const plan = await planMigration(current, snapshot, diff, {
+      out: options.out,
+      dryRun: options.dryRun,
+      backend: backend.name,
+      config,
+    });
+    const rel = (a: PlannedAction) => relative(options.out, a.path);
 
     if (options.dryRun) {
-      console.log(`\n${kleur.dim(`(dry-run) would write: ${relative(options.out, path)}`)}`);
+      const lines = plan.map(
+        (a) => `(dry-run) would ${a.kind === 'PATCH' ? 'patch' : 'write'}: ${rel(a)}`,
+      );
+      console.log(`\n${lines.map((l) => kleur.dim(l)).join('\n')}`);
       return;
     }
 
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, contents, 'utf8');
     writeSnapshot(options.out, current);
 
+    const done = plan
+      .filter((a) => a.kind === 'WRITE' || a.kind === 'PATCH')
+      .map((a, i) => `${a.kind === 'PATCH' ? (i === 0 ? 'Patched' : 'patched') : i === 0 ? 'Wrote' : 'wrote'} ${kleur.bold(rel(a))}`);
     console.log(
-      `\n${kleur.green('✓')} Wrote ${kleur.bold(relative(options.out, path))} and updated snapshot.`,
+      `\n${kleur.green('✓')} ${done.length > 0 ? `${done.join(', ')} and updated snapshot.` : 'Updated snapshot.'}`,
     );
-    if (diff.changed.length > 0) {
-      console.log(
-        `${kleur.yellow('!')} ${diff.changed.length} field(s) have type/constraint changes - review TODO comments in the migration before running.`,
-      );
+    for (const action of plan) {
+      if (action.warning) console.log(`${kleur.yellow('!')} ${action.warning}`);
     }
   });
-
-function migrationTs(now: Date): string {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return (
-    `${now.getFullYear()}_${pad(now.getMonth() + 1)}_${pad(now.getDate())}_` +
-    `${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`
-  );
-}
-
 
 program.parseAsync(process.argv).catch((err) => {
   console.error(kleur.red(`udo: ${err instanceof Error ? err.message : String(err)}`));

@@ -10,6 +10,11 @@
       "type": "string",
       "description": "Reference to this schema. Enables editor autocomplete and validation."
     },
+    "backend": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*$",
+      "description": "Backend adapter used for every UDO in this project: 'laravel' (default, PHP), 'laravel-go' (Laravel Go) or 'laravel-rust' (Laravel Rust). Checked against the registered backends when udo-gen runs. The --backend CLI flag overrides it."
+    },
     "routes": {
       "type": "object",
       "description": "How generated apiResource lines are registered in routes/api.php.",

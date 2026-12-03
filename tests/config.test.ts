@@ -61,6 +61,17 @@ describe('loadProjectConfig', () => {
     expect(() => loadProjectConfig(root)).toThrow(ProjectConfigError);
   });
 
+  it('reads the backend', () => {
+    const root = projectWithConfig(`{ "backend": "laravel-go" }`);
+    expect(loadProjectConfig(root).backend).toBe('laravel-go');
+  });
+
+  it('rejects a backend that is not a registry-style name', () => {
+    const root = projectWithConfig(`{ "backend": "Laravel Go" }`);
+    expect(() => loadProjectConfig(root)).toThrow(ProjectConfigError);
+    expect(() => loadProjectConfig(projectWithConfig(`{ "backend": 3 }`))).toThrow(ProjectConfigError);
+  });
+
   it('rejects malformed JSON', () => {
     const root = projectWithConfig(`{ "routes": `);
     expect(() => loadProjectConfig(root)).toThrow(/not valid JSON/);

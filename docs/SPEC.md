@@ -222,8 +222,11 @@ exports `displayReference()` for that.
 - The scope of a tenant-scoped resource is its tenant, and the reference
   starts with the tenant's code: the project config's `tenant.codeColumn`
   (default `code`) of the tenant's row, lowercased. Issuing locks that row
-  (`SELECT ... FOR UPDATE`) inside the insert's transaction, which serialises
-  issuing per tenant and reads the code in the same statement.
+  (`FOR NO KEY UPDATE` on PostgreSQL, `FOR UPDATE` on MySQL and MariaDB)
+  inside the insert's transaction, which serialises issuing per tenant and
+  reads the code in the same statement. Tenant codes must be unique across
+  tenants and must never change or be reused: references share one unique
+  index across tenants, so two tenants with one code would collide on it.
 - A resource that is not tenant-scoped declares a fixed prefix,
   `"reference": { "prefix": "inv" }` (lowercase letters and digits), and its
   scope is the whole table, locked as a table: `LOCK TABLE ... IN SHARE ROW
@@ -231,10 +234,14 @@ exports `displayReference()` for that.
   FOR UPDATE`) on MySQL and MariaDB. A tenant-scoped resource must not
   declare a prefix.
 - The number is one more than the highest number among the scope's
-  references, soft-deleted rows included, read after the lock. It never
-  resets with the year. The year is the year of issue, stamped once.
+  references, soft-deleted rows included, read after the lock from the
+  latest committed rows (WIRE section 8.6 for isolation levels). It never
+  resets with the year. The year is the UTC year of issue, stamped once.
 - The insert and the issue share one transaction, retried on a deadlock or a
   lock timeout (5 attempts), so the lock lasts until the numbered row commits.
+- A `max` on the field, if set, must be at least 40 (a code or prefix of up
+  to 28 characters, `-YYYY-` and a number of up to 6 digits), or 12 more than
+  the prefix's length if that is larger; the parser rejects a smaller one.
 
 ```jsonc
 {
@@ -248,9 +255,13 @@ exports `displayReference()` for that.
 }
 ```
 
-A client-chosen key (no `format: "reference"`) is required or not as the
-field says, sent on create and fixed afterwards, for example a `handle` with
-`format: "slug"`.
+A client-chosen key (no `format: "reference"`) must be `required: true`
+(the parser rejects it otherwise): it is sent on create and fixed
+afterwards, for example a `handle` with `format: "slug"`.
+
+`date` fields under the `laravel` backend take the generated class cast
+`app/Casts/UdoDay.php` (regenerated, not the developer's), so the day leaves
+as a bare `YYYY-MM-DD` on every serialisation path (WIRE section 6.2).
 
 ## 4. Derivations
 
@@ -266,7 +277,7 @@ sides agree on every field.
 | decimal | `decimal(p, s)` | `decimal:s` | `numeric` | string matching a decimal regex | `string` |
 | float, double | same | `float` | `numeric` | `z.number()` | `number` |
 | boolean | same | `boolean` | `boolean` | `z.boolean()` | `boolean` |
-| date | same | `date` | `date` | `z.string().date()` | `DayString` |
+| date | same | `App\Casts\UdoDay` (section 3.7) | `date` | `z.string().date()` | `DayString` |
 | dateTime, timestamp | same | `datetime` | `date` | `z.string().datetime({ offset: true })` | `InstantString` |
 | time | same | - | `date_format:H:i:s` | `HH:MM(:SS)` regex | `string` |
 | json | same | `array` | `array` | `z.unknown()` | `unknown` |

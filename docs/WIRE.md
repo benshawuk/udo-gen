@@ -198,9 +198,9 @@ When loaded:
 A related object is not run through the related resource's transformer: it
 is the related model's own serialisation (Eloquent `toArray()`). That is
 every column of the related row except its `$hidden` ones, plus its
-`$appends`, with its casts applied, except that every date-cast column
-(`date`, `datetime`, `created_at`, `updated_at`, `deleted_at`) is an instant
-in the section 6.3 format, `date` columns included. A `belongsToMany` row
+`$appends`, with its casts applied: a `date` column is a bare day (section
+6.2), and every other date-cast column (`datetime`, `created_at`,
+`updated_at`, `deleted_at`) is an instant in the section 6.3 format. A `belongsToMany` row
 also carries a `pivot` object holding the two pivot keys. The order of keys
 inside a related object is not part of the contract.
 
@@ -254,13 +254,18 @@ Details:
 A `date` is the string `YYYY-MM-DD`, with no time and no offset. The TS module
 types it `DayString` and validates it with `z.string().date()`.
 
-Every backend writes it so. The `laravel` adapter's Resource formats each
-`date` field with `?->toDateString()`: Laravel's `date` cast alone hands the
-Resource a Carbon that JSON-encodes as an instant
-(`"2026-03-01T00:00:00.000000Z"`), which a client east of UTC reads as the
-day before. A field with its own `cast` override is passed through as the
-cast gives it. Inside a related object a `date` column stays an instant
-(section 5.3).
+Every backend writes it so, in a resource body and inside a related object
+(section 5.3) alike. Laravel's own `date` cast hands out a Carbon that
+JSON-encodes as an instant (`"2026-03-01T00:00:00.000000Z"`, or the evening
+before in UTC for an app timezone east of Greenwich), which a client reads as
+the day before; a `date:Y-m-d` format cast fixes `toArray()` alone. So the
+`laravel` adapter gives every `date` field, including one whose own `cast` is
+`date`, `immutable_date` or `date:...`, the generated class cast
+`app/Casts/UdoDay.php` (rewritten on each run): its Carbon carries a
+`toJsonFormat` of `Y-m-d`, it never caches the object it was given, and it
+serialises a bare day for `toArray()`. The Resource also formats any
+`DateTimeInterface` a `date` field holds as `Y-m-d`. A field whose `cast` is
+not a date cast keeps it, and the Resource passes a non-date value through.
 
 ### 6.3 Instants
 
@@ -509,16 +514,44 @@ the client never sends it (a sent value is dropped, section 3.3):
 - `{scope}-{year}-{number}`, lowercase. `scope` is the tenant's code for a
   tenant-scoped resource (the project config's `tenant.codeColumn`, default
   `code`, of the tenant's row, lowercased) or the UDO's `reference.prefix`
-  otherwise. `year` is the four-digit year of issue in the application's
-  timezone, stamped once. `number` is zero-padded to four digits and grows
+  otherwise. `year` is the four-digit UTC year of issue, stamped once (the Go
+  and Rust frameworks have no application timezone, so every backend uses
+  UTC: a reference issued in the first hours of 1 January east of Greenwich
+  carries the old year). `number` is zero-padded to four digits and grows
   past 9999 (`scc-2026-0042`, `scc-2026-10000`).
 - `number` is one more than the highest number among the scope's references,
   soft-deleted rows included, and never resets with the year. Other tenants'
   numbers do not count.
 - Issuing takes a lock inside the insert's transaction: a row lock on the
-  tenant's row (`SELECT ... FOR UPDATE`) for a tenant-scoped resource, a
-  table lock otherwise. Parallel stores in one scope therefore issue unique,
-  consecutive numbers. A deadlock or lock timeout retries the transaction.
+  tenant's row for a tenant-scoped resource, a table lock otherwise. Parallel
+  stores in one scope therefore issue unique, consecutive numbers. A
+  deadlock or lock timeout retries the transaction, from the input as it
+  was, so a retry inserts and issues afresh.
+- On PostgreSQL the tenant row lock is `FOR NO KEY UPDATE`, which does not
+  conflict with the key-share lock a foreign-key insert into another child
+  table of the tenant takes, so issuing neither blocks nor deadlocks with
+  those inserts. MySQL and MariaDB have no such lock and use `FOR UPDATE`:
+  a foreign-key insert under the same tenant waits until the issuing
+  transaction commits.
+- The highest number must be read from the latest committed rows. On MySQL
+  and MariaDB it is a locking read (`FOR UPDATE`), which does so in any
+  isolation level, nested in a caller's transaction or not. One exception:
+  MariaDB 11.6 and later (`innodb_snapshot_isolation`, on by default) refuse
+  a locking read of a row newer than a REPEATABLE READ snapshot the caller's
+  transaction has already taken, with error 1020. That is a concurrency
+  error, so a caller's transaction given attempts (Laravel's
+  `DB::transaction($callback, 3)`) retries from a fresh snapshot; with none
+  the store fails. Either way no reference is issued twice. On PostgreSQL a
+  store that opens the outermost transaction runs it at READ COMMITTED, so
+  the read follows the lock. A store nested in a caller's REPEATABLE READ or
+  SERIALIZABLE transaction on PostgreSQL keeps that snapshot: when another
+  store issued concurrently, its insert fails on the unique index (a 500,
+  never a duplicate reference). Nest stores of issued resources in READ
+  COMMITTED transactions only.
+- Tenant codes must be unique across tenants and never change or be reused:
+  references are unique across tenants on one unique index, so two tenants
+  sharing a code would collide on it, and a changed code would leave the
+  tenant's earlier references under the old one.
 - The store response carries the issued value; it never changes afterwards.
 - A tenant without a usable code (empty, or not letters and digits once
   lowercased) cannot be issued a reference: store fails with a 500.

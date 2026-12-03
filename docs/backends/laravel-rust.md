@@ -155,8 +155,8 @@ The resource (`resource(&R) -> Map`) writes `id`, the non-hidden fields in UDO o
 (calling the accessor), `created_at`/`updated_at`, then each relation whose `try_loaded()` is
 `Some`, keyed by its camelCase name. `serde_json` keeps insertion order (the framework enables
 `preserve_order`). A related object is the related model's own `Serialize`: its columns minus
-hidden ones, with `serialize_with` helpers that print dates and instants in the WIRE instant
-format, decimals at scale and JSON as PHP decodes it.
+hidden ones, with `serialize_with` helpers that print a `date` as a bare day and instants in the
+WIRE instant format, decimals at scale and JSON as PHP decodes it.
 
 Relations: every `foreignId` ending in `_id` gives `#[belongs_to] {name}: BelongsTo<M>`
 (`BelongsTo<Option<M>>` when nullable; the framework insists on the match); `hasOne`, `hasMany` and `belongsToMany` map to
@@ -261,16 +261,25 @@ An issued reference (`format: "reference"`) is absent from both inputs; the
 again. Inside it the generated `issue_reference(tx[, tenant])` runs per
 driver SQL on the transaction:
 
-- tenant-scoped: `SELECT {codeColumn} FROM {tenant table} WHERE {key} = ...
-  FOR UPDATE` locks the tenant's row and reads its code (project config
-  `tenant.codeColumn`, default `code`; `src/udo/hooks.rs` is not involved, so
-  an existing hooks file needs no change); then `SELECT MAX(...)` over the
-  tenant's rows, soft-deleted ones included;
+- first, on PostgreSQL when the transaction is the root one (`tx.level() ==
+  1`), `SET TRANSACTION ISOLATION LEVEL READ COMMITTED`, so the max below is
+  read after the lock is granted whatever the server's default isolation;
+- tenant-scoped: `SELECT {codeColumn} FROM {tenant table} WHERE {key} = ...`
+  with `FOR NO KEY UPDATE` on PostgreSQL (inserts into the tenant's other
+  child tables take a key-share lock on the tenant row and are not blocked)
+  or `FOR UPDATE` on MySQL and MariaDB (no weaker exclusive row lock exists
+  there, so a concurrent foreign-key insert under the same tenant waits for
+  the issue to commit) locks the tenant's row and reads its code (project
+  config `tenant.codeColumn`, default `code`; `src/udo/hooks.rs` is not
+  involved, so an existing hooks file needs no change); then `SELECT MAX(...)`
+  over the tenant's rows, soft-deleted ones included, `FOR UPDATE` on MySQL
+  and MariaDB so it reads the latest committed rows, not a snapshot;
 - otherwise: `LOCK TABLE ... IN SHARE ROW EXCLUSIVE MODE` on PostgreSQL, or
   `SELECT MAX(...) ... FOR UPDATE` on MySQL and MariaDB, over the whole table.
 
 The create then sets the reference and the server-managed columns. The year
-is `laravel::now()`'s. The live check replays the route-key exchanges and
+is the year of `laravel::now()`, which is always UTC (the framework has no
+application timezone). The live check replays the route-key exchanges and
 fires 8 parallel stores for one tenant and for the table-locked resource, on
 both databases.
 
@@ -380,6 +389,10 @@ Live means the generated server, on both PostgreSQL and MariaDB. Unit means
 | WIRE-24 | Passed | Live: all six 404 exchanges and the index `total` |
 | WIRE-25 | Passed | Live: `store` stamps tenant 3 and user 7 over the body's values |
 | WIRE-26 | Passed | Live: `client_id` 11 of tenant 4 fails with `The selected client id is invalid.` |
+| WIRE-28 | Passed | Live: `route key: show by reference`, `route key: destroy by reference`, `route key: index lists rows with their reference` |
+| WIRE-29 | Passed | Live: `route key: a numeric id answers 404`, `route key: update by numeric id answers 404`, `route key: another tenant's reference answers 404`, `route key: a soft-deleted reference answers 404`, `issued prefix: a numeric id answers 404` |
+| WIRE-30 | Passed | Live: `route key: store issues the next reference`, `issued prefix: store numbers across the table`, `route key: update ignores a sent reference` |
+| WIRE-31 | Passed | Live: 8 parallel stores for one tenant and 8 for the table-locked `Invoice`, on PostgreSQL and MariaDB, issue unique, consecutive numbers |
 | WIRE-27 | Passed | Live: the generated `Project.urpc.ts` and `lib/urpc/client.ts`, unchanged, run `list`, `listPage`, `listAll`, `get`, `create`, `update`, `remove`; every read body has a `DayString` `starts_on` and `InstantString` timestamps. The transport is set with `configureUrpc` to an absolute base URL that unwraps `data`, as an app wires it |
 
 ### Known differences from the PHP backend

@@ -201,7 +201,8 @@ a relation to a model that is not in `models/` would not compile.
   (`{parent}_id`, `{related}_id`).
 - A related object is encoded by `udogen.Related`: a udo-gen model's own
   `MarshalJSON`, written as Eloquent's `toArray()` (every column but the
-  hidden ones, dates as instants, appended values, loaded relations); any
+  hidden ones, a `date` as a bare day, other dates as instants, appended
+  values, loaded relations); any
   other model (the skeleton's `User`, a hand-written one) field by field the
   same way, so its `time.Time` values are WIRE instants with six digits, not
   Go's default format.
@@ -284,17 +285,31 @@ An issued reference (`format: "reference"`) is absent from both forms.
 `db.TransactionWithAttempts(r, 5, ...)`, calling the generated
 `udoIssueReference(ctx[, tenant])` first:
 
-- tenant-scoped: `select {codeColumn} from {tenant table} where {key} = ?
-  for update` locks the tenant's row and reads its code (project config
-  `tenant.codeColumn`, default `code`; `udogen/hooks` is not involved, so an
-  existing `hooks.go` needs no change); then `select max(...)` over the
-  tenant's rows, soft-deleted ones included;
+- tenant-scoped: `select {codeColumn} from {tenant table} where {key} = ?`
+  with `for no key update` on PostgreSQL (so inserts into the tenant's other
+  child tables, which take a key-share lock on the tenant row, are not
+  blocked) or `for update` on MySQL and MariaDB (which have no weaker
+  exclusive row lock, so a concurrent foreign-key insert under the same
+  tenant waits for the issue to commit) locks the tenant's row and reads its
+  code (project config `tenant.codeColumn`, default `code`; `udogen/hooks` is
+  not involved, so an existing `hooks.go` needs no change); then
+  `select max(...)` over the tenant's rows, soft-deleted ones included, with
+  `for update` on MySQL and MariaDB: a locking read sees the latest committed
+  rows, where a plain read in a REPEATABLE READ transaction that has already
+  read would see its older snapshot;
 - otherwise: `lock table ... in share row exclusive mode` on PostgreSQL, or
   `select max(...) ... for update` on MySQL and MariaDB, over the whole table.
 
-The year is `date.Now(ctx)`'s, so a test's frozen clock applies. The live
-suite replays the route-key exchanges and fires 8 parallel stores at a served
-app for one tenant and for the table-locked resource, on both databases.
+When the store opens the outermost transaction (`db.From(r).InTransaction()`
+is false) on PostgreSQL, its first statement is `set transaction isolation
+level read committed`, so the max is read after the lock is granted whatever
+the server's default isolation. Nested in a caller's REPEATABLE READ or
+SERIALIZABLE transaction it keeps the caller's snapshot (WIRE 8.6).
+
+The year is the UTC year of `date.Now(ctx)`, so a test's frozen clock
+applies. The live suite replays the route-key exchanges and fires 8 parallel
+stores at a served app for one tenant and for the table-locked resource, on
+both databases.
 
 ## `udo migrate` on Go
 
@@ -444,6 +459,10 @@ All verified live on PostgreSQL 17 and MariaDB 11.8.2 unless marked unit.
 | WIRE-24 | passed | the six 404 exchanges and the index `total` |
 | WIRE-25 | passed | `store` |
 | WIRE-26 | passed | `store with bad values` (`client_id` 11 in tenant 4) |
+| WIRE-28 | passed | `route key: show by reference`, `route key: destroy by reference`, `route key: index lists rows with their reference` (the route-key exchanges on PostgreSQL and MariaDB) |
+| WIRE-29 | passed | `route key: a numeric id answers 404`, `route key: update by numeric id answers 404`, `route key: another tenant's reference answers 404`, `route key: a soft-deleted reference answers 404`, `issued prefix: a numeric id answers 404` |
+| WIRE-30 | passed | `route key: store issues the next reference`, `issued prefix: store numbers across the table`, `route key: update ignores a sent reference` |
+| WIRE-31 | passed | 8 parallel stores for one tenant and 8 for the table-locked `Invoice`, on PostgreSQL and MariaDB, issue unique, consecutive numbers |
 | WIRE-27 | passed | `tests/backends/go/urpc-smoke.ts`: the generated `Project.urpc.ts`, with only `configureUrpc` (base URL, `data` unwrapped), completes `list`, `listPage`, `listAll`, `get`, `create`, `update` and `remove` against the served app, and every body has `DayString`, `InstantString` and decimal-string values |
 
 ## Tests

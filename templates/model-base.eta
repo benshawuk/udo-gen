@@ -67,7 +67,7 @@ abstract class <%= it.resource %>Base extends Model
 <% } %><% if (it.routeKey) { %>
     /**
      * Route model binding resolves rows by '<%= it.routeKey %>', never by id, so a
-     * numeric id in a URL answers 404 (udo-gen docs/WIRE.md section 2.1).
+     * numeric id in a URL answers 404 (udo-gen docs/WIRE.md section 2.3).
      */
     public function getRouteKeyName(): string
     {
@@ -96,7 +96,18 @@ abstract class <%= it.resource %>Base extends Model
     /**
      * A new row is inserted inside a transaction, so the lock that
      * issueReference() takes lasts until the row holding its number is
-     * committed. A deadlock or a lock timeout retries the whole insert.
+     * committed. A deadlock or a lock timeout retries the whole insert, each
+     * attempt from the model as it was before the first, so the retry inserts
+     * again and issues afresh rather than updating the row the rolled-back
+     * attempt claimed.
+     *
+     * On PostgreSQL a save that opens the outermost transaction runs it at
+     * READ COMMITTED, whatever the server's default, so the highest number is
+     * read after the tenant lock is granted, not from an older snapshot. A
+     * save nested in a caller's REPEATABLE READ or SERIALIZABLE transaction
+     * keeps that snapshot and can fail on the unique index (never issue a
+     * duplicate) when another store issues concurrently; nest it in READ
+     * COMMITTED (WIRE section 8.6).
      */
     public function save(array $options = []): bool
     {
@@ -104,16 +115,41 @@ abstract class <%= it.resource %>Base extends Model
             return parent::save($options);
         }
         $this->referenceGiven = filled($this->getAttribute('<%= it.issue.column %>'));
+        $connection = $this->getConnection();
+        $outermost = $connection->transactionLevel() === 0;
+        $attributes = $this->getAttributes();
+        $original = $this->getOriginal();
+        $reset = function () use ($attributes, $original): void {
+            $this->exists = false;
+            $this->wasRecentlyCreated = false;
+            $this->setRawAttributes($original, true);
+            $this->setRawAttributes($attributes);
+        };
 
-        return $this->getConnection()->transaction(fn (): bool => parent::save($options), 5);
+        try {
+            return $connection->transaction(function () use ($connection, $outermost, $options, $reset): bool {
+                $reset();
+                if ($outermost && $connection->getDriverName() === 'pgsql') {
+                    $connection->statement('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+                }
+
+                return parent::save($options);
+            }, 5);
+        } catch (\Throwable $e) {
+            $reset();
+
+            throw $e;
+        }
     }
 
     /**
 <% if (it.issue.tenant) { %>     * The next reference, {tenant code}-{year}-{number}. The tenant's row is
-     * locked first (SELECT ... FOR UPDATE), which serialises issuing within
-     * the tenant until this insert commits; the number is one more than the
-     * highest of the tenant's references, soft-deleted rows included, and
-     * never resets with the year; the year is the year of issue.
+     * locked first (FOR NO KEY UPDATE on PostgreSQL, so inserts into the
+     * tenant's other child tables are not blocked; FOR UPDATE elsewhere),
+     * which serialises issuing within the tenant until this insert commits.
+     * The number is one more than the highest of the tenant's references,
+     * soft-deleted rows included, and never resets with the year; the year
+     * is the UTC year of issue.
      */
     protected function issueReference(): string
     {
@@ -121,7 +157,7 @@ abstract class <%= it.resource %>Base extends Model
         $tenant = $this->getAttribute('<%= it.issue.tenant.key %>');
         $code = $tenant === null ? null : $connection->table('<%= it.issue.tenant.table %>')
             ->where('<%= it.issue.tenant.keyColumn %>', $tenant)
-            ->lockForUpdate()
+            ->lock($connection->getDriverName() === 'pgsql' ? 'for no key update' : true)
             ->value('<%= it.issue.tenant.codeColumn %>');
         $code = is_string($code) ? strtolower(trim($code)) : '';
         if (preg_match('/^[a-z0-9]+$/', $code) !== 1) {
@@ -131,12 +167,13 @@ abstract class <%= it.resource %>Base extends Model
         }
         $rows = $connection->table($this->getTable())->where('<%= it.issue.tenant.key %>', $tenant);
 
-        return sprintf('%s-%s-%04d', $code, now()->format('Y'), static::lastReferenceNumber($rows, false) + 1);
+        return sprintf('%s-%s-%04d', $code, now('UTC')->format('Y'), static::lastReferenceNumber($rows) + 1);
     }
 <% } else { %>     * The next reference, <%= it.issue.prefix %>-{year}-{number}. The table is locked
      * first, which serialises issuing until this insert commits; the number is
      * one more than the highest reference in the table, soft-deleted rows
-     * included, and never resets with the year; the year is the year of issue.
+     * included, and never resets with the year; the year is the UTC year of
+     * issue.
      */
     protected function issueReference(): string
     {
@@ -147,15 +184,20 @@ abstract class <%= it.resource %>Base extends Model
         }
         $rows = $connection->table($this->getTable());
 
-        return sprintf('<%= it.issue.prefix %>-%s-%04d', now()->format('Y'), static::lastReferenceNumber($rows, true) + 1);
+        return sprintf('<%= it.issue.prefix %>-%s-%04d', now('UTC')->format('Y'), static::lastReferenceNumber($rows) + 1);
     }
 <% } %>
     /**
      * The highest number among the references $rows holds, 0 when there are
-     * none. On MySQL and MariaDB a table-wide issue reads with FOR UPDATE,
-     * which locks every row and the gap after them.
+     * none. On MySQL and MariaDB it is a locking read (FOR UPDATE): a locking
+     * read sees the latest committed rows, where a plain one inside a
+     * REPEATABLE READ transaction that has already read would see its older
+     * snapshot and issue a number already taken (MariaDB 11.6 and later
+     * refuse such a read with 1020 instead, a concurrency error the caller's
+     * transaction can retry). Table-wide, it also locks
+     * every row and the gap after them, which is the table lock there.
      */
-    private static function lastReferenceNumber(\Illuminate\Database\Query\Builder $rows, bool $lockRows): int
+    private static function lastReferenceNumber(\Illuminate\Database\Query\Builder $rows): int
     {
         $connection = $rows->getConnection();
         $column = $connection->getQueryGrammar()->wrap('<%= it.issue.column %>');
@@ -166,7 +208,7 @@ abstract class <%= it.resource %>Base extends Model
             default => "CAST(SUBSTR({$column}, LENGTH(RTRIM({$column}, '0123456789')) + 1) AS INTEGER)",
         };
         $rows->selectRaw("MAX({$number}) AS last_number");
-        if ($lockRows && in_array($driver, ['mysql', 'mariadb'], true)) {
+        if (in_array($driver, ['mysql', 'mariadb'], true)) {
             $rows->lockForUpdate();
         }
 

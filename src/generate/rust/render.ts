@@ -740,7 +740,7 @@ function sqlMatch(name: string, sql: Dialects): string[] {
 
 /**
  * `issue_reference`: the next reference, `{tenant code or prefix}-{year}-{NNNN}`, on the store's
- * transaction. Tenant-scoped, it locks the tenant's row (`SELECT ... FOR UPDATE`), which also
+ * transaction. Tenant-scoped, it locks the tenant's row (`FOR NO KEY UPDATE` or `FOR UPDATE`), which also
  * reads the tenant's code; otherwise it locks the table. The number is max+1 over every row in
  * that scope, soft-deleted ones included.
  */
@@ -758,18 +758,27 @@ function issueReference(r: RustResource): string[] {
     const t = issue.tenant;
     out.push(
       `/// Issue the next ${r.resource} reference of \`tenant\`, \`{tenant code}-{year}-{number}\`. It locks the`,
-      "/// tenant's row first (`SELECT ... FOR UPDATE`), which serialises issuing within the tenant until",
-      "/// the transaction commits. The number is one more than the highest of the tenant's references,",
-      '/// soft-deleted rows included, and never resets with the year; the year is the year of issue.',
+      "/// tenant's row first (`FOR NO KEY UPDATE` on PostgreSQL, so inserts into the tenant's other child",
+      '/// tables are not blocked; `FOR UPDATE` on MySQL and MariaDB), which serialises issuing within the',
+      "/// tenant until the transaction commits. The number is one more than the highest of the tenant's",
+      '/// references, soft-deleted rows included, read `FOR UPDATE` on MySQL and MariaDB so it sees the',
+      '/// latest rows; it never resets with the year. The year is the UTC year of issue.',
       "async fn issue_reference(tx: &mut AnyTransaction<'_>, tenant: u64) -> laravel::Result<String> {",
+      '    // The root transaction runs at READ COMMITTED on PostgreSQL whatever the server default, so the',
+      '    // highest number is read after the lock is granted rather than from an older snapshot (WIRE 8.6).',
+      '    if tx.driver() == Driver::Postgres && tx.level() == 1 {',
+      '        tx.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")',
+      '            .statement()',
+      '            .await?;',
+      '    }',
       ...sqlMatch('lock', {
-        pg: `SELECT ${pg(t.codeColumn)} FROM ${pg(t.table)} WHERE ${pg(t.keyColumn)} = $1 FOR UPDATE`,
+        pg: `SELECT ${pg(t.codeColumn)} FROM ${pg(t.table)} WHERE ${pg(t.keyColumn)} = $1 FOR NO KEY UPDATE`,
         my: `SELECT ${my(t.codeColumn)} FROM ${my(t.table)} WHERE ${my(t.keyColumn)} = ? FOR UPDATE`,
         lite: `SELECT ${pg(t.codeColumn)} FROM ${pg(t.table)} WHERE ${pg(t.keyColumn)} = ?`,
       }),
       ...sqlMatch('last', {
         pg: `SELECT MAX(${number.pg}) FROM ${pg(r.table)} WHERE ${pg(t.key)} = $1`,
-        my: `SELECT MAX(${number.my}) FROM ${my(r.table)} WHERE ${my(t.key)} = ?`,
+        my: `SELECT MAX(${number.my}) FROM ${my(r.table)} WHERE ${my(t.key)} = ? FOR UPDATE`,
         lite: `SELECT MAX(${number.lite}) FROM ${pg(r.table)} WHERE ${pg(t.key)} = ?`,
       }),
       '    let code: Option<Option<String>> = tx.query(lock).bind(tenant).scalar().await?;',
@@ -793,8 +802,15 @@ function issueReference(r: RustResource): string[] {
       `/// Issue the next ${r.resource} reference, \`${issue.prefix}-{year}-{number}\`. It locks the table first, which`,
       '/// serialises issuing until the transaction commits: `LOCK TABLE` on PostgreSQL, a locking read of',
       '/// every row on MySQL and MariaDB. The number is one more than the highest in the table,',
-      '/// soft-deleted rows included, and never resets with the year; the year is the year of issue.',
+      '/// soft-deleted rows included, and never resets with the year; the year is the UTC year of issue.',
       "async fn issue_reference(tx: &mut AnyTransaction<'_>) -> laravel::Result<String> {",
+      '    // The root transaction runs at READ COMMITTED on PostgreSQL whatever the server default, so the',
+      '    // highest number is read after the lock is granted rather than from an older snapshot (WIRE 8.6).',
+      '    if tx.driver() == Driver::Postgres && tx.level() == 1 {',
+      '        tx.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")',
+      '            .statement()',
+      '            .await?;',
+      '    }',
       '    if tx.driver() == Driver::Postgres {',
       `        let lock = ${JSON.stringify(`LOCK TABLE ${pg(r.table)} IN SHARE ROW EXCLUSIVE MODE`)};`,
       '        tx.query(lock).statement().await?;',

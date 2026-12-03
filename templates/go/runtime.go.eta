@@ -799,3 +799,59 @@ func Clip(text string, n int) string {
 
 	return strings.TrimSpace(string(runes[:n]))
 }
+
+// Invalid answers a validation failure as Laravel does, {"message", "errors"}
+// in that order (docs/WIRE.md section 8.5), with message the first error and
+// a count of the rest. Any other error is answered as web.Fail answers it.
+func Invalid(err error) *web.Response {
+	invalid, ok := errors.AsType[*web.InputError](err)
+	if !ok {
+		return web.Fail(err)
+	}
+	fields := NewObject()
+	for path, messages := range invalid.Fields.All() {
+		fields.Value(path, messages)
+	}
+
+	return Respond(http.StatusUnprocessableEntity, NewObject().Raw("message", String(invalid.Error())).Raw("errors", fields.Bytes()).Bytes())
+}
+
+// Boolean is Laravel's boolean rule: true, false, 0, 1, "0" and "1" pass,
+// and nothing else, "true" and "yes" included.
+var Boolean validation.Rule = booleanRule{}
+
+type booleanRule struct{}
+
+func (booleanRule) Validate(_ context.Context, f validation.Field) error {
+	if _, ok := boolOf(f.Value); ok {
+		return nil
+	}
+
+	return &validation.Failure{Rule: "boolean"}
+}
+
+// ToBool reads a value the Boolean rule passed.
+func ToBool(value any) bool {
+	b, _ := boolOf(value)
+
+	return b
+}
+
+func boolOf(value any) (bool, bool) {
+	switch v := value.(type) {
+	case bool:
+		return v, true
+	case float64:
+		return v == 1, v == 0 || v == 1
+	case int:
+		return v == 1, v == 0 || v == 1
+	case int64:
+		return v == 1, v == 0 || v == 1
+	case json.Number:
+		return v == "1", v == "0" || v == "1"
+	case string:
+		return v == "1", v == "0" || v == "1"
+	}
+
+	return false, false
+}

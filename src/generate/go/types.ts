@@ -116,9 +116,12 @@ export function goType(field: UdoField): GoType {
         model: 'bool',
         encode: runtime('Bool'),
         encodePtr: runtime('BoolPtr'),
-        form: 'bool',
+        // Laravel's boolean takes 0, 1, "0" and "1" as well as true and
+        // false, and nothing else; the Go binder takes more, so the input
+        // stays untyped and udogen.Boolean checks it.
+        form: 'any',
         typeRule: 'boolean',
-        toModel: same,
+        toModel: (e) => `udogen.ToBool(${e})`,
       };
     case 'date':
       return {

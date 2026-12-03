@@ -276,6 +276,7 @@ function fieldRules(f: GoField, r: GoResource, update: boolean): RuleSet {
   if (field.type === 'uuid') add('uuid', 'rule.UUID');
   if (field.type === 'time') add('date_format', 'rule.DateFormat("15:04:05").Message("The :attribute field must match the format H:i:s.")');
   if (field.type === 'json') add('array', 'udogen.Array');
+  if (field.type === 'boolean') add('boolean', 'udogen.Boolean');
 
   switch (field.format) {
     case 'email':
@@ -642,7 +643,7 @@ export function renderHandlers(r: GoResource): string {
     }
     L.push(`\tform, err := r.Validate[${names.store}]()`);
     L.push('\tif err != nil {');
-    L.push('\t\treturn web.Fail(err)');
+    L.push('\t\treturn udogen.Invalid(err)');
     L.push('\t}');
     L.push(`\tvar row ${M}`);
     L.push('\tif err := form.fill(r, &row); err != nil {');
@@ -666,7 +667,7 @@ export function renderHandlers(r: GoResource): string {
     L.push('\t}');
     L.push(`\tform, err := r.Validate[${names.update}]()`);
     L.push('\tif err != nil {');
-    L.push('\t\treturn web.Fail(err)');
+    L.push('\t\treturn udogen.Invalid(err)');
     L.push('\t}');
     L.push('\tvalues, err := form.values(r)');
     L.push('\tif err != nil {');

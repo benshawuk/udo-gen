@@ -1,0 +1,205 @@
+[
+  {
+    "label": "GET /api/projects/prj-2026-0001",
+    "resource": "Project",
+    "form": "model",
+    "loads": [
+      "company",
+      "owner",
+      "reviewer",
+      "tags"
+    ],
+    "json": {
+      "id": 7,
+      "reference": "prj-2026-0001",
+      "company_id": 2,
+      "owner_id": 1,
+      "reviewed_by": null,
+      "name": "Bridge survey",
+      "status": "live",
+      "starts_on": "2026-03-01",
+      "due_at": null,
+      "budget": "1200.50",
+      "settings": {
+        "layers": {
+          "empty": {}
+        }
+      },
+      "display_name": "Bridge survey (PRJ-2026-0001)",
+      "can_edit": true,
+      "next_review_on": "2026-04-01",
+      "watchers": [
+        {
+          "id": 1,
+          "name": "Ada Example",
+          "since_on": "2026-02-01"
+        },
+        {
+          "id": 3,
+          "name": "Grace Example",
+          "since_on": "2026-02-14"
+        }
+      ],
+      "created_at": "2026-01-02T03:04:05.000000Z",
+      "updated_at": "2026-01-02T03:04:05.000000Z",
+      "company": {
+        "id": 2,
+        "code": "acme",
+        "name": "Acme Ltd",
+        "founded_on": "1999-04-01",
+        "created_at": "2026-01-02T03:04:05.000000Z",
+        "updated_at": "2026-01-02T03:04:05.000000Z"
+      },
+      "owner": {
+        "id": 1,
+        "name": "Ada Example",
+        "email": "ada@example.test",
+        "email_verified_at": "2026-01-02T03:04:05.000000Z",
+        "last_seen_at": null,
+        "created_at": "2026-01-02T03:04:05.000000Z",
+        "updated_at": "2026-01-02T03:04:05.000000Z",
+        "avatar_url": null
+      },
+      "reviewer": null,
+      "tags": [
+        {
+          "id": 3,
+          "name": "survey",
+          "colour": "green",
+          "created_at": "2026-01-02T03:04:05.000000Z",
+          "updated_at": "2026-01-02T03:04:05.000000Z",
+          "pivot": {
+            "project_id": 7,
+            "tag_id": 3
+          }
+        },
+        {
+          "id": 4,
+          "name": "urgent",
+          "colour": null,
+          "created_at": "2026-01-02T03:04:05.000000Z",
+          "updated_at": "2026-01-02T03:04:05.000000Z",
+          "pivot": {
+            "project_id": 7,
+            "tag_id": 4
+          }
+        }
+      ]
+    }
+  },
+  {
+    "label": "POST /api/projects",
+    "resource": "Project",
+    "form": "model",
+    "json": {
+      "id": 8,
+      "reference": "prj-2026-0002",
+      "company_id": 2,
+      "owner_id": 1,
+      "reviewed_by": null,
+      "name": "Bridge survey",
+      "status": "live",
+      "starts_on": "2026-03-01",
+      "due_at": null,
+      "budget": "1200.50",
+      "settings": {
+        "layers": {
+          "empty": {}
+        }
+      },
+      "display_name": "Bridge survey (PRJ-2026-0001)",
+      "can_edit": true,
+      "next_review_on": null,
+      "watchers": [],
+      "created_at": "2026-01-02T03:04:05.000000Z",
+      "updated_at": "2026-01-02T03:04:05.000000Z"
+    }
+  },
+  {
+    "label": "GET /api/companies/acme",
+    "resource": "Company",
+    "form": "model",
+    "loads": [
+      "projects"
+    ],
+    "json": {
+      "id": 2,
+      "code": "acme",
+      "name": "Acme Ltd",
+      "founded_on": "1999-04-01",
+      "created_at": "2026-01-02T03:04:05.000000Z",
+      "updated_at": "2026-01-02T03:04:05.000000Z",
+      "projects": [
+        {
+          "id": 7,
+          "reference": "prj-2026-0001",
+          "company_id": 2,
+          "owner_id": 1,
+          "reviewed_by": null,
+          "name": "Bridge survey",
+          "status": "live",
+          "starts_on": "2026-03-01",
+          "due_at": null,
+          "budget": "1200.50",
+          "settings": {
+            "layers": {
+              "empty": {}
+            }
+          },
+          "internal_note": "Check the north span first.",
+          "created_at": "2026-01-02T03:04:05.000000Z",
+          "updated_at": "2026-01-02T03:04:05.000000Z",
+          "deleted_at": null,
+          "display_name": "Bridge survey (PRJ-2026-0001)"
+        }
+      ]
+    }
+  },
+  {
+    "label": "GET /api/user",
+    "resource": "User",
+    "form": "model",
+    "json": {
+      "id": 1,
+      "name": "Ada Example",
+      "email": "ada@example.test",
+      "email_verified_at": "2026-01-02T03:04:05.000000Z",
+      "avatar_url": null,
+      "is_admin": true,
+      "roles": [
+        "admin",
+        "editor"
+      ],
+      "plan": "team",
+      "created_at": "2026-01-02T03:04:05.000000Z",
+      "updated_at": "2026-01-02T03:04:05.000000Z"
+    }
+  },
+  {
+    "label": "a Project loaded by another resource",
+    "resource": "Project",
+    "form": "related",
+    "json": {
+      "id": 7,
+      "reference": "prj-2026-0001",
+      "company_id": 2,
+      "owner_id": 1,
+      "reviewed_by": null,
+      "name": "Bridge survey",
+      "status": "live",
+      "starts_on": "2026-03-01",
+      "due_at": null,
+      "budget": "1200.50",
+      "settings": {
+        "layers": {
+          "empty": {}
+        }
+      },
+      "internal_note": "Check the north span first.",
+      "created_at": "2026-01-02T03:04:05.000000Z",
+      "updated_at": "2026-01-02T03:04:05.000000Z",
+      "deleted_at": null,
+      "display_name": "Bridge survey (PRJ-2026-0001)"
+    }
+  }
+]

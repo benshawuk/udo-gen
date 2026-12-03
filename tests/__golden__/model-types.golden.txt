@@ -1,0 +1,819 @@
+===== lib/urpc/client.ts =====
+// URPC runtime - installed once by udo-gen (scaffold-once). You own this file.
+// Generated per-resource `*.urpc.ts` clients import ONLY from here, never your
+// HTTP client directly, so they stay portable. Wire configureUrpc() to your
+// app's transport (base URL, auth, CSRF) and unwrap its response envelope.
+import type { z } from 'zod';
+
+export interface UrpcTransport {
+  get<T>(url: string, params?: Record<string, unknown>): Promise<T>;
+  /** Return the complete Laravel paginator envelope, without unwrapping data. */
+  getPage?<T>(url: string, params?: Record<string, unknown>): Promise<T>;
+  post<T>(url: string, body: unknown): Promise<T>;
+  patch<T>(url: string, body: unknown): Promise<T>;
+  del<T>(url: string): Promise<T>;
+}
+
+function toQuery(params?: Record<string, unknown>): string {
+  if (!params) return '';
+  const usp = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null) usp.set(key, String(value));
+  }
+  const qs = usp.toString();
+  return qs ? `?${qs}` : '';
+}
+
+// Minimal fetch default so the generated clients work with zero wiring. Replace
+// via configureUrpc() to add a base URL, auth headers, CSRF, and to unwrap your
+// API's response envelope (e.g. Laravel's `{ data: ... }`).
+const JSON_HEADERS = { 'Content-Type': 'application/json', Accept: 'application/json' };
+let transport: UrpcTransport = {
+  async get<T>(url: string, params?: Record<string, unknown>): Promise<T> {
+    const res = await fetch(url + toQuery(params), { headers: JSON_HEADERS, credentials: 'include' });
+    return (await res.json()) as T;
+  },
+  async post<T>(url: string, body: unknown): Promise<T> {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      credentials: 'include',
+      body: JSON.stringify(body),
+    });
+    return (await res.json()) as T;
+  },
+  async patch<T>(url: string, body: unknown): Promise<T> {
+    const res = await fetch(url, {
+      method: 'PATCH',
+      headers: JSON_HEADERS,
+      credentials: 'include',
+      body: JSON.stringify(body),
+    });
+    return (await res.json()) as T;
+  },
+  async del<T>(url: string): Promise<T> {
+    const res = await fetch(url, { method: 'DELETE', headers: JSON_HEADERS, credentials: 'include' });
+    return (res.status === 204 ? undefined : await res.json()) as T;
+  },
+};
+
+/** Point URPC at your app's HTTP client (auth, CSRF, base URL, envelope unwrap). */
+export function configureUrpc(next: UrpcTransport): void {
+  transport = next;
+}
+
+export interface UrpcResourceConfig<Create, Update> {
+  endpoint: string;
+  queryKey: readonly string[];
+  createSchema?: z.ZodType<Create>;
+  updateSchema?: z.ZodType<Update>;
+}
+
+export interface UrpcResource<Shape, Create, Update> {
+  readonly endpoint: string;
+  readonly queryKey: readonly string[];
+  list(params?: Record<string, unknown>): Promise<Shape[]>;
+  listPage(params?: Record<string, unknown>): Promise<UrpcPage<Shape>>;
+  listAll(params?: Record<string, unknown>): Promise<Shape[]>;
+  get(id: number | string): Promise<Shape>;
+  create(input: Create): Promise<Shape>;
+  update(id: number | string, input: Update): Promise<Shape>;
+  remove(id: number | string): Promise<void>;
+}
+
+export interface UrpcPage<Shape> {
+  data: Shape[];
+  meta: { current_page: number; last_page: number; total: number; per_page: number };
+  links?: Record<string, unknown>;
+}
+
+function requirePage<Shape>(value: unknown): UrpcPage<Shape> {
+  if (!value || typeof value !== 'object') throw new Error('URPC expected a paginator response');
+  const page = value as Partial<UrpcPage<Shape>>;
+  const meta = page.meta;
+  if (!Array.isArray(page.data) || !meta || !Number.isInteger(meta.current_page) ||
+      !Number.isInteger(meta.last_page) || !Number.isInteger(meta.total) ||
+      !Number.isInteger(meta.per_page) || meta.current_page! < 1 ||
+      meta.last_page! < 1 || meta.current_page! > meta.last_page!) {
+    throw new Error('URPC expected Laravel pagination metadata; configure getPage to preserve the response envelope');
+  }
+  return page as UrpcPage<Shape>;
+}
+
+/**
+ * Build a typed CRUD client for one UDO resource. `create`/`update` validate
+ * their input against the UDO's Zod schemas before sending.
+ */
+export function defineResource<Shape, Create, Update>(
+  config: UrpcResourceConfig<Create, Update>,
+): UrpcResource<Shape, Create, Update> {
+  const { endpoint, queryKey, createSchema, updateSchema } = config;
+  return {
+    endpoint,
+    queryKey,
+    list: (params) => transport.get<Shape[]>(endpoint, params),
+    listPage: async (params) => requirePage<Shape>(await (transport.getPage ?? transport.get)<unknown>(endpoint, params)),
+    listAll: async (params) => {
+      const records: Shape[] = [];
+      let pageNumber = 1;
+      for (;;) {
+        const page = requirePage<Shape>(await (transport.getPage ?? transport.get)<unknown>(endpoint, { ...params, page: pageNumber }));
+        if (page.meta.current_page !== pageNumber) throw new Error(`URPC expected page ${pageNumber}, received ${page.meta.current_page}`);
+        records.push(...page.data);
+        if (pageNumber >= page.meta.last_page) return records;
+        pageNumber++;
+      }
+    },
+    get: (id) => transport.get<Shape>(`${endpoint}/${id}`),
+    create: (input) =>
+      transport.post<Shape>(endpoint, createSchema ? createSchema.parse(input) : input),
+    update: (id, input) =>
+      transport.patch<Shape>(`${endpoint}/${id}`, updateSchema ? updateSchema.parse(input) : input),
+    remove: (id) => transport.del<void>(`${endpoint}/${id}`),
+  };
+}
+
+===== udo/Company.ts =====
+// AUTO-GENERATED from the Company UDO by udo-gen.
+// DO NOT EDIT. Regenerate with `pnpm udo gen Company`.
+
+import { z } from 'zod';
+import type { DayString, InstantString } from './wire-types';
+import type { Related as ProjectRelated } from './Project';
+
+export type { DayString, InstantString } from './wire-types';
+
+/** Per-field metadata for use by runtime helpers. */
+export const fields = {
+  code: { type: 'string', required: true, unique: true, max: 20 },
+  name: { type: 'string', required: true, max: 200 },
+  founded_on: { type: 'date', nullable: true },
+} as const;
+
+/** Zod schema for create (POST). */
+export const createSchema = z.object({
+  code: z.string().min(1).max(20),
+  name: z.string().min(1).max(200),
+  founded_on: z.string().date().nullable().optional(),
+});
+
+/** Zod schema for update (PATCH/PUT). All fields optional; the route key is fixed once created. */
+export const updateSchema = createSchema.omit({ code: true }).partial();
+
+/** Type derived from createSchema. Use as the input type for new records. */
+export type Create = z.infer<typeof createSchema>;
+
+/** Type derived from updateSchema. */
+export type Update = z.infer<typeof updateSchema>;
+
+/** A Company as its API resource sends it (show, index rows, store, update), without relations. */
+export type Shape = {
+  id: number;
+  readonly code: string;
+  name: string;
+  founded_on: DayString | null;
+  created_at: InstantString;
+  updated_at: InstantString;
+};
+
+/**
+ * A Company inside another resource that loaded it (docs/WIRE.md 5.3): the row
+ * as Eloquent's toArray() writes it. Columns the resource leaves out are here;
+ * resource fields are not.
+ */
+export type Related = {
+  id: number;
+  readonly code: string;
+  name: string;
+  founded_on: DayString | null;
+  created_at: InstantString;
+  updated_at: InstantString;
+};
+
+/** Each relation a Company body can carry, under its key, as it arrives when loaded. */
+export type Relations = {
+  projects: ProjectRelated[];
+};
+
+/** A Company with whichever relations were loaded. */
+export type Model = Shape & Partial<Relations>;
+
+/** Checks a Shape at run time. Not strict: a key the type does not know passes. */
+export const readSchema = z.object({
+  id: z.number().int(),
+  code: z.string(),
+  name: z.string(),
+  founded_on: z.string().date().nullable(),
+  created_at: z.string().datetime({ offset: true }),
+  updated_at: z.string().datetime({ offset: true }),
+});
+
+/** Checks a Related at run time. Not strict. */
+export const relatedSchema = z.object({
+  id: z.number().int(),
+  code: z.string(),
+  name: z.string(),
+  founded_on: z.string().date().nullable(),
+  created_at: z.string().datetime({ offset: true }),
+  updated_at: z.string().datetime({ offset: true }),
+});
+
+/** API endpoint for this resource. */
+export const endpoint = '/api/companies' as const;
+
+/**
+ * The field a member URL carries instead of the numeric id:
+ * `${endpoint}/${row.code}`. An id there answers 404.
+ */
+export const routeKey = 'code' as const;
+
+/** TanStack Query key prefix. */
+export const queryKey = ['companies'] as const;
+
+/** Translation key namespace, e.g. labelKey + '.fields.title'. */
+export const labelKey = 'companies' as const;
+
+===== udo/Company.urpc.ts =====
+// AUTO-GENERATED from the Company UDO by udo-gen.
+// DO NOT EDIT. Regenerate with `udo gen Company`.
+
+import { defineResource, type UrpcResource } from '@/lib/urpc/client';
+import {
+  endpoint,
+  queryKey,
+  createSchema,
+  updateSchema,
+  type Shape,
+  type Create,
+  type Update,
+} from './Company';
+
+const client = defineResource<Shape, Create, Update>({
+  endpoint,
+  queryKey,
+  createSchema,
+  updateSchema,
+});
+
+/**
+ * Typed CRUD client for the Company resource. get, update and remove
+ * take the row's `code` (its route key), never its numeric id, which
+ * the API answers with 404: `company.get(row.code)`.
+ */
+export const company: Omit<UrpcResource<Shape, Create, Update>, 'get' | 'update' | 'remove'> & {
+  get(key: Shape['code']): Promise<Shape>;
+  update(key: Shape['code'], input: Update): Promise<Shape>;
+  remove(key: Shape['code']): Promise<void>;
+} = {
+  ...client,
+  get: (key) => client.get(encodeURIComponent(key)),
+  update: (key, input) => client.update(encodeURIComponent(key), input),
+  remove: (key) => client.remove(encodeURIComponent(key)),
+};
+
+===== udo/Note.ts =====
+// AUTO-GENERATED from the Note UDO by udo-gen.
+// DO NOT EDIT. Regenerate with `pnpm udo gen Note`.
+
+import { z } from 'zod';
+import type { InstantString } from './wire-types';
+import type { Related as ProjectRelated } from './Project';
+
+export type { DayString, InstantString } from './wire-types';
+
+/** Per-field metadata for use by runtime helpers. */
+export const fields = {
+  body: { type: 'text', required: true },
+  notable_type: { type: 'string', required: true, max: 120 },
+  notable_id: { type: 'unsignedBigInteger', required: true },
+  pinned: { type: 'boolean' },
+} as const;
+
+/** Zod schema for create (POST). */
+export const createSchema = z.object({
+  body: z.string().min(1),
+  notable_type: z.string().min(1).max(120),
+  notable_id: z.number().int().nonnegative(),
+  pinned: z.boolean().optional(),
+});
+
+/** Zod schema for update (PATCH/PUT). All fields optional. */
+export const updateSchema = createSchema.partial();
+
+/** Type derived from createSchema. Use as the input type for new records. */
+export type Create = z.infer<typeof createSchema>;
+
+/** Type derived from updateSchema. */
+export type Update = z.infer<typeof updateSchema>;
+
+/** A Note as its API resource sends it (show, index rows, store, update), without relations. */
+export type Shape = {
+  id: number;
+  body: string;
+  notable_type: string;
+  notable_id: number;
+  pinned: boolean;
+  created_at: InstantString;
+  updated_at: InstantString;
+};
+
+/**
+ * A Note inside another resource that loaded it (docs/WIRE.md 5.3): the row
+ * as Eloquent's toArray() writes it. Columns the resource leaves out are here;
+ * resource fields are not.
+ */
+export type Related = {
+  id: number;
+  body: string;
+  notable_type: string;
+  notable_id: number;
+  pinned: boolean;
+  created_at: InstantString;
+  updated_at: InstantString;
+};
+
+/** Each relation a Note body can carry, under its key, as it arrives when loaded. */
+export type Relations = {
+  notable: ProjectRelated | null;
+};
+
+/** A Note with whichever relations were loaded. */
+export type Model = Shape & Partial<Relations>;
+
+/** Checks a Shape at run time. Not strict: a key the type does not know passes. */
+export const readSchema = z.object({
+  id: z.number().int(),
+  body: z.string(),
+  notable_type: z.string(),
+  notable_id: z.number().int(),
+  pinned: z.boolean(),
+  created_at: z.string().datetime({ offset: true }),
+  updated_at: z.string().datetime({ offset: true }),
+});
+
+/** Checks a Related at run time. Not strict. */
+export const relatedSchema = z.object({
+  id: z.number().int(),
+  body: z.string(),
+  notable_type: z.string(),
+  notable_id: z.number().int(),
+  pinned: z.boolean(),
+  created_at: z.string().datetime({ offset: true }),
+  updated_at: z.string().datetime({ offset: true }),
+});
+
+/** API endpoint for this resource. */
+export const endpoint = '/api/notes' as const;
+
+/** TanStack Query key prefix. */
+export const queryKey = ['notes'] as const;
+
+/** Translation key namespace, e.g. labelKey + '.fields.title'. */
+export const labelKey = 'notes' as const;
+
+===== udo/Note.urpc.ts =====
+// AUTO-GENERATED from the Note UDO by udo-gen.
+// DO NOT EDIT. Regenerate with `udo gen Note`.
+
+import { defineResource } from '@/lib/urpc/client';
+import {
+  endpoint,
+  queryKey,
+  createSchema,
+  updateSchema,
+  type Shape,
+  type Create,
+  type Update,
+} from './Note';
+
+/** Typed CRUD client for the Note resource. */
+export const note = defineResource<Shape, Create, Update>({
+  endpoint,
+  queryKey,
+  createSchema,
+  updateSchema,
+});
+
+===== udo/Project.ts =====
+// AUTO-GENERATED from the Project UDO by udo-gen.
+// DO NOT EDIT. Regenerate with `pnpm udo gen Project`.
+
+import { z } from 'zod';
+import type { DayString, InstantString } from './wire-types';
+import type { Related as CompanyRelated } from './Company';
+import type { Related as NoteRelated } from './Note';
+import type { Related as TagRelated } from './Tag';
+import type { Related as UserRelated } from './User';
+
+export type { DayString, InstantString } from './wire-types';
+
+/** Per-field metadata for use by runtime helpers. */
+export const fields = {
+  company_id: { type: 'foreignId', required: true },
+  owner_id: { type: 'foreignId', required: true },
+  reviewed_by: { type: 'foreignId', nullable: true },
+  name: { type: 'string', required: true, max: 200 },
+  status: { type: 'string', required: true, values: ['draft', 'live', 'closed'] as const },
+  starts_on: { type: 'date', required: true },
+  due_at: { type: 'dateTime', nullable: true },
+  budget: { type: 'decimal', nullable: true },
+  settings: { type: 'json', nullable: true },
+  access_token: { type: 'string', length: 64 },
+  internal_note: { type: 'text', nullable: true },
+} as const;
+
+/** Zod schema for create (POST). */
+export const createSchema = z.object({
+  company_id: z.number().int().nonnegative(),
+  owner_id: z.number().int().nonnegative(),
+  reviewed_by: z.number().int().nonnegative().nullable().optional(),
+  name: z.string().min(1).max(200),
+  status: z.enum(['draft', 'live', 'closed']),
+  starts_on: z.string().date(),
+  due_at: z.string().datetime({ offset: true }).nullable().optional(),
+  budget: z.string().regex(/^-?\d+(\.\d+)?$/, 'Must be a decimal').nullable().optional(),
+  settings: z.unknown().nullable().optional(),
+  access_token: z.string().length(64).optional(),
+  internal_note: z.string().nullable().optional(),
+});
+
+/** Zod schema for update (PATCH/PUT). All fields optional. */
+export const updateSchema = createSchema.partial();
+
+/** Type derived from createSchema. Use as the input type for new records. */
+export type Create = z.infer<typeof createSchema>;
+
+/** Type derived from updateSchema. */
+export type Update = z.infer<typeof updateSchema>;
+
+/** A Project as its API resource sends it (show, index rows, store, update), without relations. */
+export type Shape = {
+  id: number;
+  readonly reference: string;
+  company_id: number;
+  owner_id: number;
+  reviewed_by: number | null;
+  name: string;
+  status: 'draft' | 'live' | 'closed';
+  starts_on: DayString;
+  due_at: InstantString | null;
+  budget: string | null;
+  settings: unknown;
+  display_name: string;
+  can_edit: boolean;
+  next_review_on: DayString | null;
+  watchers: { id: number; name: string; since_on: DayString }[];
+  created_at: InstantString;
+  updated_at: InstantString;
+};
+
+/**
+ * A Project inside another resource that loaded it (docs/WIRE.md 5.3): the row
+ * as Eloquent's toArray() writes it. Columns the resource leaves out are here;
+ * resource fields are not.
+ */
+export type Related = {
+  id: number;
+  readonly reference: string;
+  company_id: number;
+  owner_id: number;
+  reviewed_by: number | null;
+  name: string;
+  status: 'draft' | 'live' | 'closed';
+  starts_on: DayString;
+  due_at: InstantString | null;
+  budget: string | null;
+  settings: unknown;
+  internal_note: string | null;
+  created_at: InstantString;
+  updated_at: InstantString;
+  deleted_at: InstantString | null;
+  display_name: string;
+};
+
+/** Each relation a Project body can carry, under its key, as it arrives when loaded. */
+export type Relations = {
+  company: CompanyRelated | null;
+  owner: UserRelated | null;
+  reviewer: UserRelated | null;
+  tags: (TagRelated & { pivot: { project_id: number; tag_id: number } })[];
+  notes: NoteRelated[];
+};
+
+/** A Project with whichever relations were loaded. */
+export type Model = Shape & Partial<Relations>;
+
+/** Checks a Shape at run time. Not strict: a key the type does not know passes. */
+export const readSchema = z.object({
+  id: z.number().int(),
+  reference: z.string(),
+  company_id: z.number().int(),
+  owner_id: z.number().int(),
+  reviewed_by: z.number().int().nullable(),
+  name: z.string(),
+  status: z.enum(['draft', 'live', 'closed']),
+  starts_on: z.string().date(),
+  due_at: z.string().datetime({ offset: true }).nullable(),
+  budget: z.string().regex(/^-?\d+(\.\d+)?$/, 'Must be a decimal').nullable(),
+  settings: z.unknown(),
+  display_name: z.string(),
+  can_edit: z.boolean(),
+  next_review_on: z.string().date().nullable(),
+  watchers: z.array(z.object({ id: z.number().int(), name: z.string(), since_on: z.string().date() })),
+  created_at: z.string().datetime({ offset: true }),
+  updated_at: z.string().datetime({ offset: true }),
+});
+
+/** Checks a Related at run time. Not strict. */
+export const relatedSchema = z.object({
+  id: z.number().int(),
+  reference: z.string(),
+  company_id: z.number().int(),
+  owner_id: z.number().int(),
+  reviewed_by: z.number().int().nullable(),
+  name: z.string(),
+  status: z.enum(['draft', 'live', 'closed']),
+  starts_on: z.string().date(),
+  due_at: z.string().datetime({ offset: true }).nullable(),
+  budget: z.string().regex(/^-?\d+(\.\d+)?$/, 'Must be a decimal').nullable(),
+  settings: z.unknown(),
+  internal_note: z.string().nullable(),
+  created_at: z.string().datetime({ offset: true }),
+  updated_at: z.string().datetime({ offset: true }),
+  deleted_at: z.string().datetime({ offset: true }).nullable(),
+  display_name: z.string(),
+});
+
+/** API endpoint for this resource. */
+export const endpoint = '/api/projects' as const;
+
+/**
+ * The field a member URL carries instead of the numeric id:
+ * `${endpoint}/${row.reference}`. An id there answers 404.
+ */
+export const routeKey = 'reference' as const;
+
+/**
+ * A reference as people read and print it: the same characters uppercased,
+ * so `scc-2026-0042` shows as `SCC-2026-0042`. URLs keep the lowercase form.
+ */
+export function displayReference(reference: string): string {
+  return reference.toUpperCase();
+}
+
+/** TanStack Query key prefix. */
+export const queryKey = ['projects'] as const;
+
+/** Translation key namespace, e.g. labelKey + '.fields.title'. */
+export const labelKey = 'projects' as const;
+
+===== udo/Project.urpc.ts =====
+// AUTO-GENERATED from the Project UDO by udo-gen.
+// DO NOT EDIT. Regenerate with `udo gen Project`.
+
+import { defineResource, type UrpcResource } from '@/lib/urpc/client';
+import {
+  endpoint,
+  queryKey,
+  createSchema,
+  updateSchema,
+  type Shape,
+  type Create,
+  type Update,
+} from './Project';
+
+const client = defineResource<Shape, Create, Update>({
+  endpoint,
+  queryKey,
+  createSchema,
+  updateSchema,
+});
+
+/**
+ * Typed CRUD client for the Project resource. get, update and remove
+ * take the row's `reference` (its route key), never its numeric id, which
+ * the API answers with 404: `project.get(row.reference)`.
+ */
+export const project: Omit<UrpcResource<Shape, Create, Update>, 'get' | 'update' | 'remove'> & {
+  get(key: Shape['reference']): Promise<Shape>;
+  update(key: Shape['reference'], input: Update): Promise<Shape>;
+  remove(key: Shape['reference']): Promise<void>;
+} = {
+  ...client,
+  get: (key) => client.get(encodeURIComponent(key)),
+  update: (key, input) => client.update(encodeURIComponent(key), input),
+  remove: (key) => client.remove(encodeURIComponent(key)),
+};
+
+===== udo/Tag.ts =====
+// AUTO-GENERATED from the Tag UDO by udo-gen.
+// DO NOT EDIT. Regenerate with `pnpm udo gen Tag`.
+
+import { z } from 'zod';
+import type { InstantString } from './wire-types';
+import type { Related as ProjectRelated } from './Project';
+
+export type { DayString, InstantString } from './wire-types';
+
+/** Per-field metadata for use by runtime helpers. */
+export const fields = {
+  name: { type: 'string', required: true, unique: true, max: 50 },
+  colour: { type: 'string', nullable: true, values: ['red', 'green', 'blue'] as const },
+} as const;
+
+/** Zod schema for create (POST). */
+export const createSchema = z.object({
+  name: z.string().min(1).max(50),
+  colour: z.enum(['red', 'green', 'blue']).nullable().optional(),
+});
+
+/** Zod schema for update (PATCH/PUT). All fields optional. */
+export const updateSchema = createSchema.partial();
+
+/** Type derived from createSchema. Use as the input type for new records. */
+export type Create = z.infer<typeof createSchema>;
+
+/** Type derived from updateSchema. */
+export type Update = z.infer<typeof updateSchema>;
+
+/** A Tag as its API resource sends it (show, index rows, store, update), without relations. */
+export type Shape = {
+  id: number;
+  name: string;
+  colour: 'red' | 'green' | 'blue' | null;
+  created_at: InstantString;
+  updated_at: InstantString;
+};
+
+/**
+ * A Tag inside another resource that loaded it (docs/WIRE.md 5.3): the row
+ * as Eloquent's toArray() writes it. Columns the resource leaves out are here;
+ * resource fields are not.
+ */
+export type Related = {
+  id: number;
+  name: string;
+  colour: 'red' | 'green' | 'blue' | null;
+  created_at: InstantString;
+  updated_at: InstantString;
+};
+
+/** Each relation a Tag body can carry, under its key, as it arrives when loaded. */
+export type Relations = {
+  projects: (ProjectRelated & { pivot: { tag_id: number; project_id: number } })[];
+};
+
+/** A Tag with whichever relations were loaded. */
+export type Model = Shape & Partial<Relations>;
+
+/** Checks a Shape at run time. Not strict: a key the type does not know passes. */
+export const readSchema = z.object({
+  id: z.number().int(),
+  name: z.string(),
+  colour: z.enum(['red', 'green', 'blue']).nullable(),
+  created_at: z.string().datetime({ offset: true }),
+  updated_at: z.string().datetime({ offset: true }),
+});
+
+/** Checks a Related at run time. Not strict. */
+export const relatedSchema = z.object({
+  id: z.number().int(),
+  name: z.string(),
+  colour: z.enum(['red', 'green', 'blue']).nullable(),
+  created_at: z.string().datetime({ offset: true }),
+  updated_at: z.string().datetime({ offset: true }),
+});
+
+/** API endpoint for this resource. */
+export const endpoint = '/api/tags' as const;
+
+/** TanStack Query key prefix. */
+export const queryKey = ['tags'] as const;
+
+/** Translation key namespace, e.g. labelKey + '.fields.title'. */
+export const labelKey = 'tags' as const;
+
+===== udo/Tag.urpc.ts =====
+// AUTO-GENERATED from the Tag UDO by udo-gen.
+// DO NOT EDIT. Regenerate with `udo gen Tag`.
+
+import { defineResource } from '@/lib/urpc/client';
+import {
+  endpoint,
+  queryKey,
+  createSchema,
+  updateSchema,
+  type Shape,
+  type Create,
+  type Update,
+} from './Tag';
+
+/** Typed CRUD client for the Tag resource. */
+export const tag = defineResource<Shape, Create, Update>({
+  endpoint,
+  queryKey,
+  createSchema,
+  updateSchema,
+});
+
+===== udo/User.ts =====
+// AUTO-GENERATED from the User type-only description by udo-gen.
+// DO NOT EDIT. Types only: the app's own code serves a User; udo-gen writes nothing else for it.
+
+import type { InstantString } from './wire-types';
+
+export type { DayString, InstantString } from './wire-types';
+
+/** A User as the app's own resource sends it, as the description declares. */
+export type Shape = {
+  id: number;
+  name: string;
+  email: string | null;
+  email_verified_at: InstantString | null;
+  avatar_url: string | null;
+  is_admin: boolean;
+  roles: string[];
+  plan: 'free' | 'team' | null;
+  created_at: InstantString;
+  updated_at: InstantString;
+};
+
+/** A User inside another resource that loaded it: the row as toArray() writes it. */
+export type Related = {
+  id: number;
+  name: string;
+  email: string | null;
+  email_verified_at: InstantString | null;
+  last_seen_at: InstantString | null;
+  created_at: InstantString;
+  updated_at: InstantString;
+  avatar_url: string | null;
+};
+
+/** User declares no relations. */
+export type Relations = Record<never, never>;
+
+/** A User with whichever relations were loaded. */
+export type Model = Shape & Partial<Relations>;
+
+===== udo/index.ts =====
+// AUTO-GENERATED manifest of all UDO modules in this directory.
+// DO NOT EDIT. Refreshed on every `udo gen` run.
+
+export * as Company from './Company';
+export * as Note from './Note';
+export * as Project from './Project';
+export * as Tag from './Tag';
+
+===== udo/model-types.ts =====
+// AUTO-GENERATED by udo-gen: the model types of every module in this directory.
+// DO NOT EDIT. Refreshed on every `udo gen`; `udo check` fails when it is stale.
+// Types only: every line is erased at compile time.
+
+export type { DayString, InstantString, Loaded } from './wire-types';
+
+export type { Model as Company, Related as CompanyRelated, Relations as CompanyRelations } from './Company';
+export type { Model as Note, Related as NoteRelated, Relations as NoteRelations } from './Note';
+export type { Model as Project, Related as ProjectRelated, Relations as ProjectRelations } from './Project';
+export type { Model as Tag, Related as TagRelated, Relations as TagRelations } from './Tag';
+export type { Model as User, Related as UserRelated, Relations as UserRelations } from './User';
+
+===== udo/urpc.ts =====
+// AUTO-GENERATED URPC client manifest. DO NOT EDIT.
+// Refreshed on every `udo gen` run.
+
+import { company } from './Company.urpc';
+import { note } from './Note.urpc';
+import { project } from './Project.urpc';
+import { tag } from './Tag.urpc';
+
+export const urpc = {
+  company,
+  note,
+  project,
+  tag,
+} as const;
+
+===== udo/wire-types.ts =====
+// AUTO-GENERATED by udo-gen. DO NOT EDIT.
+// The wire types every module in this directory shares (docs/WIRE.md section 6).
+
+/** A day-only value: `YYYY-MM-DD`, never an instant (WIRE 6.2). */
+export type DayString = `${number}-${number}-${number}`;
+
+/** An instant, in UTC: `2026-03-01T09:30:00.000000Z` (WIRE 6.3). */
+export type InstantString = `${number}-${number}-${number}T${string}`;
+
+/** T with the relations K present, because they were loaded: `Loaded<Project, 'tags'>`. */
+export type Loaded<T, K extends keyof T> = Omit<T, K> & { [P in K]-?: Exclude<T[P], undefined> };
+
+/**
+ * T with every key that may be null made optional and non-null instead: the
+ * laravel-typegen convention, used by `frontend.modelTypes.nullable: "optional"`.
+ * Shallow: related objects keep their truthful types.
+ */
+export type NullAsOptional<T> = {
+  [K in keyof T as null extends T[K] ? never : K]: T[K];
+} & {
+  [K in keyof T as null extends T[K] ? K : never]?: Exclude<T[K], null>;
+};

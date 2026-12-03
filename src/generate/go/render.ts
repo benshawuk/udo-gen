@@ -40,8 +40,11 @@ export function renderModel(r: GoResource): string {
   }
   if (r.timestamps) {
     imports.add('time');
-    rows.push({ name: 'CreatedAt', type: 'time.Time', tag: 'json:"created_at" db:"created_at"' });
-    rows.push({ name: 'UpdatedAt', type: 'time.Time', tag: 'json:"updated_at" db:"updated_at"' });
+    // Nullable, as Timestamps() makes the columns: a row inserted raw, by a
+    // seeder or by a PHP app sharing the database may hold NULL, which PHP
+    // serialises as null. Laravel Go stamps pointer timestamps as well.
+    rows.push({ name: 'CreatedAt', type: '*time.Time', tag: 'json:"created_at" db:"created_at"' });
+    rows.push({ name: 'UpdatedAt', type: '*time.Time', tag: 'json:"updated_at" db:"updated_at"' });
   }
   if (r.softDeletes) {
     imports.add('time');
@@ -71,7 +74,10 @@ export function renderModel(r: GoResource): string {
   lines.push('}');
   lines.push('');
   lines.push(`// TableName is the table ${r.resource} rows live in.`);
-  lines.push(`func (${r.resource}) TableName() string { return ${goString(r.table)} }`);
+  // Never a one-line body: gofmt splits one past 100 characters.
+  lines.push(`func (${r.resource}) TableName() string {`);
+  lines.push(`\treturn ${goString(r.table)}`);
+  lines.push('}');
   lines.push('');
   lines.push(`// MarshalJSON encodes a ${r.resource} as Eloquent's toArray() does, which is how`);
   lines.push('// it appears when another resource loads it as a relation (docs/WIRE.md');
@@ -85,8 +91,8 @@ export function renderModel(r: GoResource): string {
     lines.push(`\to.Raw(${goString(f.name)}, ${encodeField(f, 'm', true)})`);
   }
   if (r.timestamps) {
-    lines.push('\to.Raw("created_at", udogen.Instant(m.CreatedAt))');
-    lines.push('\to.Raw("updated_at", udogen.Instant(m.UpdatedAt))');
+    lines.push('\to.Raw("created_at", udogen.InstantPtr(m.CreatedAt))');
+    lines.push('\to.Raw("updated_at", udogen.InstantPtr(m.UpdatedAt))');
   }
   if (r.softDeletes) lines.push('\to.Raw("deleted_at", udogen.InstantPtr(m.DeletedAt))');
   for (const a of r.appends) lines.push(`\to.Value(${goString(a.name)}, m.${a.go}())`);
@@ -146,8 +152,8 @@ export function renderResource(r: GoResource): string {
   }
   for (const a of r.appends) lines.push(`\to.Value(${goString(a.name)}, m.${a.go}())`);
   if (r.timestamps) {
-    lines.push('\to.Raw("created_at", udogen.Instant(m.CreatedAt))');
-    lines.push('\to.Raw("updated_at", udogen.Instant(m.UpdatedAt))');
+    lines.push('\to.Raw("created_at", udogen.InstantPtr(m.CreatedAt))');
+    lines.push('\to.Raw("updated_at", udogen.InstantPtr(m.UpdatedAt))');
   }
   if (r.eagerLoad.length > 0) {
     lines.push('\tif relations {');
@@ -341,6 +347,11 @@ function fieldRules(f: GoField, r: GoResource, update: boolean): RuleSet {
   if (ownUnique && !skip.has('unique')) {
     if (update) set.usesID = true;
     add('unique', `rule.Unique(${goString(r.table)}, ${goString(f.name)})${update ? '.Ignore(id)' : ''}`);
+  }
+  // A database lookup on a uuid column runs only once the uuid rule has
+  // passed: PostgreSQL's uuid type refuses any other text with an error.
+  if (field.type === 'uuid' || field.format === 'uuid') {
+    set.rules = set.rules.map((rl) => (/^rule\.(Unique|Exists)\(/.test(rl) ? `udogen.WhenUUID(${rl})` : rl));
   }
   return set;
 }

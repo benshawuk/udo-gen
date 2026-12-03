@@ -729,6 +729,23 @@ func (e existsInTenant) Validate(ctx context.Context, f validation.Field) error 
 	return nil
 }
 
+var uuidText = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
+// WhenUUID runs rule, a database lookup on a uuid column, only for a value
+// the uuid rule passes. PostgreSQL's uuid type answers any other text with an
+// error, and the uuid rule has already reported the field.
+func WhenUUID(rule validation.Rule) validation.Rule { return whenUUID{rule: rule} }
+
+type whenUUID struct{ rule validation.Rule }
+
+func (w whenUUID) Validate(ctx context.Context, f validation.Field) error {
+	if text, ok := f.Value.(string); !ok || !uuidText.MatchString(text) {
+		return nil
+	}
+
+	return w.rule.Validate(ctx, f)
+}
+
 var columns sync.Map
 
 func hasColumn(ctx context.Context, table, column string) (bool, error) {

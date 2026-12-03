@@ -7,3 +7,6 @@ dist
 coverage
 .vitest-cache
 .pnpm-store
+
+# Rust build output (rudo crate)
+rust/target/

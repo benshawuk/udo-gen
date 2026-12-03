@@ -28,6 +28,8 @@
     "schema/",
     "templates/",
     "php/",
+    "go/",
+    "rust/",
     "bin/",
     "README.md",
     "LICENSE"

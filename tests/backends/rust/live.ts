@@ -146,7 +146,7 @@ const mariadbPassword = () => readFileSync(passwordFile, 'utf8').trim();
 
 function databaseUrl(driver: Driver, database: string): string {
   return driver === 'postgres'
-    ? `postgres://benshaw@127.0.0.1/${database}`
+    ? `postgres://${process.env.USER ?? 'benshaw'}@127.0.0.1/${database}`
     : `mariadb://udo_verify:${encodeURIComponent(mariadbPassword())}@127.0.0.1:3306/${database}`;
 }
 

@@ -791,6 +791,38 @@ func Many[T any](items []T) []byte {
 	return List(encoded)
 }
 
+// Each encodes a list resource field, [] when it holds nothing, each item
+// by enc (docs/WIRE.md section 5.2).
+func Each[T any](items []T, enc func(T) []byte) []byte {
+	encoded := make([][]byte, len(items))
+	for i, item := range items {
+		encoded[i] = enc(item)
+	}
+
+	return List(encoded)
+}
+
+// EachOrNull encodes a nullable list resource field: null for a nil slice,
+// otherwise as Each does.
+func EachOrNull[T any](items []T, enc func(T) []byte) []byte {
+	if items == nil {
+		return Null()
+	}
+
+	return Each(items, enc)
+}
+
+// Any encodes a json resource field with encoding/json, null when it has no
+// JSON form.
+func Any(v any) []byte {
+	encoded, err := json.Marshal(v)
+	if err != nil {
+		return Null()
+	}
+
+	return encoded
+}
+
 // One encodes a loaded to-one relation, null when there is no related row.
 func One[T any](item *T) []byte {
 	if item == nil {

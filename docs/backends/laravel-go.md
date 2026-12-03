@@ -55,6 +55,8 @@ generated code from that file:
   (exported `Index`, `Show`, ... calling `udoIndex`, ...) still builds, but
   its functions are no longer routed; `udo gen` warns, naming them, until
   they are moved into `Override` or deleted;
+- a resource field's value comes from a hook in `handlers/{pkg}/fields.go`
+  (see "Resource fields" below);
 - `udogen/hooks/hooks.go` connects the API to the application: who is signed
   in, which tenant is current, how an API client authenticates.
 
@@ -78,6 +80,7 @@ its underscores removed (`projects`, `orderitems`).
 | `go-factory` | `database/factories/{model}_udo.go` | regenerate; `factory: false` opts out | `factory` |
 | `go-handlers` | `handlers/{pkg}/{pkg}_udo.go` | regenerate; `controller: "custom"` opts out and removes a stale one (`DELETE`) unless `{pkg}.go` still uses it | `controller-base` |
 | `go-handlers-extension` | `handlers/{pkg}/{pkg}.go` | scaffold-once; `controller: "custom"` opts out | `controller-extension` |
+| `go-fields` | `handlers/{pkg}/fields.go` | scaffold-once, only with `resourceFields`; `transformer: "custom"` opts out; warns with the hooks to add | `{R}Resource` over `{R}ResourceBase` |
 | `go-routes` | `routes/api.go` | idempotent sentinel-delimited patch (finalize) | `routes` |
 | `go-migration-change` | `database/migrations/{ts}_{change}.go`, plus `migrations.go` | written by `udo migrate` | `migration-alter` |
 
@@ -88,7 +91,74 @@ the rule.
 
 Opting out of `go-forms` or `go-resource` means writing the same names by
 hand in the handler package: `Store{R}`/`Update{R}` with `Rules`, `fill` and
-`values`, and `{model}Resource(m *models.{R}, relations bool) []byte`.
+`values`, and `{model}Resource(m *models.{R}, relations bool) []byte`. A
+custom resource keeps that signature even when the UDO declares
+`resourceFields`: they then only describe what it must send.
+
+A type-only description (`typeOnly: true`) writes no Go at all: the app owns
+that model, its table and its endpoints. A relation to it is declared once
+`models/` holds a struct of that name, as for any model udo gen did not
+write, and its related form is whatever that model encodes (give it a
+`MarshalJSON` that writes the columns, then the appended values).
+
+### Resource fields
+
+A UDO's `resourceFields` are values the API resource sends that are neither
+columns nor appended values (`can_edit`, `watchers`). With any, the
+generated resource takes the request and can fail:
+
+```go
+func projectResource(r *web.Request, m *models.Project, relations bool) ([]byte, error)
+```
+
+It writes them after the appended values and before the timestamps, each
+from a hook the developer writes in `handlers/{pkg}/fields.go`, which udo gen
+scaffolds once with a stub per field:
+
+```go
+func fieldCanEdit(r *web.Request, m *models.Project) (bool, error) {
+	var value bool
+
+	return value, errors.New("udo: Project.can_edit is not written yet")
+}
+```
+
+A hook's error fails the request as any server error does (500, JSON
+`message`), so an unwritten stub cannot pass for a value. The resource calls
+each hook by name, so a field the UDO gains after the scaffold is a compile
+error (`undefined: fieldNextReviewOn`), and `udo gen` prints the stub to add;
+a hook whose field was removed is named as no longer called. Without
+resource fields the resource keeps its old signature, so no hand-written
+caller breaks.
+
+| Value | Go type |
+| --- | --- |
+| `boolean` | `bool` |
+| integer types | `int64` |
+| `float`, `double` | `float64` |
+| string types, `uuid`, `time`, `binary`, `decimal` (its text), an enum of strings | `string` |
+| `date` | `date.Date`: a civil day, encoded bare (`2026-04-01`) |
+| `dateTime`, `timestamp` | `time.Time`, encoded as a WIRE instant |
+| `json` | `any`, through `encoding/json` |
+| `list` of V | `[]V`, `[]` when empty; nullable: a nil slice is `null` |
+| `object` | a struct `{model}{Field}` in `resource_udo.go` (`projectWatchers`), whose `MarshalJSON` writes the declared keys in order; a nested object is `{model}{Field}{Key}` |
+
+A nullable scalar or object is a pointer. A `date` is a `date.Date` rather
+than the spec's `time.Time`: a day-only value must never pass through an
+instant, which a time zone can move to the day before.
+
+### `inResource` and `belongsTo`
+
+A field or append with `inResource: false` is left out of
+`{model}Resource` and kept in the model's `MarshalJSON`, the related form a
+loaded relation is written in. When some appends are left out, the model
+gains `UdoResourceAppends`, which the resource calls instead of
+`UdoAppends`.
+
+A `foreignId` with `belongsTo: "reviewer"` declares its relation under that
+name (`Reviewer *User` with `belongs_to,foreign_key=reviewed_by`), keyed
+`reviewer` in the resource and loaded by `eagerLoad: ["reviewer"]`;
+`belongsTo: false` declares none.
 
 ### The runtime (`udogen`)
 
@@ -463,6 +533,10 @@ All verified live on PostgreSQL 17 and MariaDB 11.8.2 unless marked unit.
 | WIRE-29 | passed | `route key: a numeric id answers 404`, `route key: update by numeric id answers 404`, `route key: another tenant's reference answers 404`, `route key: a soft-deleted reference answers 404`, `issued prefix: a numeric id answers 404` |
 | WIRE-30 | passed | `route key: store issues the next reference`, `issued prefix: store numbers across the table`, `route key: update ignores a sent reference` |
 | WIRE-31 | passed | 8 parallel stores for one tenant and 8 for the table-locked `Invoice`, on PostgreSQL and MariaDB, issue unique, consecutive numbers |
+| WIRE-32 | passed | model-types contract: `can_edit`, `next_review_on` (a bare day or `null`) and `watchers` (objects with a bare `since_on`) after `display_name`, before `created_at`, on show, every index row and store |
+| WIRE-33 | passed | model-types contract: `internal_note` absent from every `Project` resource body and present in the related `Project` under `GET /api/companies/acme`; `last_seen_at` likewise for the type-only `User` |
+| WIRE-34 | passed | model-types contract: a related `Project` carries `deleted_at` and ends with `display_name`; a related `User` carries `avatar_url` and no `is_admin` |
+| WIRE-35 | passed | model-types contract: `reviewer` (`belongsTo` on `reviewed_by`) loads under its name, `null` and set |
 | WIRE-27 | passed | `tests/backends/go/urpc-smoke.ts`: the generated `Project.urpc.ts`, with only `configureUrpc` (base URL, `data` unwrapped), completes `list`, `listPage`, `listAll`, `get`, `create`, `update` and `remove` against the served app, and every body has `DayString`, `InstantString` and decimal-string values |
 
 ## Tests
@@ -488,3 +562,15 @@ All verified live on PostgreSQL 17 and MariaDB 11.8.2 unless marked unit.
   they relate to, dependants first and then in dependency order, building
   after every step and checking the warnings, then changes `writes` and adds
   an append and builds again.
+- `tests/backends/go/model-types.test.ts` (`UDO_LIVE_GO=1`): the model-types
+  contract (docs/specs/model-types.md section 11). It generates the
+  `tests/fixtures/model-types` corpus on the skeleton with the app's own
+  `User` model, table column and `GET /api/user` endpoint, builds with the
+  scaffolded hooks, writes the hooks, the append and the endpoint
+  (`tests/backends/go/harness/model-types/`), then on PostgreSQL
+  (`udo_go_mt_pg_*`) and MariaDB (`udo_go_mt_my_*`) migrates, seeds two
+  users, a company, two tags and two projects, serves the app and checks
+  every body (project show and index with their relations, store, the
+  company with its projects, the user, and the related users, companies and
+  projects inside them) with `checkBodies` against the generated frontend
+  types, in Zod and TypeScript, and checks that a wrong body fails.

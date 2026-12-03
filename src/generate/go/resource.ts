@@ -1,6 +1,7 @@
 import type { ProjectConfig } from '../../config.js';
 import type { PrimitiveType, UdoDocument, UdoField } from '../../types.js';
 import {
+  inResourceForm,
   ownedByColumn,
   referenceIssue,
   routeKeyColumn,
@@ -11,7 +12,7 @@ import {
 } from '../../utils/doc.js';
 import { deriveBelongsTo, pascalToSnake, snakeToCamel, snakeToPascal, singularize } from '../../utils/naming.js';
 import { goName, goNameFromCamel, goSnake, handlerPackage, modelFile, routeParam, routePath, tableOf, type ModelInfo } from './names.js';
-import { goType, modelPointer, STRING_TYPES, type GoType } from './types.js';
+import { goType, goValue, modelPointer, STRING_TYPES, type GoType, type GoValueStruct } from './types.js';
 
 /**
  * Everything the laravel-go artifacts need to know about one UDO, worked out
@@ -28,6 +29,8 @@ export interface GoField {
   /** The model field's Go type, with its pointer. */
   modelType: string;
   hidden: boolean;
+  /** The API resource sends it: not hidden and not `inResource: false` (WIRE 5.2). */
+  inResource: boolean;
   serverManaged: boolean;
   /** The UDO cast udo gen applies itself: hashed on write, or encrypted at rest. */
   cast: 'hashed' | 'encrypted' | null;
@@ -64,6 +67,24 @@ export interface GoAppend {
   name: string;
   go: string;
   returnType: string;
+  /** The API resource sends it; false keeps it to the related form only. */
+  inResource: boolean;
+}
+
+/**
+ * A resource field (docs/specs/model-types.md 5.4): a value the resource
+ * sends that the model does not have, from a hook the developer writes in
+ * {pkg}/fields.go.
+ */
+export interface GoResourceField {
+  name: string;
+  /** The hook: `fieldCanEdit`. */
+  hook: string;
+  /** The hook's value type. */
+  type: string;
+  /** The encoder over an expression of that type. */
+  encode: (expr: string) => string;
+  imports: string[];
 }
 
 export interface GoResource {
@@ -79,6 +100,10 @@ export interface GoResource {
   relations: GoRelation[];
   skippedRelations: SkippedRelation[];
   appends: GoAppend[];
+  /** Resource fields, in the order the resource sends them; empty when the transformer is custom. */
+  resourceFields: GoResourceField[];
+  /** The structs the object-valued resource fields need, in resource_udo.go. */
+  valueStructs: GoValueStruct[];
   /** Eager loads that resolved to a declared relation, in UDO order. */
   eagerLoad: GoRelation[];
   /** eagerLoad entries that name no relation this model has. */
@@ -206,6 +231,7 @@ export function buildGoResource(
       pointer,
       modelType: `${pointer ? '*' : ''}${type.model}`,
       hidden: field.hidden === true,
+      inResource: inResourceForm(field),
       serverManaged: serverManaged.has(name),
       cast,
     };
@@ -335,7 +361,27 @@ export function buildGoResource(
     name,
     go: goName(name),
     returnType: appendGoType(a.type, a.nullable === true),
+    inResource: a.inResource !== false,
   }));
+
+  // A custom transformer is written by hand: the declared resource fields
+  // then only describe what it must send (docs/specs/model-types.md 5.4).
+  const valueStructs: GoValueStruct[] = [];
+  const resourceFields: GoResourceField[] =
+    (doc.transformer ?? 'auto') === 'custom'
+      ? []
+      : Object.entries(doc.resourceFields ?? {}).map(([name, value]) => {
+          const go = goName(name);
+          const t = goValue(value, `${localName(modelFile(doc))}${go}`, `the ${doc.resource} resource field ${name}`, valueStructs);
+          return { name, hook: `field${go}`, type: t.type, encode: t.encode, imports: t.imports };
+        });
+  const taken = valueStructs.find((st) => st.name === `${localName(modelFile(doc))}Resource`);
+  if (taken) {
+    throw new Error(
+      `${doc.resource}: the resource field ${taken.of.replace(/^the \w+ resource field /, '')} would generate a Go struct named ${taken.name}, ` +
+        'which is the resource function. Rename the field.',
+    );
+  }
 
   let defaultSort: GoResource['defaultSort'] = null;
   if (knobs.defaultSort) {
@@ -357,6 +403,8 @@ export function buildGoResource(
     relations,
     skippedRelations,
     appends,
+    resourceFields,
+    valueStructs,
     eagerLoad,
     skippedEagerLoad,
     warnings,

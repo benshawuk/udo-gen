@@ -1,4 +1,5 @@
-import type { PrimitiveType, UdoField } from '../../types.js';
+import type { PrimitiveType, UdoField, UdoListValue, UdoObjectValue, UdoValue } from '../../types.js';
+import { goName } from './names.js';
 
 /**
  * How each UDO type maps onto Laravel Go: the model field type, the
@@ -273,3 +274,93 @@ export function indexBytes(field: UdoField | undefined): number {
 
 /** InnoDB's index key limit with the DYNAMIC row format MySQL 8 and MariaDB default to. */
 export const INNODB_KEY_LIMIT = 3072;
+
+/* ----------------------------------------------------------- resource fields */
+
+/** A generated struct for an `object` resource field (or part of one), in resource_udo.go. */
+export interface GoValueStruct {
+  name: string;
+  /** What it is a value of, for its doc comment: `the Project resource field watchers`. */
+  of: string;
+  fields: { key: string; go: string; type: string; encode: string }[];
+  /** A nullable object somewhere uses it through a pointer, so it needs the nil-safe encoder. */
+  pointer: boolean;
+}
+
+/** The Go type of a resource field's value, and how the resource encodes it. */
+export interface GoValueType {
+  type: string;
+  /** A Go func value of type func(type) []byte. */
+  func: string;
+  /** The encoder applied to an expression of the type. */
+  encode: (expr: string) => string;
+  imports: string[];
+}
+
+function scalarValue(type: UdoValue['type']): { base: string; enc: string; imports: string[] } | null {
+  if (type === 'list' || type === 'object') return null;
+  if (isInteger(type)) return { base: 'int64', enc: 'Int', imports: [] };
+  switch (type) {
+    case 'float':
+    case 'double':
+      return { base: 'float64', enc: 'Float', imports: [] };
+    case 'boolean':
+      return { base: 'bool', enc: 'Bool', imports: [] };
+    case 'date':
+      // A day-only value is a civil date, never an instant (WIRE 6.2).
+      return { base: 'date.Date', enc: 'Day', imports: ['go.laravel.com/date'] };
+    case 'dateTime':
+    case 'timestamp':
+      return { base: 'time.Time', enc: 'Instant', imports: ['time'] };
+    case 'json':
+      return { base: 'any', enc: 'Any', imports: [] };
+    default:
+      // string, text types, uuid, time, binary and decimal (its text).
+      return { base: 'string', enc: 'String', imports: [] };
+  }
+}
+
+/**
+ * The Go type and encoder of a resource field value (docs/specs/model-types.md
+ * 8.2). Nullable scalars are pointers, a nullable list is a nil slice and a
+ * nullable object a nil pointer; an object becomes a struct named `name`,
+ * pushed onto `structs` with any it nests.
+ */
+export function goValue(value: UdoValue, name: string, of: string, structs: GoValueStruct[]): GoValueType {
+  const nullable = value.nullable === true;
+  if (value.type === 'list') {
+    const item = goValue((value as UdoListValue).of, name, of, structs);
+    const each = nullable ? 'udogen.EachOrNull' : 'udogen.Each';
+    const encode = (expr: string) => `${each}(${expr}, ${item.func})`;
+    return {
+      type: `[]${item.type}`,
+      func: `func(v []${item.type}) []byte { return ${encode('v')} }`,
+      encode,
+      imports: item.imports,
+    };
+  }
+  if (value.type === 'object') {
+    const struct: GoValueStruct = { name, of, fields: [], pointer: false };
+    const existing = structs.find((s) => s.name === name);
+    const target = existing ?? struct;
+    if (!existing) structs.push(struct);
+    const imports: string[] = [];
+    if (!existing) {
+      for (const [key, inner] of Object.entries((value as UdoObjectValue).fields)) {
+        const go = goName(key);
+        const t = goValue(inner, `${name}${go}`, `${of}.${key}`, structs);
+        imports.push(...t.imports);
+        struct.fields.push({ key, go, type: t.type, encode: t.encode(`v.${go}`) });
+      }
+    }
+    if (nullable) {
+      target.pointer = true;
+      return { type: `*${name}`, func: `(*${name}).udoJSONOrNull`, encode: (e) => `${e}.udoJSONOrNull()`, imports };
+    }
+    return { type: name, func: `${name}.udoJSON`, encode: (e) => `${e}.udoJSON()`, imports };
+  }
+  const s = scalarValue(value.type)!;
+  if (s.base === 'any') return { type: 'any', func: 'udogen.Any', encode: (e) => `udogen.Any(${e})`, imports: [] };
+  const fn = nullable ? `udogen.${s.enc}Ptr` : `udogen.${s.enc}`;
+  return { type: `${nullable ? '*' : ''}${s.base}`, func: fn, encode: (e) => `${fn}(${e})`, imports: s.imports };
+}

@@ -97,24 +97,11 @@ export function renderModel(r: GoResource): string {
     lines.push('');
   }
   if (r.appends.length > 0) {
-    for (const a of r.appends) {
-      lines.push(`// ${appendInterface(r, a)} is what ${r.resource}'s ${a.go} method, in ${r.modelFile}.go, satisfies.`);
-      lines.push(`type ${appendInterface(r, a)} interface {`);
-      lines.push(`\t${a.go}() ${a.returnType}`);
-      lines.push('}');
-      lines.push('');
-    }
     lines.push('// UdoAppends adds the appended values to o, each from its method in');
-    lines.push(`// ${r.modelFile}.go. A value whose method is missing is null, so the app still`);
-    lines.push('// builds when the UDO gains an append; `udo gen` warns until the method exists.');
+    lines.push(`// ${r.modelFile}.go and encoded as the UDO types it. A missing method is a`);
+    lines.push('// compile error, as a missing PHP accessor fails the request.');
     lines.push(`func (m *${r.resource}) UdoAppends(o *udogen.Object) {`);
-    for (const a of r.appends) {
-      lines.push(`\tif a, ok := any(m).(${appendInterface(r, a)}); ok {`);
-      lines.push(`\t\to.Value(${goString(a.name)}, a.${a.go}())`);
-      lines.push('\t} else {');
-      lines.push(`\t\to.Raw(${goString(a.name)}, udogen.Null())`);
-      lines.push('\t}');
-    }
+    for (const a of r.appends) lines.push(`\to.Raw(${goString(a.name)}, ${a.encode(`m.${a.go}()`)})`);
     lines.push('}');
     lines.push('');
     if (r.appends.some((a) => !a.inResource)) {
@@ -122,11 +109,7 @@ export function renderModel(r: GoResource): string {
       lines.push('// the UDO does not mark inResource: false, which only the related form carries.');
       lines.push(`func (m *${r.resource}) UdoResourceAppends(o *udogen.Object) {`);
       for (const a of r.appends.filter((x) => x.inResource)) {
-        lines.push(`\tif a, ok := any(m).(${appendInterface(r, a)}); ok {`);
-        lines.push(`\t\to.Value(${goString(a.name)}, a.${a.go}())`);
-        lines.push('\t} else {');
-        lines.push(`\t\to.Raw(${goString(a.name)}, udogen.Null())`);
-        lines.push('\t}');
+        lines.push(`\to.Raw(${goString(a.name)}, ${a.encode(`m.${a.go}()`)})`);
       }
       if (!r.appends.some((a) => a.inResource)) lines.push('\t_ = o');
       lines.push('}');
@@ -206,13 +189,9 @@ function encodeField(f: GoField, row: string, toArray: boolean): string {
   return enc(expr, f.field);
 }
 
-/** The unexported interface an appended value's method satisfies. */
-function appendInterface(r: GoResource, a: { go: string }): string {
-  return `udo${r.resource}${a.go}`;
-}
-
 export function renderModelExtension(r: GoResource): string {
-  return renderTemplate('model-extension.go.eta', { r });
+  const imports = importBlock(new Set(r.appends.flatMap((a) => a.imports)), r.module);
+  return renderTemplate('model-extension.go.eta', { r, imports: imports ? `\n${imports}` : '' });
 }
 
 /* --------------------------------------------------------------- resource */

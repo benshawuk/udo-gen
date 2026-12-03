@@ -1,5 +1,5 @@
 import type { ProjectConfig } from '../../config.js';
-import type { PrimitiveType, UdoDocument, UdoField } from '../../types.js';
+import type { PrimitiveType, UdoDocument, UdoField, UdoValue } from '../../types.js';
 import {
   inResourceForm,
   ownedByColumn,
@@ -66,7 +66,12 @@ export interface SkippedRelation {
 export interface GoAppend {
   name: string;
   go: string;
+  /** The Go type its method returns, typed as the UDO declares it (a date is a date.Date). */
   returnType: string;
+  /** The encoder call for a value of that type, as resource fields encode theirs. */
+  encode: (expr: string) => string;
+  /** Packages the return type needs in the developer's model file. */
+  imports: string[];
   /** The API resource sends it; false keeps it to the related form only. */
   inResource: boolean;
 }
@@ -164,14 +169,22 @@ export function castOf(resource: string, name: string, field: UdoField): 'hashed
   );
 }
 
-function appendGoType(type: PrimitiveType, nullable: boolean): string {
-  let base: string;
-  if (['string', 'text', 'mediumText', 'longText', 'uuid', 'time'].includes(type)) base = 'string';
-  else if (type === 'boolean') base = 'bool';
-  else if (type === 'float' || type === 'double') base = 'float64';
-  else if (type.toLowerCase().includes('integer') || type === 'foreignId') base = 'int64';
-  else return 'any';
-  return nullable ? `*${base}` : base;
+/**
+ * An appended value's Go type and encoder: the same mapping as a scalar
+ * resource field (`goValue`), so a date append is a `date.Date` sent as a
+ * bare day, an instant a `time.Time` sent as UTC with six fraction digits,
+ * a decimal a `numeric.Decimal` sent as text at two places (the default
+ * scale, as Rust sends one), and an enum its value (docs/WIRE.md 6).
+ */
+function appendGo(type: PrimitiveType, nullable: boolean): Pick<GoAppend, 'returnType' | 'encode' | 'imports'> {
+  if (type === 'decimal') {
+    // As a decimal column with the default scale, and as the Rust backend sends one.
+    return nullable
+      ? { returnType: '*numeric.Decimal', encode: (e) => `udogen.DecimalPtr(${e}, 2)`, imports: ['go.laravel.com/numeric'] }
+      : { returnType: 'numeric.Decimal', encode: (e) => `udogen.Decimal(${e}, 2)`, imports: ['go.laravel.com/numeric'] };
+  }
+  const v = goValue({ type, nullable } as UdoValue, '', '', []);
+  return { returnType: v.type, encode: v.encode, imports: v.imports };
 }
 
 /** What this resource's own model will hold once generated, as scanModels would read it. */
@@ -360,7 +373,7 @@ export function buildGoResource(
   const appends: GoAppend[] = Object.entries(doc.appends ?? {}).map(([name, a]) => ({
     name,
     go: goName(name),
-    returnType: appendGoType(a.type, a.nullable === true),
+    ...appendGo(a.type, a.nullable === true),
     inResource: a.inResource !== false,
   }));
 

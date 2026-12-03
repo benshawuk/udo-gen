@@ -1,5 +1,5 @@
 package models
-
+<%= it.imports %>
 // udo gen wrote this file once and never touches it again: it is yours. The
 // <%= it.r.resource %> struct, its table and its JSON live in <%= it.r.modelFile %>_udo.go,
 // which udo gen rewrites. Add methods and model hooks (Creating, Updating,

@@ -59,7 +59,7 @@ function missingAppends(ctx: ArtifactContext, r: GoResource): string[] {
     .filter((a) => !methods.has(a.go))
     .map(
       (a) =>
-        `${r.resource}: the appended value ${a.name} answers null until models/${r.modelFile}.go declares\n` +
+        `${r.resource}: the appended value ${a.name} is a compile error until models/${r.modelFile}.go declares\n` +
         `    func (m ${r.resource}) ${a.go}() ${a.returnType} {\n        // ...\n    }`,
     );
 }

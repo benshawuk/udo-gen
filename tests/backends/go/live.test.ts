@@ -292,7 +292,13 @@ describe.skipIf(!LIVE)('laravel-go live (UDO_LIVE_GO=1)', () => {
       const article = readFileSync(ex('Article'), 'utf8').replace('"writes": "open"', '"writes": "readonly"');
       const changed = join(examples, 'Article.udo.json');
       writeFileSync(changed, article.replace('"fields": {', '"appends": { "shout": { "type": "string" } },\n  "fields": {'));
-      expect(gen(changed)).toMatch(/the appended value shout answers null until models\/article\.go declares/);
+      expect(gen(changed)).toMatch(/the appended value shout is a compile error until models\/article\.go declares/);
+      // A missing append method is a compile error, as a missing PHP accessor fails the request.
+      const missing = spawnSync('go', ['build', './...'], { cwd: examples, encoding: 'utf8', env: process.env });
+      expect(missing.status).not.toBe(0);
+      expect(`${missing.stdout}${missing.stderr}`).toMatch(/Shout/);
+      const own = join(examples, 'models/article.go');
+      writeFileSync(own, `${readFileSync(own, 'utf8')}\n// Shout is the appended shout.\nfunc (m Article) Shout() string {\n\treturn \"!\"\n}\n`);
       build();
       expect(run('gofmt', ['-l', '.'], { cwd: examples }).trim()).toBe('');
       run('go', ['vet', './...'], { cwd: examples });

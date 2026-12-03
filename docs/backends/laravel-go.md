@@ -38,10 +38,12 @@ generated code from that file:
 
 - a model's methods, its model hooks (`Creating`, `Updating`, ...) and the
   appended values live in `models/{model}.go`, beside the generated struct in
-  `models/{model}_udo.go`. The generated code reaches an appended value's
-  method through an interface checked at run time, so an append added to the
-  UDO after the first run still builds: the value is `null` and `udo gen`
-  warns, printing the method to add, until `models/{model}.go` declares it;
+  `models/{model}_udo.go`. The generated code calls an appended value's
+  method directly and encodes the result as the UDO types it (a `date` append
+  returns a `date.Date` sent as a bare day, an instant a `time.Time`, a
+  `decimal` a `numeric.Decimal` sent as a string at two places), so an append added to the UDO after the
+  first run is a compile error until `models/{model}.go` declares the method;
+  `udo gen` warns, printing the method to add;
 - the routes and actions belong to the generated `{pkg}_udo.go`: it exports
   `Resource()`, the `routing.Resource` that `routes/api.go` registers, with
   the actions the UDO's `writes` policy routes. The developer overrides an

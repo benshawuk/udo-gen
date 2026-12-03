@@ -148,7 +148,8 @@ describe('laravel-go backend: the wire fixture (docs/WIRE.md)', () => {
   it('encodes the resource keys in the order of the show exchange (WIRE-06, WIRE-10)', async () => {
     const root = await wire();
     const resource = read(root, 'handlers/projects/resource_udo.go');
-    const appended = [...read(root, 'models/project_udo.go').matchAll(/\t\to\.Value\("([a-z_]+)"/g)].map((m) => m[1]);
+    const appendsBlock = /func \(m \*Project\) UdoAppends\(o \*udogen\.Object\) \{\n([\s\S]*?)\n\}/.exec(read(root, 'models/project_udo.go'))![1]!;
+    const appended = [...appendsBlock.matchAll(/\to\.Raw\("([a-z_]+)"/g)].map((m) => m[1]);
     const keys = resource
       .split('\n')
       .flatMap((l) => (l.includes('m.UdoAppends(o)') ? appended : [/o\.(?:Raw|Value)\("([a-z_]+|[a-z][A-Za-z]*)"/.exec(l)?.[1]]))
@@ -253,7 +254,7 @@ describe('laravel-go backend: write modes and patches', () => {
     const root = skeleton();
     await gen(load(wireUdo), root, WIRE_CONFIG);
     expect(read(root, 'models/project.go')).toContain('func (m Project) DisplayName() string {');
-    expect(read(root, 'models/project_udo.go')).toContain('if a, ok := any(m).(udoProjectDisplayName); ok {');
+    expect(read(root, 'models/project_udo.go')).toContain('\to.Raw("display_name", udogen.String(m.DisplayName()))');
     expect(read(root, 'handlers/projects/projects.go')).toContain('Override.Show = func(r *web.Request) *web.Response {');
   });
 
@@ -650,7 +651,7 @@ describe('laravel-go backend: review fixes, relations, handlers and routes', () 
     expect(read(root, 'handlers/companies/companies_udo.go')).not.toContain('udoWith');
   });
 
-  it('keeps building when writes or appends change after the first run (finding 6)', async () => {
+  it('keeps building when writes change after the first run, and names a missing append method (finding 6)', async () => {
     const root = skeleton();
     const open = load(wireUdo);
     await gen(open, root, WIRE_CONFIG);
@@ -664,9 +665,9 @@ describe('laravel-go backend: review fixes, relations, handlers and routes', () 
     expect(read(root, 'handlers/projects/projects.go')).toBe(scaffold);
     const plan = await gen({ ...open, appends: { ...open.appends, shout: { type: 'string' } } }, root, WIRE_CONFIG);
     expect(plan.find((a) => a.artifact === 'go-model')!.warning).toContain(
-      'Project: the appended value shout answers null until models/project.go declares\n    func (m Project) Shout() string {',
+      'Project: the appended value shout is a compile error until models/project.go declares\n    func (m Project) Shout() string {',
     );
-    expect(read(root, 'models/project_udo.go')).toContain('if a, ok := any(m).(udoProjectShout); ok {');
+    expect(read(root, 'models/project_udo.go')).toContain('\to.Raw("shout", udogen.String(m.Shout()))');
   });
 
   it('names the change when a handler scaffold predates Override (finding 6)', async () => {
@@ -874,6 +875,41 @@ describe('laravel-go backend: model types (docs/specs/model-types.md 8.2)', () =
       expect(fields).toContain(`func ${sig} {`);
     }
     expect(fields).toMatch(/import \(\n\t"errors"\n\t"time"\n\n\t"go.laravel.com\/date"\n\t"go.laravel.com\/web"\n\n\t"app\/models"\n\)/);
+  });
+
+  it('types and encodes appends as the UDO declares them, and scaffolds their imports', async () => {
+    const root = skeleton();
+    const doc: UdoDocument = {
+      udoVersion: 1,
+      resource: 'Widget',
+      fields: { name: { type: 'string' } },
+      appends: {
+        next_due_on: { type: 'date' },
+        last_seen_at: { type: 'timestamp', nullable: true },
+        total: { type: 'decimal' },
+        level: { type: 'string', values: ['low', 'high'] },
+        count: { type: 'integer', nullable: true },
+        extra: { type: 'json' },
+      },
+    };
+    await gen(doc, root);
+    const model = read(root, 'models/widget_udo.go');
+    for (const line of [
+      'o.Raw("next_due_on", udogen.Day(m.NextDueOn()))',
+      'o.Raw("last_seen_at", udogen.InstantPtr(m.LastSeenAt()))',
+      'o.Raw("total", udogen.Decimal(m.Total(), 2))',
+      'o.Raw("level", udogen.String(m.Level()))',
+      'o.Raw("count", udogen.IntPtr(m.Count()))',
+      'o.Raw("extra", udogen.Any(m.Extra()))',
+    ]) {
+      expect(model).toContain(`\t${line}\n`);
+    }
+    expect(model).not.toContain('udogen.Null()');
+    const own = read(root, 'models/widget.go');
+    expect(own).toMatch(/^package models\n\nimport \(\n\t"time"\n\n\t"go.laravel.com\/date"\n\t"go.laravel.com\/numeric"\n\)\n/);
+    expect(own).toContain('func (m Widget) NextDueOn() date.Date {');
+    expect(own).toContain('func (m Widget) LastSeenAt() *time.Time {');
+    expect(own).toContain('func (m Widget) Total() numeric.Decimal {');
   });
 
   it('refuses two object values that derive one struct name with different fields, and shares one shape', async () => {

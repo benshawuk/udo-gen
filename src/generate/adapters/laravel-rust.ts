@@ -222,6 +222,7 @@ export const laravelRustAdapter: Adapter = {
     {
       name: 'rust-input',
       mode: 'custom',
+      check: true,
       render: (ctx) => renderInput(ctx.doc, ctx.config).contents,
       enabled: (ctx) => (ctx.doc.request ?? 'auto') !== 'custom',
       emit(ctx, helpers): PlannedAction[] {
@@ -258,6 +259,7 @@ export const laravelRustAdapter: Adapter = {
       // Declares every module the run wrote: idempotent sorted inserts and udo-gen's manifests.
       name: 'rust-modules',
       mode: 'custom',
+      check: true,
       emit(ctx, helpers): PlannedAction[] {
         const res = r(ctx);
         const root = ctx.root;
@@ -346,6 +348,7 @@ export const laravelRustAdapter: Adapter = {
       // `src/routes/udo.rs` (udo-gen's), its `pub mod`, and the call from `src/routes/api.rs`.
       name: 'rust-routes',
       mode: 'custom',
+      check: true,
       emit(ctx, helpers): PlannedAction[] {
         const res = r(ctx);
         const root = ctx.root;

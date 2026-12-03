@@ -224,7 +224,7 @@ export function buildGoResource(
 
   for (const f of fields) {
     if (f.field.type !== 'foreignId') continue;
-    const inferred = deriveBelongsTo(f.name, f.field.references);
+    const inferred = deriveBelongsTo(f.name, f.field.references, f.field.belongsTo);
     if (!inferred) continue;
     if (!exists(inferred.model)) {
       skippedRelations.push({ key: inferred.relationName, reason: rerun(inferred.model) });

@@ -49,7 +49,7 @@ function relationsFor(doc: UdoDocument): RelationRow[] {
   // Implied belongsTo from foreignId fields
   for (const [name, field] of Object.entries(doc.fields)) {
     if (field.type !== 'foreignId') continue;
-    const inferred = deriveBelongsTo(name, field.references);
+    const inferred = deriveBelongsTo(name, field.references, field.belongsTo);
     if (!inferred) continue;
     rows.push({
       key: inferred.relationName,

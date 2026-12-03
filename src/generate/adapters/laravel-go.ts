@@ -153,6 +153,7 @@ export const laravelGoAdapter: Adapter = {
       // appended values whose method the developer's file lacks.
       name: 'go-model',
       mode: 'custom',
+      check: true,
       render: (ctx) => renderModel(res(ctx)),
       emit(ctx, { writeIfNeeded }): PlannedAction[] {
         const r = res(ctx);
@@ -248,6 +249,7 @@ export const laravelGoAdapter: Adapter = {
       // scaffold written before the Override design.
       name: 'go-handlers',
       mode: 'custom',
+      check: true,
       render: (ctx) => renderHandlers(res(ctx)),
       emit(ctx, { writeIfNeeded }): PlannedAction[] {
         const pkg = handlerPackage(ctx.doc);
@@ -275,11 +277,12 @@ export const laravelGoAdapter: Adapter = {
       // Idempotent, opt-out aware patch of routes/api.go.
       name: 'go-routes',
       mode: 'custom',
-      emit(ctx, { writeIfNeeded }): PlannedAction[] {
+      check: true,
+      emit(ctx, { writeIfNeeded, read }): PlannedAction[] {
         const path = join(ctx.root, 'routes', 'api.go');
-        const existing = readIfExists(path) ?? DEFAULT_API_ROUTES;
+        const existing = read(path) ?? DEFAULT_API_ROUTES;
         const result = patchRoutes(existing, ctx.doc, ctx.config, goModule(ctx.root));
-        if (result.changed || readIfExists(path) === null) {
+        if (result.changed || read(path) === null) {
           writeIfNeeded(path, result.contents);
           return [{ artifact: 'go-routes', kind: 'PATCH', path, contents: result.contents, warning: result.warning }];
         }

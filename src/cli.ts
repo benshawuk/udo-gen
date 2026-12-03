@@ -17,6 +17,7 @@ import {
 } from './generate/adapter.js';
 import { diffUdo } from './generate/migration-alter.js';
 import { readSnapshot, writeSnapshot } from './generate/snapshot.js';
+import { CheckInputError, checkProject } from './generate/check.js';
 import { relative, join, resolve } from 'node:path';
 
 const program = new Command();
@@ -249,6 +250,12 @@ program
       process.exit(1);
     }
     const current = result.document;
+    if (current.typeOnly === true) {
+      console.error(
+        `${kleur.red('✗')} ${current.resource} is a type-only description: udo-gen writes no migrations for it.`,
+      );
+      process.exit(1);
+    }
 
     let config: ProjectConfig;
     try {
@@ -331,6 +338,87 @@ program
       if (action.warning) console.log(`${kleur.yellow('!')} ${action.warning}`);
     }
   });
+
+program
+  .command('check <paths...>')
+  .description(
+    'Check that every regenerated file (frontend and backend) is what `udo gen` would write now. Writes nothing; exits 1 when anything is stale.',
+  )
+  .option('-o, --out <dir>', 'Project root (defaults to cwd)', process.cwd())
+  .option(
+    '--frontend-root <dir>',
+    "Root dir for frontend files, relative to project root (e.g. 'frontend', 'src')",
+    'resources/js',
+  )
+  .option('--target <target>', `Frontend target: ${frontendNames().join(', ')} (default react)`, 'react')
+  .option('--backend <name>', BACKEND_HELP())
+  .option('--no-react-page', 'The project skips the React page scaffold and ResourcePage runtime')
+  .option('--frontend-only', 'Compare the frontend files alone', false)
+  .action(
+    async (
+      paths: string[],
+      options: {
+        out: string;
+        frontendRoot: string;
+        target: string;
+        backend?: string;
+        reactPage: boolean;
+        frontendOnly: boolean;
+      },
+    ) => {
+      if (!frontendNames().includes(options.target)) {
+        console.error(
+          `${kleur.red('✗')} Unknown --target '${options.target}'. Known: ${frontendNames().join(', ')}`,
+        );
+        process.exit(2);
+      }
+      let config: ProjectConfig;
+      try {
+        config = loadProjectConfig(options.out);
+      } catch (e) {
+        console.error(`${kleur.red('✗')} ${e instanceof Error ? e.message : String(e)}`);
+        process.exit(2);
+      }
+      const backend = backendOrExit(options.backend, config);
+
+      let report;
+      try {
+        report = await checkProject(paths, {
+          out: options.out,
+          frontendRoot: options.frontendRoot,
+          target: options.target,
+          backend: backend.name,
+          reactPage: options.reactPage,
+          frontendOnly: options.frontendOnly,
+          config,
+        });
+      } catch (e) {
+        const problems = e instanceof CheckInputError ? e.problems : [e instanceof Error ? e.message : String(e)];
+        console.error(`${kleur.red('✗')} ${kleur.bold('Cannot check')}:`);
+        for (const problem of problems) console.error(`  ${kleur.red('•')} ${problem}`);
+        process.exit(2);
+      }
+
+      for (const stale of report.stale) {
+        const rel = relative(options.out, stale.path);
+        const what = stale.kind === 'ORPHAN' ? 'orphan' : stale.kind === 'DELETE' ? 'would be deleted' : 'stale';
+        console.log(`${kleur.red('STALE')}  ${rel}  ${kleur.dim(`(${stale.artifact}, ${what})`)}`);
+        if (stale.reason) console.log(`    ${kleur.dim(stale.reason)}`);
+        if (stale.diff) process.stdout.write(stale.diff.replaceAll(stale.path, rel));
+      }
+      for (const error of report.errors) console.log(`${kleur.red('✗')} ${error}`);
+
+      const n = report.documents.length;
+      if (report.exitCode === 0) {
+        console.log(`${kleur.green('✓')} ${n} UDO${n === 1 ? '' : 's'} checked: every regenerated file is fresh.`);
+      } else {
+        console.log(
+          `${kleur.red('✗')} ${n} UDO${n === 1 ? '' : 's'} checked: ${report.stale.length} stale file(s), ${report.errors.length} error(s). Run \`udo gen\` and commit the result.`,
+        );
+      }
+      process.exit(report.exitCode);
+    },
+  );
 
 program.parseAsync(process.argv).catch((err) => {
   console.error(kleur.red(`udo: ${err instanceof Error ? err.message : String(err)}`));

@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { Eta } from 'eta';
 import type { ProjectConfig } from '../config.js';
 import type { UdoDocument, UdoField, UdoRelationship } from '../types.js';
-import { deriveBelongsTo, snakeToCamel, defaultTable } from '../utils/naming.js';
+import { deriveBelongsTo, pascalToSnake, snakeToCamel, defaultTable } from '../utils/naming.js';
 import { dayCast, referenceIssue, routeKeyColumn, tenantColumn, tenantTrait, type ReferenceIssue } from '../utils/doc.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -74,12 +74,15 @@ export function buildRelationMethods(doc: UdoDocument): RelationMethod[] {
 
   for (const [name, field] of Object.entries(doc.fields)) {
     if (field.type !== 'foreignId') continue;
-    const inferred = deriveBelongsTo(name, field.references);
+    const inferred = deriveBelongsTo(name, field.references, field.belongsTo);
     if (!inferred) continue;
+    // Laravel infers the key from the method name (snake case plus _id); a
+    // relation `belongsTo` names otherwise needs the key spelled out.
+    const key = field.belongsTo !== undefined && `${pascalToSnake(inferred.relationName)}_id` !== name ? `, '${name}'` : '';
     methods.push({
       name: inferred.relationName,
       returnType: 'BelongsTo',
-      body: `return $this->belongsTo(\\App\\Models\\${inferred.model}::class);`,
+      body: `return $this->belongsTo(\\App\\Models\\${inferred.model}::class${key});`,
     });
   }
 

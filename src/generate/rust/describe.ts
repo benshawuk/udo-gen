@@ -378,9 +378,11 @@ export function describe(doc: UdoDocument, config?: ProjectConfig): RustResource
   const skippedRelations: { name: string; reason: string }[] = [];
   for (const column of columns) {
     if (column.udo.type !== 'foreignId') continue;
-    const inferred = deriveBelongsTo(column.name, column.udo.references);
+    const inferred = deriveBelongsTo(column.name, column.udo.references, column.udo.belongsTo);
     if (!inferred) continue;
-    const field = fieldIdent(column.name.slice(0, -3));
+    const field = fieldIdent(
+      column.udo.belongsTo === undefined ? column.name.slice(0, -3) : pascalToSnake(inferred.relationName),
+    );
     if (columnNames.has(field)) {
       skippedRelations.push({ name: inferred.relationName, reason: `a column is already named '${field}'` });
       continue;

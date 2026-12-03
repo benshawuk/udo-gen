@@ -156,9 +156,10 @@ export const laravelAdapter: Adapter = {
       // Idempotent, opt-out aware patch of routes/api.php.
       name: 'routes',
       mode: 'custom',
-      emit(ctx, { writeIfNeeded }): PlannedAction[] {
+      check: true,
+      emit(ctx, { writeIfNeeded, read }): PlannedAction[] {
         const routesPath = join(ctx.root, 'routes/api.php');
-        const existing = loadRoutesFile(routesPath);
+        const existing = read(routesPath) ?? loadRoutesFile(routesPath);
         const result = injectRoutes(existing, ctx.doc, ctx.config);
         if (result.changed) {
           writeIfNeeded(routesPath, result.contents);

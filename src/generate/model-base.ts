@@ -1,8 +1,10 @@
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Eta } from 'eta';
+import type { ProjectConfig } from '../config.js';
 import type { UdoDocument, UdoField, UdoRelationship } from '../types.js';
 import { deriveBelongsTo, snakeToCamel, defaultTable } from '../utils/naming.js';
+import { tenantColumn, tenantTrait } from '../utils/doc.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const templateDir = resolve(here, '..', '..', 'templates');
@@ -23,6 +25,8 @@ interface RelationMethod {
 }
 
 function castFor(name: string, field: UdoField): CastRow | null {
+  // Explicit override wins (e.g. 'hashed', 'encrypted', 'encrypted:array').
+  if (field.cast) return { field: name, cast: field.cast };
   switch (field.type) {
     case 'date':
       return { field: name, cast: 'date' };
@@ -42,6 +46,9 @@ function castFor(name: string, field: UdoField): CastRow | null {
     case 'tinyInteger':
     case 'unsignedInteger':
     case 'unsignedTinyInteger':
+    case 'smallInteger':
+    case 'unsignedSmallInteger':
+    case 'unsignedBigInteger':
     case 'foreignId':
       return { field: name, cast: 'integer' };
     case 'float':
@@ -108,7 +115,12 @@ function relationMethodFromDeclared(name: string, rel: UdoRelationship): Relatio
       return {
         name,
         returnType: 'MorphTo',
-        body: `return $this->morphTo();`,
+        // Laravel reads {name}_type / {name}_id. Bare morphTo() takes the name
+        // from the method, so a morphName that differs must be passed through.
+        body:
+          rel.morphName && rel.morphName !== name
+            ? `return $this->morphTo('${rel.morphName}');`
+            : `return $this->morphTo();`,
       };
     case 'morphMany':
       return {
@@ -126,20 +138,39 @@ export interface ModelBaseContext {
   softDeletes: boolean;
   hasFactory: boolean;
   fillable: string[];
+  hidden: string[];
+  appends: string[];
   casts: CastRow[];
   relations: RelationMethod[];
   uniqueRelationImports: string[];
+  /** Fully qualified tenancy trait applied to this base, or null. */
+  tenantTrait: string | null;
+  /** Short name of that trait, for the `use` inside the class body. */
+  tenantTraitShort: string | null;
 }
 
-export function buildModelBaseContext(doc: UdoDocument): ModelBaseContext {
+export function buildModelBaseContext(
+  doc: UdoDocument,
+  config?: ProjectConfig,
+): ModelBaseContext {
   const fillable: string[] = [];
+  const hidden: string[] = [];
   const casts: CastRow[] = [];
 
+  // The tenant key is filled by the tenancy trait from the current tenant, so
+  // it must not be mass-assignable: a client that can post it can plant a row
+  // in someone else's tenant.
+  const tenant = tenantColumn(doc, config);
+  const trait = tenantTrait(doc, config);
+
   for (const [name, field] of Object.entries(doc.fields)) {
-    fillable.push(name);
+    if (name !== tenant) fillable.push(name);
+    if (field.hidden) hidden.push(name);
     const cast = castFor(name, field);
     if (cast) casts.push(cast);
   }
+
+  const appends = Object.keys(doc.appends ?? {});
 
   const relations = buildRelationMethods(doc);
   const uniqueRelationImports = Array.from(new Set(relations.map((r) => r.returnType))).sort();
@@ -151,14 +182,21 @@ export function buildModelBaseContext(doc: UdoDocument): ModelBaseContext {
     softDeletes: doc.softDeletes ?? false,
     hasFactory: (doc.factory ?? 'auto') !== false,
     fillable,
+    hidden,
+    appends,
     casts,
     relations,
     uniqueRelationImports,
+    tenantTrait: trait,
+    tenantTraitShort: trait ? (trait.split('\\').pop() ?? trait) : null,
   };
 }
 
-export async function renderModelBase(doc: UdoDocument): Promise<string> {
-  const ctx = buildModelBaseContext(doc);
+export async function renderModelBase(
+  doc: UdoDocument,
+  config?: ProjectConfig,
+): Promise<string> {
+  const ctx = buildModelBaseContext(doc, config);
   const rendered = await eta.renderAsync('model-base', ctx);
   if (typeof rendered !== 'string') {
     throw new Error('Eta returned non-string output for model-base template.');

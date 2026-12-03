@@ -1,0 +1,470 @@
+# udo-gen v1 specification
+
+This is the locked v1 design of the UDO format and the generators that consume
+it. It is derived from the source of truth in this repository:
+
+- `schema/udo-v1.schema.json` - the UDO document schema (validation authority)
+- `schema/udo-config.schema.json` - the per-project config schema
+- `src/types.ts` - the TypeScript mirror of the UDO schema
+- `src/generate/*` and `templates/*` - the generators and their templates
+- `php/src/*` - the PUDO authoring runtime
+- `src/authoring/*` - one parser per authoring format
+- `docs/WIRE.md` - the HTTP contract every backend answers
+
+Where this document and the code disagree, the code wins and this document is
+the bug.
+
+## 1. Principles
+
+1. **Facts, not code.** A UDO states what a resource *is*: its fields, their
+   types and constraints, its relationships and some UI hints. Anything that
+   needs an `if`, a loop or a function call belongs in a hand-written extension
+   class, never in the UDO.
+2. **Generate, then own.** Every artifact is either machine-owned (rewritten on
+   every run) or developer-owned (written once, then never touched). The two
+   never share a file; developer code extends or wraps machine code.
+3. **Platform-neutral source of truth.** The UDO names no framework. All
+   framework knowledge lives in the generators ("adapters"). v1 ships a Laravel
+   backend adapter set, its Laravel Go and Laravel Rust siblings
+   (`laravel-go`, `laravel-rust`), and two frontend adapter sets (`react`,
+   `autoform`).
+4. **No raw human strings.** Labels, help and placeholders are translation
+   keys. The default key convention is `{table}.fields.{field}`.
+
+## 2. Authoring formats
+
+A UDO document can be written in any of these formats. All produce the same
+in-memory document, which is then validated against `udo-v1.schema.json`.
+
+| Format | File name | Status | How it is read |
+| --- | --- | --- | --- |
+| JSONC | `{Resource}.udo.json` | shipped | parsed with comments and trailing commas allowed (`src/authoring/jsonc.ts`) |
+| PUDO | `{Resource}.pudo.php` | shipped | evaluated by `php/eval-pudo.php` (PHP 8.1+ CLI on `PATH`), whose `Pudo\Resource::toDocument()` serialises to the same UDO v1 document (`src/authoring/pudo.ts`) |
+| GUDO | `{Resource}.gudo.go` | shipped | the Go runtime in `go/` (`src/authoring/gudo.ts`); see [`docs/authoring/gudo.md`](authoring/gudo.md) |
+| RUDO | `{Resource}.rudo.rs` | shipped | the Rust runtime in `rust/` (`src/authoring/rudo.ts`); see [`docs/authoring/rudo.md`](authoring/rudo.md) |
+
+`parseUdoFile` routes by extension (`.php`, `.go`, `.rs`, anything else is
+JSONC). Each authoring module turns its file into a plain object and passes
+it to the shared `validateDocument`, so the schema stage is identical for
+every format. `UDO_FILE_SUFFIXES` and `isUdoFile()` in `src/parse.ts` list the
+suffixes for code that discovers UDO files.
+
+A PUDO is a class extending `Pudo\Resource` with a `fields(Blueprint $table)`
+method and optional `relationships()`, `views()` and `controller()` methods,
+plus public properties for the document-level facts. The PUDO runtime is kept
+in lock-step with the JSON schema by `tests/pudo.test.ts`, which derives its
+expectations from the schema itself.
+
+Parsing happens in stages (`read`, then the format's own stage, `jsonc`,
+`php`, `go` or `rust`, then `schema`), and a failure reports the stage and a
+path-qualified message for each error. GUDO and RUDO need a Go or Cargo
+toolchain on `PATH`; without one they fail at the `go` or `rust` stage with a
+message saying so, as PUDO does without `php`.
+
+## 3. The UDO document
+
+### 3.1 Document properties
+
+| Property | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `$schema` | string | - | Schema reference, for editor support only |
+| `udoVersion` | `1` | required | Schema version; generators branch on it |
+| `resource` | `^[A-Z][A-Za-z0-9]*$` | required | PascalCase name; drives class, file and translation names |
+| `table` | `^[a-z][a-z0-9_]*$` | snake_case plural of `resource` | Database table |
+| `fields` | map of name to field | required | Columns, keyed by snake_case name (section 3.2) |
+| `timestamps` | boolean | `true` | Adds `created_at` and `updated_at` |
+| `softDeletes` | boolean | `false` | Adds `deleted_at` and the `SoftDeletes` trait |
+| `indexes` | array | `[]` | Composite indexes: `{ columns (2 or more), unique?, name? }` |
+| `relationships` | map | `{}` | Non-belongsTo relationships (section 3.3) |
+| `appends` | map of name to `{ type, nullable? }` | `{}` | Computed accessors serialised through Laravel `$appends`; bodies live in the model extension |
+| `controller` | `"auto"`, `"custom"` or object | `"auto"` | Controller generation (section 3.4) |
+| `transformer` | `"auto"`, `"custom"` | `"auto"` | `custom` skips the API Resource |
+| `request` | `"auto"`, `"custom"` | `"auto"` | `custom` skips the FormRequest |
+| `factory` | `"auto"`, `false` | `"auto"` | `false` skips the factory |
+| `writes` | `"open"`, `"readonly"`, `"custom"` | `"open"` | Which write endpoints exist (section 3.5) |
+| `tenant` | string, `false` or `{ key?, parentValidation? }` | inherit project config | Tenant scoping (section 5.2) |
+| `nav` | `{ section?, icon?, order? }` | - | Optional sidebar entry hint |
+| `views` | `{ form?, table?, card? }` | - | UI structure hints (section 3.6) |
+
+### 3.2 Fields
+
+Field types (`PrimitiveType`):
+
+```
+string  text  longText  mediumText
+integer  bigInteger  tinyInteger  smallInteger
+unsignedInteger  unsignedTinyInteger  unsignedSmallInteger  unsignedBigInteger
+decimal  float  double
+boolean
+date  dateTime  timestamp  time
+json  uuid  foreignId  binary
+```
+
+Field properties:
+
+| Property | Meaning |
+| --- | --- |
+| `type` | Required. One of the types above |
+| `format` | Semantic flavour: `email`, `url`, `slug`, `uuid`, `ipAddress`, `password`, `phone`, `currency`, `percent`, `richText`, `markdown`, `color`. Drives validation and widget defaults |
+| `required` | Required on create; `sometimes` on update. Default `false` |
+| `nullable` | Column and payload accept null |
+| `unique` | Single-column unique index, plus a backend `Rule::unique(table, column)->ignore($this->route(param))` so an update may re-send its own value. A `unique:{table},{column}` string in `validation.backend` naming the resource's own table and column is upgraded to the same rule |
+| `index` | Single-column non-unique index (skipped for a constrained `foreignId`, which is already indexed) |
+| `default` | Column default; string, number, boolean or null |
+| `max`, `min` | Length bounds for strings, value bounds for numbers |
+| `length` | Exact length: `string(N)` column, `size:N` rule |
+| `precision`, `scale` | For `decimal`; default 8 and 2 |
+| `values` | Enum values (all strings or all numbers) |
+| `references` | For `foreignId`: `table.column`. Emits a constrained FK and implies a `belongsTo` |
+| `onDelete` | `cascade`, `restrict`, `set null`, `no action` |
+| `displayField` | For `foreignId`: the related field shown in pickers |
+| `label` | Translation key override |
+| `hidden` | Excluded from serialisation (`$hidden`) and from the read `Shape`, still writable |
+| `cast` | Overrides the inferred Eloquent cast, for example `hashed` or `encrypted` |
+| `renamedFrom` | The field's previous name; read only by `udo migrate` (section 8) |
+| `validation` | Escape hatches: `backend` and `frontend` extra rules, and `skip.backend` / `skip.frontend` to drop a derived rule |
+| `ui` | `widget`, `help`, `placeholder`, `format` hints |
+
+### 3.3 Relationships
+
+`belongsTo` is never declared: it is inferred from every `foreignId` field
+whose name ends in `_id`. The method name is the camelCase field name without
+`_id` (`storage_connection_id` becomes `storageConnection`), and the related
+model comes from the singular of the `references` table, or from the field
+name when `references` is absent. Declared relationship names are camelCased
+the same way.
+
+Declared relationships (`relationships.{name}`):
+
+| `type` | Uses | Emits |
+| --- | --- | --- |
+| `hasOne` | `model`, `foreignKey?` | `hasOne(Model::class, 'foreignKey')` |
+| `hasMany` | `model`, `foreignKey?` | `hasMany(Model::class, 'foreignKey')` |
+| `belongsToMany` | `model`, `pivot?` | `belongsToMany(Model::class, 'pivot')` |
+| `morphTo` | `morphName?` | `morphTo()` |
+| `morphMany` | `model`, `morphName?` | `morphMany(Model::class, 'morphName')` |
+
+`localKey` is accepted by the schema and reserved; v1 does not emit it.
+
+A `belongsToMany` pivot table is not created by v1; declare it as its own
+resource (typically `writes: "readonly"`, `controller: "custom"`,
+`timestamps: false`) when the migration is needed.
+
+### 3.4 Controller
+
+- `"auto"`: a stock RESTful controller base plus a scaffold-once extension.
+- `"custom"`: no controller files and no route line; the project writes both.
+- `{ mode: "auto", ... }`: `auto` plus knobs:
+  - `eagerLoad` - relations passed to `with()` on index.
+  - `defaultSort` - column, `-` prefix for descending.
+  - `pageSize` - 1 to 200, default 25.
+  - `ownedBy` - a FK column tied to `auth()->id()`: index is scoped to the
+    owner, store forces the column, show/update/destroy 404 for non-owners, and
+    the column is excluded from the FormRequest and the TS write payloads.
+  - `scopes`, `search` - accepted by the schema and reserved; the v1
+    controller generator does not use them yet.
+
+In practice a real product ends up with a share of `controller: "custom"`
+resources: anything nested under a parent (`POST /channels/{id}/messages`),
+multipart uploads, find-or-create endpoints and toggles. That is the expected
+outcome, not a failure: the UDO still generates the model base, migration,
+factory, TS module and URPC client, and the controller and routes are yours.
+
+### 3.5 Write policy
+
+| `writes` | Routes registered | Write payloads |
+| --- | --- | --- |
+| `open` | full `apiResource` | `createSchema`, `updateSchema`, `Create`, `Update` |
+| `readonly` | `->only(['index', 'show'])` | none; URPC client exposes reads only |
+| `custom` | `->only(['index', 'show'])`; the extension controller registers its own writes | none from the generated stack |
+
+### 3.6 Views
+
+- `form`: `fields` (order; omitted fields are excluded) and `layout`
+  (`single-column` or `two-column`).
+- `table`: `columns` (a field name, a dotted path, or
+  `{ field, label?, sortable?, align?, badge?, format? }`), `search`,
+  `defaultSort`, `pageSize` (1 to 200).
+- `card`: `title`, `subtitle`, `body`.
+
+## 4. Derivations
+
+These mappings are shared by the backend and frontend adapters so that both
+sides agree on every field.
+
+| UDO type | Migration column | Eloquent cast | Laravel rule | Zod | TS read type |
+| --- | --- | --- | --- | --- | --- |
+| string, text, longText, mediumText | same-named column (`string(N)` with `length`) | - | `string` | `z.string()` | `string` |
+| integer, bigInteger, tinyInteger, smallInteger | same | `integer` | `integer` | `z.number().int()` | `number` |
+| unsignedInteger, unsignedTinyInteger, unsignedSmallInteger, unsignedBigInteger | same | `integer` | `integer` | `.int().nonnegative()` | `number` |
+| foreignId | `foreignId()->constrained()` | `integer` | `integer`, `exists:` | `.int().nonnegative()` | `number` |
+| decimal | `decimal(p, s)` | `decimal:s` | `numeric` | string matching a decimal regex | `string` |
+| float, double | same | `float` | `numeric` | `z.number()` | `number` |
+| boolean | same | `boolean` | `boolean` | `z.boolean()` | `boolean` |
+| date | same | `date` | `date` | `z.string().date()` | `DayString` |
+| dateTime, timestamp | same | `datetime` | `date` | `z.string().datetime({ offset: true })` | `InstantString` |
+| time | same | - | `date_format:H:i:s` | `HH:MM(:SS)` regex | `string` |
+| json | same | `array` | `array` | `z.unknown()` | `unknown` |
+| uuid | same | - | `uuid` | `z.string().uuid()` | `string` |
+| binary | same | - | `string` | `z.string()` | `string` |
+
+`values` overrides the type on the frontend (`z.enum` or a union of literals)
+and adds `in:` on the backend. `nullable` adds `nullable` and `.nullable()`;
+a field that is not `required` is `.optional()` and `sometimes`/`nullable` on
+the backend. `format` adds `email`, `url`, `uuid`, `ip` or a slug regex.
+`validation.skip` removes a derived rule by name on one side only.
+
+`DayString` is a bare `YYYY-MM-DD`; `InstantString` is a full ISO instant. They
+are separate types so that a day-only value is never parsed as an instant on
+the client.
+
+## 5. Project config
+
+`<project>/udo/config.json` (JSONC) holds facts true of every resource in a
+project. It is optional; its absence reproduces the pre-config behaviour
+exactly. An invalid config is a hard error.
+
+### 5.1 `routes.middleware`
+
+Declaring `routes.middleware` (even `[]`) switches route injection from
+appending loose lines at the end of `routes/api.php` to maintaining one
+sentinel-delimited block (`// >>> udo-gen:routes` to `// <<< udo-gen:routes`)
+wrapped in that middleware. A route already registered outside the block is
+never moved.
+
+### 5.2 `tenant`
+
+- `key`: the tenant column. A resource is tenant-scoped when it declares a
+  field of that name, or names a key itself through the UDO's `tenant`.
+  `tenant: false` opts a resource out.
+- `trait`: a fully qualified trait applied to every tenant-scoped model base.
+- `parentValidation` (default `true`): parent keys on a tenant-scoped resource
+  are validated through the parent model (`existsInTenant`) instead of a bare
+  `exists:` rule. A UDO may override it with `tenant: { parentValidation }`.
+
+The tenant key and the `ownedBy` column are server-managed: readable in the
+`Shape`, excluded from the FormRequest, the fillable list (tenant key) and the
+TS write payloads.
+
+### 5.3 `backend`
+
+The backend adapter for every UDO in the project: `laravel` (the default),
+`laravel-go` or `laravel-rust`. The `--backend` flag on `udo gen`,
+`udo gen-preview` and `udo migrate` overrides it. The value is checked
+against the registered backends when it is used; an unknown name is an error
+that lists the known ones.
+
+## 6. Generators ("adapters")
+
+`udo gen <path>` runs every generator below for one UDO: the chosen backend
+(`--backend`, else the config's `backend`, else `laravel`) and the chosen
+frontend target (`--target`, default `react`). The frontend root defaults to
+`resources/js` and is set with `--frontend-root`.
+
+Backends:
+
+| Backend | Stack | Status |
+| --- | --- | --- |
+| `laravel` | Laravel (PHP) | shipped; section 6.2 |
+| `laravel-go` | Laravel Go (go.laravel.com) | implemented, passes the WIRE checklist on PostgreSQL and MariaDB; [`docs/backends/laravel-go.md`](backends/laravel-go.md) |
+| `laravel-rust` | Laravel Rust (crate `laravel-rust`) | registered placeholder, no artifacts yet; [`docs/backends/laravel-rust.md`](backends/laravel-rust.md) |
+
+Every backend answers the same HTTP contract, [`docs/WIRE.md`](WIRE.md), so
+the frontend artifacts (sections 6.3 to 6.5) are identical whichever backend
+is chosen.
+
+### 6.1 Write modes
+
+| Mode | Behaviour |
+| --- | --- |
+| regenerated | Rewritten every run. Identical content is reported `UNCHANGED` and the file is not touched. Never edit by hand |
+| scaffold-once | Written only when absent (`SKIP-EXISTS` otherwise). Yours from then on. `--force-scaffold` overwrites it and destroys hand-written code |
+| create-once | The create migration and the snapshot: written only when no `*_create_{table}_table.php` exists. `--force` re-emits them in place, keeping the original timestamp |
+| patched | `routes/api.php`: one line (or block entry) is inserted idempotently |
+| opted out | Reported `SKIP-OPTED-OUT` when the UDO says `custom` or `false` |
+
+`--force` re-emits every generated-tier file, including the create migration
+and snapshot, and never touches scaffold-once files. `--dry-run` returns the
+plan without writing.
+
+### 6.2 Backend `laravel`, shared by every frontend target
+
+| Artifact | Path | Mode |
+| --- | --- | --- |
+| model-base | `app/Models/Generated/{R}Base.php` | regenerated |
+| model-extension | `app/Models/{R}.php` | scaffold-once |
+| migration | `database/migrations/{ts}_create_{table}_table.php` | create-once |
+| snapshot | `udo/.snapshots/{R}.snapshot.json` | create-once (updated by `udo migrate`) |
+| form-request | `app/Http/Requests/{R}Request.php` | regenerated, unless `request: "custom"` |
+| transformer | `app/Http/Resources/{R}Resource.php` | regenerated, unless `transformer: "custom"` |
+| factory | `database/factories/{R}Factory.php` | regenerated, unless `factory: false` |
+| controller-base | `app/Http/Controllers/Generated/{R}ControllerBase.php` | regenerated, unless `controller: "custom"` |
+| controller-extension | `app/Http/Controllers/{R}Controller.php` | scaffold-once, unless `controller: "custom"` |
+| lang-starter | `lang/en/{table}.php` | scaffold-once |
+| routes | `routes/api.php` | patched, unless `controller: "custom"` |
+
+The model base carries `$table`, `$fillable`, `$hidden`, `$appends`, `$casts`,
+`SoftDeletes`, the tenant trait and every relationship method. The extension
+`extends {R}Base` and is where accessors, scopes and project traits live.
+
+### 6.3 Frontend, shared by every target
+
+| Artifact | Path | Mode |
+| --- | --- | --- |
+| ts-module | `{fe}/udo/{R}.ts` | regenerated |
+| urpc-runtime | `{fe}/lib/urpc/client.ts` | scaffold-once |
+| urpc-resource | `{fe}/udo/{R}.urpc.ts` | regenerated |
+| manifest | `{fe}/udo/index.ts` | regenerated from the directory contents |
+| urpc-manifest | `{fe}/udo/urpc.ts` | regenerated from the directory contents |
+
+The TS module exports `fields` (metadata), `createSchema`, `updateSchema`
+(`createSchema.partial()`), `Create`, `Update`, `Shape`, `DayString`,
+`InstantString`, `endpoint` (`/api/{table-kebab}`), `queryKey` and `labelKey`.
+Under a closed write policy the write schemas and types are omitted.
+
+### 6.4 Frontend target `react` (default)
+
+| Artifact | Path | Mode |
+| --- | --- | --- |
+| react-page | `{fe}/features/{table-kebab}/{resource-kebab}-page.tsx` | scaffold-once |
+| resource-page-runtime | `{fe}/lib/udo-ui/resource-page.tsx` | scaffold-once (one per project) |
+
+`--no-react-page` skips both.
+
+### 6.5 Frontend target `autoform`
+
+| Artifact | Path | Mode |
+| --- | --- | --- |
+| autoform-generated | `{fe}/features/{table-kebab}/validation/generated.ts` | regenerated |
+| autoform-config | `{fe}/features/{table-kebab}/validation/autoform-config.ts` | scaffold-once |
+| autoform-form | `{fe}/features/{table-kebab}/{resource-kebab}-form.tsx` | scaffold-once |
+
+### 6.6 The adapter interface
+
+A target stack is a registered set of artifacts, not code in the orchestrator
+(`src/generate/adapter.ts`). An `Adapter` has a `name`, an ordered
+`artifacts` list and an optional `finalize` list; a `FrontendAdapter` may also
+name a `base` layer it builds on (both built-in targets use the shared
+`typescript` layer from section 6.3). Each artifact is one of:
+
+- `regenerate` or `scaffold-once`: `path(ctx)` and `render(ctx)`, plus
+  optional `optOut(ctx)` (a reason string reports `SKIP-OPTED-OUT`) and
+  `enabled(ctx)` (false leaves it out of the plan);
+- `custom`: `emit(ctx, helpers)` plans its own actions, for create-once
+  files, directory manifests and patches. `helpers.writeIfNeeded` keeps
+  `--dry-run` and `UNCHANGED` reporting consistent.
+
+`ctx` carries the UDO, the project config, the project root, the frontend
+directory, the run clock and the force/dry-run flags. The orchestrator owns
+every filesystem rule in section 6.1, so an adapter only says what to write
+and where. A run executes, in order: backend artifacts, the frontend base
+layer, the frontend target, the base layer's `finalize`, the target's
+`finalize`, and the backend's `finalize` (route registration comes last).
+
+A backend may also implement `migrate(ctx, snapshot, diff, helpers)`, the
+hook behind `udo migrate` (section 8):
+
+```ts
+migrate?(
+  ctx: ArtifactContext,   // ctx.doc is the current UDO, ctx.now the clock
+  snapshot: UdoDocument,  // the last migrated UDO
+  diff: UdoDiff,          // diffUdo(snapshot, ctx.doc), never empty
+  helpers: EmitHelpers,   // writeIfNeeded honours --dry-run
+): PlannedAction[] | Promise<PlannedAction[]>;
+```
+
+It returns every file the change touches (a migration plus any registry the
+framework needs patched), not a single file, and must not assume a reversible
+migration: Laravel's has a `down()`, the Go and Rust frameworks' are forward
+only. A `warning` on an action is printed after a real run. The snapshot is
+shared and written by the CLI, never by the hook. A backend without the hook
+makes `udo migrate` fail with a clear error.
+
+Built-in adapters are registered in `src/generate/adapters/index.ts`
+(`laravel`, `laravel-go`, `laravel-rust`, `react`, `autoform`). A new stack
+calls `registerBackend()` or `registerFrontend()` and is then selectable with
+`--backend` or `config.backend` (backends; `resolveBackendName()` applies the
+precedence and `requireBackend()` the check) or `--target` (frontends).
+`gen-preview -a` resolves an artifact by name across every registered
+adapter, the chosen backend's first, so artifact names are globally unique:
+`laravel` and the frontend layers own the bare names (`model-base`,
+`ts-module`), and every other backend prefixes its own (`go-model`,
+`rust-model`).
+
+## 7. URPC
+
+URPC ("UDO RPC") is a typed client over the generated REST API, so the API is
+called like local functions:
+
+```ts
+import { urpc } from '@/udo/urpc';
+const rows = await urpc.product.list();
+const made = await urpc.product.create(input); // Zod-validated before send
+```
+
+- `lib/urpc/client.ts` (scaffold-once) exports `defineResource()`,
+  `configureUrpc(transport)` and the `UrpcTransport`, `UrpcResource` and
+  `UrpcPage` types. It ships a `fetch` default; the project wires it to its
+  HTTP client, auth, CSRF and response envelope once.
+- `udo/{R}.urpc.ts` (regenerated) calls `defineResource<Shape, Create,
+  Update>()` with the TS module's `endpoint`, `queryKey` and schemas. It
+  imports only the runtime and the TS module, never the app's HTTP client.
+- `udo/urpc.ts` (regenerated) assembles one `urpc` object over every
+  `*.urpc.ts` file.
+
+| Method | Verb and path | Input | Returns |
+| --- | --- | --- | --- |
+| `list` | GET `endpoint` | `params?` | `Shape[]` (one page when paginated) |
+| `listPage` | GET `endpoint` | `params?` | `UrpcPage<Shape>` (data plus Laravel `meta`) |
+| `listAll` | GET `endpoint`, every page | `params?` | `Shape[]` |
+| `get` | GET `endpoint/:id` | `id` | `Shape` |
+| `create` | POST `endpoint` | `Create`, parsed by `createSchema` | `Shape` |
+| `update` | PATCH `endpoint/:id` | `id`, `Update`, parsed by `updateSchema` | `Shape` |
+| `remove` | DELETE `endpoint/:id` | `id` | `void` |
+
+A resource under `writes: "readonly"` or `"custom"` gets a client typed as
+`Pick<..., 'endpoint' | 'queryKey' | 'list' | 'listPage' | 'listAll' | 'get'>`,
+so the missing writes are compile errors rather than 405s. See `docs/URPC.md`
+for the design notes.
+
+## 8. Schema evolution: `udo migrate`
+
+`udo gen` snapshots the UDO when it writes the create migration, at
+`udo/.snapshots/{R}.snapshot.json` for every backend.
+`udo migrate <path>` parses the UDO, reads the snapshot, diffs the two with
+the backend-neutral `diffUdo`, prints the summary, hands the diff to the
+backend's `migrate` hook (section 6.6) and, unless `--dry-run`, writes the new
+snapshot. The diff:
+
+- renamed field (explicit `renamedFrom: "old_name"` on the new key, and the
+  snapshot has `old_name` but not the new key): `renameColumn(old, new)` in its
+  own `Schema::table` call ahead of the other changes, reversed last in
+  `down()`. Any property changes are compared against the old declaration.
+  Renames are never inferred: without the marker a vanished field and a new
+  one are a drop plus an add. A marker is inert once the snapshot has the new
+  name. A marker naming a field the snapshot lacks, a field still declared, or
+  a column claimed by two markers is an error;
+- added field: `ADD` column, reversed by a drop in `down()`;
+- removed field: `DROP` column, reversed by re-adding it in `down()`;
+- changed field (any of `type`, `format`, `required`, `nullable`, `unique`,
+  `index`, `default`, `max`, `min`, `length`, `precision`, `scale`,
+  `references`, `onDelete`, `values`): no automatic change; the migration
+  carries a TODO warning for a manual ALTER.
+
+The rename, add and drop lines above describe the `laravel` hook, which
+writes one reversible `database/migrations/{ts}_alter_{table}_table.php`.
+Other backends write their framework's forward-only migration and patch its
+registry. `--dry-run` prints the diff and the files that would be written,
+and writes nothing.
+
+## 9. CLI
+
+| Command | Purpose |
+| --- | --- |
+| `udo validate <path>` | Parse and validate a UDO |
+| `udo gen <path>` | Generate every artifact (`--out`, `--dry-run`, `--force`, `--force-scaffold`, `--backend <name>`, `--target react\|autoform`, `--no-react-page`, `--frontend-root`) |
+| `udo gen-preview <path> -a <artifact>` | Render one artifact to stdout (`--out`, `--backend <name>`) |
+| `udo migrate <path>` | Emit the backend's schema-change migration from the snapshot diff (`--out`, `--dry-run`, `--backend <name>`) |
+
+`--backend` defaults to the project config's `backend` (section 5.3), else
+`laravel`.

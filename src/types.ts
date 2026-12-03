@@ -1,7 +1,6 @@
-/**
- * TypeScript types mirroring the UDO v1 JSON Schema.
- * Kept in sync by hand for now; a future task will codegen these from the schema.
- */
+// TypeScript types mirroring the UDO v1 JSON Schema.
+// Kept in sync by hand for now; a future task will codegen these from the schema.
+// docs/API.md is generated from this file (`pnpm docs:api`).
 
 export type PrimitiveType =
   | 'string'
@@ -13,6 +12,9 @@ export type PrimitiveType =
   | 'tinyInteger'
   | 'unsignedInteger'
   | 'unsignedTinyInteger'
+  | 'smallInteger'
+  | 'unsignedSmallInteger'
+  | 'unsignedBigInteger'
   | 'decimal'
   | 'float'
   | 'double'
@@ -36,7 +38,23 @@ export type ControllerConfig =
       defaultSort?: string;
       search?: string[];
       pageSize?: number;
+      /**
+       * FK column tying each row to auth()->id(). The generated controller
+       * scopes index() to the owner, forces the column on store(), and 404s
+       * show/update/destroy for non-owners. The column is excluded from the
+       * FormRequest and from the TS Create/Update payloads.
+       */
+      ownedBy?: string;
     };
+
+/**
+ * Which write endpoints the generated resource offers.
+ *  - 'open'     (default): full CRUD - index, show, store, update, destroy.
+ *  - 'readonly': index + show only. Nothing writes through the generated stack.
+ *  - 'custom':   index + show only, and the writes live in the scaffolded
+ *                extension controller under whatever URLs it registers.
+ */
+export type WritesPolicy = 'open' | 'readonly' | 'custom';
 
 export interface UdoField {
   type: PrimitiveType;
@@ -56,6 +74,16 @@ export interface UdoField {
   onDelete?: 'cascade' | 'restrict' | 'set null' | 'no action';
   displayField?: string;
   label?: string;
+  /** Exclude from API serialization (Laravel $hidden) + the read Shape. Still writable. */
+  hidden?: boolean;
+  /** Override the inferred Eloquent cast, e.g. 'hashed', 'encrypted', 'encrypted:array'. */
+  cast?: string;
+  /**
+   * The field's previous name. `udo migrate` emits a renameColumn instead of a
+   * drop plus add when the snapshot still has the old name and not the new
+   * one. Harmless to leave in place once the rename has been migrated.
+   */
+  renamedFrom?: string;
   validation?: {
     backend?: string[];
     frontend?: string[];
@@ -119,6 +147,14 @@ export interface UdoNav {
   order?: number;
 }
 
+/** The object form of a UDO's `tenant` fact: a per-resource override. */
+export interface UdoTenant {
+  /** Tenant key for this resource. Omit to inherit the project's tenant.key. */
+  key?: string;
+  /** Overrides the project's tenant.parentValidation for this resource. */
+  parentValidation?: boolean;
+}
+
 export interface UdoDocument {
   $schema?: string;
   udoVersion: 1;
@@ -129,10 +165,26 @@ export interface UdoDocument {
   indexes?: UdoIndex[];
   controller?: ControllerConfig;
   transformer?: 'auto' | 'custom';
+  request?: 'auto' | 'custom';
   factory?: 'auto' | false;
+  /**
+   * Tenant key: the column tying every row to its tenant. Omit to inherit the
+   * project config's `tenant.key` (which applies whenever this resource
+   * declares a field of that name); `false` opts the resource out. The object
+   * form names the key and/or overrides the project's `parentValidation`.
+   */
+  tenant?: string | false | UdoTenant;
+  /** Which write endpoints the generated resource offers. Default 'open'. */
+  writes?: WritesPolicy;
   nav?: UdoNav;
   fields: Record<string, UdoField>;
   relationships?: Record<string, UdoRelationship>;
+  /**
+   * Computed accessor attributes appended to serialization (Laravel $appends).
+   * Accessor bodies live in the model extension; the declared read-only type
+   * flows to the API Resource and the frontend Shape.
+   */
+  appends?: Record<string, { type: PrimitiveType; nullable?: boolean }>;
   views?: {
     form?: UdoFormView;
     table?: UdoTableView;

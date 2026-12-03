@@ -49,7 +49,7 @@ describe('foreignId column ordering (errno 150 regression)', () => {
       'parent_id',
       field({ type: 'foreignId', references: 'categories.id', nullable: true, onDelete: 'set null' }),
     );
-    // The referenced table is the same as the owning table — still valid order.
+    // The referenced table is the same as the owning table - still valid order.
     expect(line).toContain("->nullable()->constrained('categories')");
   });
 

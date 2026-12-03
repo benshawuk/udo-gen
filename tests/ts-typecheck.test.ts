@@ -95,6 +95,7 @@ describe('Generated TS UDO modules typecheck under strict mode', () => {
       'string', 'text', 'longText', 'mediumText',
       'integer', 'bigInteger', 'tinyInteger',
       'unsignedInteger', 'unsignedTinyInteger',
+      'smallInteger', 'unsignedSmallInteger', 'unsignedBigInteger',
       'decimal', 'float', 'double', 'boolean',
       'date', 'dateTime', 'timestamp', 'time',
       'json', 'uuid', 'foreignId', 'binary',
@@ -152,7 +153,7 @@ describe('Generated TS UDO modules typecheck under strict mode', () => {
     assertNoDiagnostics(await renderTsModule(numericEnum), 'EnumNumeric');
   });
 
-  it('rejects invalid TS — sanity check that our typechecker actually fails on errors', () => {
+  it('rejects invalid TS - sanity check that our typechecker actually fails on errors', () => {
     const bad = `import { z } from 'zod';
 const schema = z.object({ x: z.string() });
 type T = z.infer<typeof schema>;

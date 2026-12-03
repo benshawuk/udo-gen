@@ -1,0 +1,10 @@
+{
+  // Test-only parent for the wire fixture's nullable, eager-loaded client_id (laravel-rust live check).
+  "$schema": "../../../../schema/udo-v1.schema.json",
+  "udoVersion": 1,
+  "resource": "Client",
+  "fields": {
+    "organisation_id": { "type": "foreignId", "required": true, "references": "organisations.id" },
+    "name": { "type": "string", "required": true }
+  }
+}

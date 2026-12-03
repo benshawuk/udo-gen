@@ -23,11 +23,23 @@
   "bin": {
     "udo": "./bin/udo"
   },
+  "files": [
+    "dist/",
+    "schema/",
+    "templates/",
+    "php/",
+    "go/",
+    "rust/",
+    "bin/",
+    "README.md",
+    "LICENSE"
+  ],
   "scripts": {
     "build": "tsc",
     "dev": "tsx src/cli.ts",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "docs:api": "tsx scripts/api-reference.ts"
   },
   "dependencies": {
     "ajv": "^8.17.1",
@@ -46,6 +58,7 @@
     "vitest": "^2.1.5",
     "zod": "^3.23.0"
   },
+  "packageManager": "pnpm@11.1.3",
   "engines": {
     "node": ">=18"
   }

@@ -7,10 +7,11 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * Auto-generated ALTER migration from udo/<%= it.resource %>.udo.json diff by udo-gen.
+ * Auto-generated ALTER migration from the <%= it.resource %> UDO diff by udo-gen.
  *
- * Only added/dropped columns are emitted automatically. Type and constraint
- * changes are flagged as warnings — fill those in by hand before running.
+ * Added, dropped and explicitly renamed (renamedFrom) columns are emitted
+ * automatically. Type and constraint changes are flagged as warnings - fill
+ * those in by hand before running.
  */
 return new class extends Migration
 {
@@ -18,17 +19,25 @@ return new class extends Migration
     {
 <% if (it.warnings.length > 0) { %><% it.warnings.forEach(function (w) { %>        // TODO: <%= w %>
 <% }) %>
-<% } %>        Schema::table('<%= it.table %>', function (Blueprint $table) {
+<% } %><% const mainUp = it.addColumns.length + it.dropColumns.length > 0 || it.renameColumns.length === 0; %><% if (it.renameColumns.length > 0) { %>        Schema::table('<%= it.table %>', function (Blueprint $table) {
+<% it.renameColumns.forEach(function (l) { %>            <%= l %>
+<% }) %>        });
+<% if (mainUp) { %>
+<% } %><% } %><% if (mainUp) { %>        Schema::table('<%= it.table %>', function (Blueprint $table) {
 <% it.addColumns.forEach(function (l) { %>            <%= l %>
 <% }) %><% it.dropColumns.forEach(function (l) { %>            <%= l %>
 <% }) %>        });
-    }
+<% } %>    }
 
     public function down(): void
     {
-        Schema::table('<%= it.table %>', function (Blueprint $table) {
+<% if (it.reverseAddDrops.length + it.reverseDropAdds.length > 0 || it.reverseRenames.length === 0) { %>        Schema::table('<%= it.table %>', function (Blueprint $table) {
 <% it.reverseAddDrops.forEach(function (l) { %>            <%= l %>
 <% }) %><% it.reverseDropAdds.forEach(function (l) { %>            <%= l %>
 <% }) %>        });
-    }
+<% } %><% if (it.reverseRenames.length > 0) { %><% if (it.reverseAddDrops.length + it.reverseDropAdds.length > 0) { %>
+<% } %>        Schema::table('<%= it.table %>', function (Blueprint $table) {
+<% it.reverseRenames.forEach(function (l) { %>            <%= l %>
+<% }) %>        });
+<% } %>    }
 };

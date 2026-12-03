@@ -8,9 +8,11 @@
 
 ## What is a UDO?
 
-A **Unified Data Object** is a single declarative file (`{Resource}.udo.json`, written
-in JSONC) that states the *facts* about a resource: its fields, their types and
-validation, its relationships, and a few UI hints. It never contains logic.
+A **Unified Data Object** is a single declarative file that states the *facts* about
+a resource: its fields, their types and validation, its relationships, and a few UI
+hints. It never contains logic. It comes in two interchangeable authoring formats:
+`{Resource}.udo.json` (JSONC) and `{Resource}.pudo.php` (**PUDO** - the same facts
+written as a Laravel-style PHP class; see [PUDO](#pudo-authoring-the-udo-in-php)).
 
 From that one file, `udo gen` produces the Eloquent model, migration, FormRequest,
 API Resource, factory, controller, route entry, TypeScript module (with Zod schemas),
@@ -53,10 +55,22 @@ tied to either.
 
 Adding support for another stack means writing new adapters against the same UDO -
 the schema, your `.udo.json` files, and the `udo` CLI stay exactly as they are. A new
-backend or frontend never requires changing the source of truth. Concretely, each
-adapter is a small `render*(doc)` module (see `src/generate/`) plus an Eta template
-(see `templates/`); a Django or Vue target would be a sibling set of those, selected
-per output.
+backend or frontend never requires changing the source of truth. Concretely, an
+adapter is a registered, ordered list of artifacts, each a small `render*(doc)`
+module (see `src/generate/`) plus an Eta template (see `templates/`), declared in
+`src/generate/adapters/`. A Django or Vue target is a sibling adapter registered
+with `registerBackend()` / `registerFrontend()`; see
+[the adapter interface](docs/SPEC.md#66-the-adapter-interface).
+
+Two more backends ship alongside it: `laravel-go`
+([Laravel Go](docs/backends/laravel-go.md)) and `laravel-rust`
+([Laravel Rust](docs/backends/laravel-rust.md)), chosen with
+`udo gen --backend <name>` or `"backend"` in `udo/config.json`. Both must
+answer the same HTTP contract as the Laravel adapter, written down in
+[`docs/WIRE.md`](docs/WIRE.md), so the generated frontends work unchanged; both are
+verified live on PostgreSQL and MariaDB. A UDO can also be written in Go
+(`{Resource}.gudo.go`, [GUDO](docs/authoring/gudo.md)) or Rust
+(`{Resource}.rudo.rs`, [RUDO](docs/authoring/rudo.md)), as well as JSON and PHP.
 
 ## Install
 
@@ -73,15 +87,212 @@ pnpm link /path/to/udo-gen
 
 ## Quick start
 
+From the Laravel project root, with the UDO files in `udo/`:
+
 ```bash
 udo validate udo/Product.udo.json     # parse + validate against the v1 schema
-udo gen-preview udo/Product.udo.json  # render one artifact to stdout
-udo gen      udo/Product.udo.json     # write all artifacts into the project
-udo migrate  udo/Product.udo.json     # diff vs snapshot, emit an additive ALTER migration
+udo gen      udo/Product.udo.json     # write every artifact into the project
+php artisan migrate                   # run the generated create migration
+
+# later, after editing the UDO:
+udo gen      udo/Product.udo.json     # refresh the regenerated files
+udo migrate  udo/Product.udo.json     # diff vs snapshot, emit an ALTER migration (add, drop, renamedFrom)
 ```
+
+`udo gen --dry-run` prints the plan without writing, and
+`udo gen-preview udo/Product.udo.json -a <artifact>` renders a single artifact to
+stdout when you want to inspect one template's output.
+
+Generate resources in foreign-key order (parents first): each create migration
+is timestamped when it is generated, and that is the order `php artisan migrate`
+runs them in.
 
 `udo gen` is idempotent: scaffold-once files are preserved and migrations are never
 duplicated.
+
+Two flags control that idempotence, and they are deliberately different things:
+
+| Flag | Re-emits | Touches your code |
+| --- | --- | --- |
+| `--force` | every generated-tier file, **including** the create migration and the snapshot | never |
+| `--force-scaffold` | the scaffold-once files too (`Model.php`, `Controller.php`, the page, the lang file) | **yes - overwrites hand-written code** |
+
+Use `--no-react-page` when a React app already has its own page architecture.
+The default still emits the page and its ResourcePage runtime. Files whose
+generated contents are identical are reported as `UNCHANGED` and keep their
+modification time.
+
+Use `--force` after changing a template or upgrading udo-gen: it re-emits the
+create migration over the same filename, so the migration keeps its place in the
+run order (re-run it only if it has not been applied yet). Reach for
+`--force-scaffold` only when you genuinely want a fresh scaffold.
+
+---
+
+## Project config (`udo/config.json`)
+
+Facts that are true of every resource in a project live next to the UDO files, in
+`udo/config.json`. It is optional - a project without one behaves exactly as
+udo-gen always has.
+
+```jsonc
+{
+  "$schema": "../node_modules/udo-gen/schema/udo-config.schema.json",
+
+  // Every generated apiResource line is maintained inside ONE block wrapped in
+  // this middleware. Without this key, lines are appended at the end of
+  // routes/api.php, outside every group, and `udo gen` warns that they are.
+  "routes": { "middleware": ["auth:sanctum"] },
+
+  // Multi-tenancy. A resource is tenant-scoped when it declares this column.
+  "tenant": {
+    "key": "organisation_id",
+    "trait": "App\\Models\\Concerns\\BelongsToOrganisation",
+    // Optional, default true. False keeps plain `exists:` rules for parent
+    // keys - see "Tenancy" below for when that is the right call.
+    "parentValidation": true
+  }
+}
+```
+
+### Routes: one guarded block
+
+With `routes.middleware` declared, `udo gen` maintains a single sentinel-delimited
+block and puts every new resource inside it:
+
+```php
+// >>> udo-gen:routes
+//
+// Managed block: `udo gen` maintains the apiResource lines below, inside the
+// middleware declared in udo/config.json. ...
+Route::middleware(['auth:sanctum'])->group(function () {
+    // >>> udo-gen:Product
+    Route::apiResource('products', ProductController::class);
+});
+// <<< udo-gen:routes
+```
+
+Rules the generator holds to:
+
+- A route already registered **outside** the block is left exactly where it is,
+  untouched. Projects move lines behind their own middleware and add
+  `->except(...)` and comments; silently relocating that is not the generator's
+  business. Adopt an old line by moving it inside the markers yourself - keep its
+  `// >>> udo-gen:{Resource}` sentinel, which is what stops re-injection.
+- Inside the block, udo-gen owns the text: it rewrites its own entry when the
+  resource's write policy changes.
+- `"middleware": []` is a valid declaration - you get the block with no group
+  wrapper.
+- Declaring no `routes` key at all keeps the historical append behaviour, byte for
+  byte, and prints a warning on every run.
+
+### Tenancy
+
+`tenant.key` names the column that ties a row to its tenant. It applies to every
+resource that declares a field of that name, so the tenant table itself and
+reference data opt out by construction; `"tenant": false` in a UDO opts out
+explicitly, and `"tenant": "column"` names a key without any project config.
+
+For a tenant-scoped resource, udo-gen:
+
+- drops the tenant key from `$fillable` and from the FormRequest, so a client
+  cannot post it and plant a row in another tenant (the column, its index and its
+  `belongsTo` are still generated, and it stays readable in the API Resource and
+  the TS `Shape`);
+- applies `tenant.trait` to the generated model base, so the global scope and the
+  fill-on-create behaviour arrive without anyone remembering to add them;
+- validates parent keys **through the parent model** rather than its table:
+
+```php
+'request_case_id' => [$isUpdate ? 'sometimes' : 'required', 'integer',
+    $this->existsInTenant(\App\Models\RequestCase::class)],
+```
+
+A bare `exists:request_cases,id` queries the table and knows nothing about
+tenants, so it accepts another tenant's parent. The generated closure runs
+`RequestCase::query()->whereKey($value)->exists()`, which applies every global
+scope the model declares. **What it does not guarantee:** it is only as strong as
+the model's own scopes - with no tenant context (console, queue, a deliberately
+unscoped path) it degrades to an ordinary existence check, it also excludes
+soft-deleted parents, and it is not a database constraint. The trait owns
+tenancy; udo-gen only stops generating code that undermines it.
+
+#### Opting out of the parent check: `tenant.parentValidation`
+
+```jsonc
+"tenant": { "key": "organisation_id", "trait": "...", "parentValidation": false }
+```
+
+The flag defaults to `true`, so leaving it out is the behaviour described above.
+Setting it to `false` turns off **only** the parent-key half: the tenant key is
+still dropped from `$fillable`, the FormRequest and the TS write payloads, the
+trait is still applied, and parent keys go back to the plain
+`exists:request_cases,id` rule, byte for byte as before the tenant fact existed.
+
+It exists because the scoped check is not always an addition - in some projects
+it is a change. A project that already enforces tenancy at the model layer (route
+model binding through the global scope, a saving hook that refuses a foreign
+parent) answers **404** for a parent belonging to another tenant, which is the
+right answer: from that client's side the row does not exist, and saying so
+reveals nothing. `existsInTenant` fires earlier, at validation, and turns the
+same request into a **422**. That is a contract change on every endpoint with a
+parent key, and if the project's tests pin the 404 - as they should - the
+generator would be rewriting a decision the project has already made and covered.
+So `parentValidation: false` says "tenancy is enforced below me, leave the
+request layer alone", and the generated FormRequest stops competing with it.
+
+Use it only when that enforcement genuinely exists. With no model-layer scoping,
+turning the check off leaves a bare `exists:` rule that accepts another tenant's
+parent, which is the hole the fact was added to close.
+
+A single resource can override the project either way, with the object form of
+its own `tenant` fact:
+
+```jsonc
+"tenant": { "parentValidation": false }   // key still inherited from the project
+```
+
+### Write policy
+
+`writes` is a per-resource fact, for pipeline-owned resources whose state must not
+be POSTed into existence:
+
+| `writes` | Routes | Generated controller | TS module | URPC client |
+| --- | --- | --- | --- | --- |
+| `"open"` (default) | full apiResource | index/show/store/update/destroy | schemas + types | full CRUD |
+| `"readonly"` | `->only(['index', 'show'])` | index/show | no create/update schemas | `list`/`get` only |
+| `"custom"` | `->only(['index', 'show'])` | index/show | schemas kept | `list`/`get` only |
+
+The FormRequest is generated either way, so bespoke endpoints in the extension
+controller can reuse it. `readonly` means nothing writes through this resource;
+`custom` means the writes exist but are yours - written in the extension
+controller, registered under your own routes, with their own payloads. In both
+cases the generated client never advertises a call the server does not answer.
+
+### Custom controllers and relationships
+
+Set `controller: "custom"` for endpoints whose URL or payload is not flat CRUD.
+The generator then skips the controller base and extension and does not inject
+resource routes. Write the controller and routes in the app; `request: "custom"`
+and `transformer: "custom"` independently opt out of those artifacts when the
+endpoint also needs custom validation or response shape. `writes: "custom"`
+has a different role: it keeps generated read routes and the extension
+controller, while leaving write routes to the app.
+
+Nested endpoints and multipart payloads need explicit routing, authorization,
+validation, and upload rules. A UDO field list does not specify those rules, so
+they are not inferred. A many-to-many relationship also does not specify pivot
+columns, constraints, or lifecycle; create pivot migrations in the app.
+
+### Dates on the wire
+
+Generated Zod schemas accept `YYYY-MM-DD` for `date` and an offset ISO instant
+for `dateTime` and `timestamp`. Generated response shapes expose `DayString`
+and `InstantString` template literal types. Laravel's ordinary `date` cast can
+serialize a day as an instant; use an app-level date cast or transformer that
+emits a bare day string for each date field. Verify the actual PHP response,
+including resource collection and detail responses, before relying on the
+frontend type. Datetime and timestamp casts should serialize as ISO instants.
 
 ---
 
@@ -117,6 +328,16 @@ Most real UDOs are a fraction of this size; this one is a tour.
   "transformer": "auto",          // "auto" | "custom" (skip the API Resource)
   "factory": "auto",              // "auto" | false (skip the factory)
 
+  // Which write endpoints the generated resource offers. Default "open".
+  // "readonly" / "custom" register index + show only - see Write policy above.
+  "writes": "open",
+
+  // Tenant key. Omit to inherit the project config's tenant.key; false opts
+  // this resource out; a string names the column outright. The object form,
+  // { "key": "...", "parentValidation": false }, names the key and/or
+  // overrides the project's parent-key check for this resource alone.
+  "tenant": false,
+
   // Sidebar/navigation hint consumed by the React scaffold.
   "nav": { "section": "Content", "icon": "newspaper", "order": 20 },
 
@@ -133,10 +354,8 @@ Most real UDOs are a fraction of this size; this one is a tour.
       "required": true,
       "format": "slug",            // semantic flavour -> widget + validation default
       "max": 255,
-      "unique": true,              // DB unique constraint + unique index
-      "validation": {
-        "backend": ["unique:articles,slug"]  // DB-aware rule: backend only
-      }
+      "unique": true               // unique index + a backend Rule::unique that
+                                   // ignores the row being updated
     },
 
     "body": {
@@ -221,8 +440,9 @@ Most real UDOs are a fraction of this size; this one is a tour.
     "featuredImage": { "type": "hasOne",  "model": "Image",  "foreignKey": "article_id" },
     "revisions":     { "type": "hasMany", "model": "Revision" },
     "tags":          { "type": "belongsToMany", "model": "Tag", "pivot": "article_tag" },
-    "comments":      { "type": "morphMany", "model": "Comment", "morphName": "commentable" },
-    "owner":         { "type": "morphTo",  "model": "Article", "morphName": "ownable" }
+    "comments":      { "type": "morphMany", "model": "Comment", "morphName": "commentable" }
+    // morphTo is the other side of a morphMany and lives on the child
+    // (Comment here) - see "Relationship types" below.
   },
 
   // --- Composite indexes (single-column indexes use field-level flags) ------
@@ -272,7 +492,7 @@ below; a different target stack would supply its own equivalent set:
 | factory                | `database/factories/ArticleFactory.php`                    | regen (unless `false`)  |
 | controller-base        | `app/Http/Controllers/Generated/ArticleControllerBase.php` | regen (unless `custom`) |
 | controller-extension   | `app/Http/Controllers/ArticleController.php`               | scaffold-once   |
-| routes                 | `routes/api.php` (apiResource line injected)              | patched         |
+| routes                 | `routes/api.php` (apiResource line in the managed block)  | patched         |
 | lang-starter           | `lang/en/articles.php`                                     | scaffold-once   |
 | ts-module              | `resources/js/udo/Article.ts` (types + Zod + endpoint)    | regenerated     |
 | manifest               | `resources/js/udo/index.ts`                               | regenerated     |
@@ -284,13 +504,126 @@ below; a different target stack would supply its own equivalent set:
 
 ---
 
+## PUDO: authoring the UDO in PHP
+
+If your team lives in Laravel, the same UDO can be written as a PHP class instead of
+JSONC - a **PUDO** (`{Resource}.pudo.php`). It is not a different schema: a PUDO
+serializes to the identical UDO v1 document, validates against the same JSON Schema,
+and feeds the same adapters. Field declarations read like a Laravel migration:
+
+```php
+<?php
+
+use Pudo\Blueprint;
+use Pudo\Controller;
+use Pudo\Relations;
+use Pudo\Resource;
+
+class Product extends Resource
+{
+    protected ?string $table = 'products';   // optional; defaults to snake_case plural
+    protected bool $softDeletes = true;
+    protected string $writes = 'open';       // 'open' | 'readonly' | 'custom'
+    // protected string|false|array|null $tenant = false;   // opt out of the project tenant key
+
+    public function fields(Blueprint $table): void
+    {
+        $table->string('title')->required()->max(255);
+
+        $table->string('slug')->required()->format('slug')->max(255)->unique();
+
+        $table->decimal('price', precision: 10, scale: 2)
+            ->format('currency')->required()->min(0);
+
+        $table->enum('status', ['draft', 'published', 'archived'])
+            ->required()->default('draft');
+
+        $table->foreignId('category_id')->required()
+            ->references('categories.id')->cascadeOnDelete()
+            ->displayField('name');
+
+        $table->dateTime('published_at')->nullable()->index();
+
+        $table->index(['status', 'published_at']);   // composite index
+    }
+
+    public function relationships(Relations $relations): void
+    {
+        $relations->belongsToMany('tags', 'Tag')->pivot('product_tag');
+        $relations->hasMany('reviews', 'Review');
+    }
+
+    public function controller(): string|Controller
+    {
+        return Controller::auto()
+            ->eagerLoad('category')
+            ->defaultSort('-created_at')
+            ->pageSize(50);
+    }
+}
+```
+
+Every CLI command accepts either format:
+
+```bash
+udo validate udo/Product.pudo.php
+udo gen      udo/Product.pudo.php
+udo migrate  udo/Product.pudo.php
+```
+
+How it works: the CLI evaluates the file with your `php` binary (PHP 8.1+ required on
+PATH), the class serializes itself to the canonical JSON document, and everything
+downstream is shared with the JSONC path. The "facts, not code" rule still applies -
+the class body is a declaration, not a place for logic.
+
+The full vocabulary maps 1:1 onto the JSONC syntax:
+
+- Document knobs are properties: `$resource` (defaults to the class name), `$table`,
+  `$timestamps`, `$softDeletes`, `$transformer`, `$request`, `$factory`, `$tenant`,
+  `$writes`, `$nav`, and `$appends` (computed accessors: `['has_password' => 'boolean', 'display_name' =>
+  ['type' => 'string', 'nullable' => true]]` - the accessor bodies live in your model
+  extension; the declared type flows to the API Resource and the frontend Shape).
+- One `Blueprint` method per primitive type (`string`, `text`, `decimal`,
+  `foreignId`, ...) plus the `enum($name, [...])` convenience. Field modifiers mirror
+  the JSON properties: `required()`, `nullable()`, `unique()`, `index()`,
+  `default()`, `max()`, `min()`, `length()`, `precision()`, `scale()`, `values()`,
+  `references()`, `onDelete()` (or `cascadeOnDelete()` etc.), `displayField()`,
+  `label()`, `hidden()` (kept out of API output and the read Shape, still writable,
+  for secrets), `cast()` (override the inferred Eloquent cast, e.g. `'hashed'`,
+  `'encrypted'`), `rules()`, `skipRules()`, `widget()`, `help()`, `placeholder()`,
+  `displayFormat()`.
+- Composite indexes: `$table->index([...])` / `$table->unique([...], name: ...)`.
+- Relationships: `$relations->hasOne(...)`, `hasMany`, `belongsToMany`, `morphMany`,
+  `morphTo`, with `foreignKey()`, `localKey()`, `pivot()`, `morphName()` modifiers.
+- Views: override `views(Views $views)` and call `$views->form(...)`,
+  `$views->table(...)`, `$views->card(...)` with named arguments.
+
+See [`examples/Article.pudo.php`](examples/Article.pudo.php) for a full-surface tour
+(the PHP twin of the annotated JSONC example above) and
+[`examples/Product.pudo.php`](examples/Product.pudo.php) for the PHP twin of
+[`examples/Product.udo.json`](examples/Product.udo.json).
+
+For IDE autocomplete inside a Laravel project, point composer's dev autoload at the
+runtime that ships with udo-gen (the classes are only needed while authoring; nothing
+PUDO-related runs in your app):
+
+```jsonc
+// composer.json
+"autoload-dev": {
+  "psr-4": { "Pudo\\": "node_modules/udo-gen/php/src/" }
+}
+```
+
+---
+
 ## Syntax reference
 
 ### Field types
 
 ```
 string  text  longText  mediumText
-integer  bigInteger  tinyInteger  unsignedInteger  unsignedTinyInteger
+integer  bigInteger  tinyInteger  smallInteger
+unsignedInteger  unsignedTinyInteger  unsignedSmallInteger  unsignedBigInteger
 decimal  float  double
 boolean
 date  dateTime  timestamp  time
@@ -302,11 +635,17 @@ json  uuid  foreignId  binary
 `email`, `url`, `slug`, `uuid`, `ipAddress`, `password`, `phone`, `currency`,
 `percent`, `richText`, `markdown`, `color`.
 
+### Document properties
+
+`udoVersion` (required), `resource` (required), `fields` (required), `table`,
+`timestamps`, `softDeletes`, `indexes`, `controller`, `transformer`, `request`,
+`factory`, `tenant`, `writes`, `nav`, `relationships`, `appends`, `views`.
+
 ### Field properties
 
 `type` (required), `format`, `required`, `nullable`, `unique`, `index`, `default`,
 `max`, `min`, `length`, `precision`, `scale`, `values` (enum), `references`,
-`onDelete`, `displayField`, `label`, `validation` (`backend` / `frontend` / `skip`),
+`onDelete`, `displayField`, `label`, `hidden`, `cast`, `renamedFrom`, `validation` (`backend` / `frontend` / `skip`),
 `ui` (`widget` / `help` / `placeholder` / `format`).
 
 ### Relationship types
@@ -314,16 +653,36 @@ json  uuid  foreignId  binary
 `hasOne`, `hasMany`, `belongsToMany`, `morphTo`, `morphMany`. `belongsTo` is
 inferred from any `foreignId` field - never declare it.
 
+`morphTo` is the child side of a `morphMany`. Declare the two morph columns as
+fields; Laravel reads `{morphName}_type` and `{morphName}_id`:
+
+```jsonc
+// Comment.udo.json - comments that can belong to an Article, a Video, ...
+"fields": {
+  "body":             { "type": "text", "required": true },
+  "commentable_type": { "type": "string", "required": true },
+  "commentable_id":   { "type": "unsignedBigInteger", "required": true }
+},
+"relationships": {
+  "commentable": { "type": "morphTo", "model": "Comment", "morphName": "commentable" }
+},
+"indexes": [{ "columns": ["commentable_type", "commentable_id"] }]
+```
+
 For the full authoring guide (conventions, validation escape hatches, anti-patterns),
-see [`skills/udo-author/SKILL.md`](skills/udo-author/SKILL.md).
+see [`skills/udo-author/SKILL.md`](skills/udo-author/SKILL.md). The locked v1 design
+(every construct, every generator, the write modes and URPC) is in
+[`docs/SPEC.md`](docs/SPEC.md).
 
 ## Repo layout
 
 ```
 src/         TypeScript source for the CLI and generators
-schema/      JSON Schema for the UDO format (udo-v1.schema.json)
+schema/      JSON Schema for the UDO format (udo-v1.schema.json) and the
+             project config (udo-config.schema.json)
+php/         PUDO runtime (Pudo\* classes) + evaluator for .pudo.php files
 templates/   Eta templates, one per artifact
-examples/    Worked example UDOs
+examples/    Worked example UDOs (both .udo.json and .pudo.php)
 skills/      The udo-author skill (full authoring guide)
 tests/       Vitest suite
 bin/         Shell entry point (udo -> dist/cli.js)
@@ -336,6 +695,7 @@ pnpm install
 pnpm build       # tsc -> dist/
 pnpm test        # vitest
 pnpm typecheck   # tsc --noEmit
+pnpm docs:api    # regenerate docs/API.md from src/types.ts
 ```
 
 ## Status

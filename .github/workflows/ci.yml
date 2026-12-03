@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # pnpm version comes from the packageManager field in package.json.
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: pnpm
+
+      # PHP runs the PUDO evaluator and the `php -l` syntax checks on generated
+      # files. Without it those tests skip rather than fail, so install it to
+      # keep them honest.
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          tools: none
+          coverage: none
+
+      # Go and Cargo evaluate GUDO (.gudo.go) and RUDO (.rudo.rs) files, and
+      # their tests skip without them. The live Laravel Go and Laravel Rust
+      # checks (UDO_LIVE_GO, UDO_LIVE_RUST) need databases and stay opt-in.
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm test

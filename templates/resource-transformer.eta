@@ -8,7 +8,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
 /**
- * Auto-generated from udo/<%= it.resource %>.udo.json by udo-gen.
+ * Auto-generated from the <%= it.resource %> UDO by udo-gen.
  *
  * DO NOT EDIT. Set `transformer: "custom"` in the UDO if you need to write
  * your own.
@@ -23,6 +23,7 @@ class <%= it.resource %>Resource extends JsonResource
         return [
             'id' => $this->id,
 <% it.fieldKeys.forEach(function (k) { %>            '<%= k %>' => $this-><%= k %>,
+<% }) %><% it.appendKeys.forEach(function (a) { %>            '<%= a %>' => $this-><%= a %>,
 <% }) %><% if (it.timestamps) { %>            'created_at' => $this->created_at?->toISOString(),
             'updated_at' => $this->updated_at?->toISOString(),
 <% } %><% if (it.relations.length > 0) { %>

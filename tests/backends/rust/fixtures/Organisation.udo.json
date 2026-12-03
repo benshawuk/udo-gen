@@ -1,0 +1,9 @@
+{
+  // Test-only parent for the wire fixture's tenant key (laravel-rust live check).
+  "$schema": "../../../../schema/udo-v1.schema.json",
+  "udoVersion": 1,
+  "resource": "Organisation",
+  "fields": {
+    "name": { "type": "string", "required": true }
+  }
+}

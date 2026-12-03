@@ -67,7 +67,11 @@
             "scopes": { "type": "array", "items": { "type": "string" } },
             "defaultSort": { "type": "string" },
             "search": { "type": "array", "items": { "type": "string" } },
-            "pageSize": { "type": "integer", "minimum": 1, "maximum": 200 }
+            "pageSize": { "type": "integer", "minimum": 1, "maximum": 200 },
+            "ownedBy": {
+              "type": "string",
+              "description": "FK column tying each row to the authenticated user. Scopes index, forces the column on store, 404s non-owner access, and excludes the column from the FormRequest and TS write payloads."
+            }
           },
           "required": ["mode"]
         }
@@ -79,6 +83,11 @@
       "enum": ["auto", "custom"],
       "default": "auto"
     },
+    "request": {
+      "description": "How the FormRequest is generated. 'custom' keeps a hand-written request (skip regeneration) when validation carries logic the schema can't express (conditional rules, injected fields, auth).",
+      "enum": ["auto", "custom"],
+      "default": "auto"
+    },
     "factory": {
       "description": "Whether to emit a Laravel factory.",
       "oneOf": [
@@ -86,6 +95,33 @@
         { "const": false }
       ],
       "default": "auto"
+    },
+    "tenant": {
+      "description": "Tenant key: the column tying every row of this resource to its tenant. Omit to inherit the project config's tenant.key (which applies whenever this resource declares a field of that name); false opts this resource out; the object form names the key and/or overrides the project's tenant.parentValidation for this resource. A tenant key is excluded from $fillable, from the FormRequest and from the TS write payloads, and turns parent-key existence checks into model-scoped ones unless parentValidation is off.",
+      "oneOf": [
+        { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+        { "const": false },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "key": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]*$",
+              "description": "Tenant key for this resource. Omit to inherit the project config's tenant.key."
+            },
+            "parentValidation": {
+              "type": "boolean",
+              "description": "Overrides the project config's tenant.parentValidation for this resource. False keeps plain exists: rules for parent keys, leaving cross-tenant parents to the model layer."
+            }
+          }
+        }
+      ]
+    },
+    "writes": {
+      "description": "Which write endpoints the generated resource offers. 'open' is full CRUD. 'readonly' registers index/show only. 'custom' registers index/show only and leaves every write to the scaffolded extension controller.",
+      "enum": ["open", "readonly", "custom"],
+      "default": "open"
     },
     "nav": {
       "type": "object",
@@ -114,6 +150,22 @@
       },
       "additionalProperties": false
     },
+    "appends": {
+      "type": "object",
+      "description": "Computed accessor attributes appended to serialization (Laravel $appends). The accessor bodies live in the model extension (App\\Models\\{Resource}); declare their read-only type here so it flows to the API Resource and the frontend Shape.",
+      "patternProperties": {
+        "^[a-z][a-z0-9_]*$": {
+          "type": "object",
+          "required": ["type"],
+          "additionalProperties": false,
+          "properties": {
+            "type": { "$ref": "#/$defs/primitiveType" },
+            "nullable": { "type": "boolean", "default": false }
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "views": {
       "type": "object",
       "description": "Optional UI structure for form/table/card views. All optional with sensible defaults.",
@@ -138,6 +190,9 @@
         "tinyInteger",
         "unsignedInteger",
         "unsignedTinyInteger",
+        "smallInteger",
+        "unsignedSmallInteger",
+        "unsignedBigInteger",
         "decimal",
         "float",
         "double",
@@ -206,6 +261,20 @@
           "type": "string",
           "description": "Translation key override. If omitted, convention is '{resource}.fields.{field_name}'."
         },
+        "hidden": {
+          "type": "boolean",
+          "default": false,
+          "description": "Exclude this attribute from API serialization (Laravel $hidden). Dropped from the generated read Shape, but still writable on create/update (e.g. password)."
+        },
+        "cast": {
+          "type": "string",
+          "description": "Override the inferred Eloquent cast, e.g. 'hashed', 'encrypted', 'encrypted:array'. Takes precedence over the type-derived cast."
+        },
+        "renamedFrom": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "description": "The field's previous name. `udo migrate` emits a renameColumn instead of a drop plus add when the snapshot still has the old name and not the new one. Harmless to leave in place once the rename has been migrated."
+        },
         "validation": {
           "type": "object",
           "description": "Escape hatches for FE/BE validation divergence. Use only when semantic facets aren't enough.",
@@ -256,7 +325,7 @@
       "properties": {
         "type": {
           "enum": ["hasOne", "hasMany", "belongsToMany", "morphTo", "morphMany"],
-          "description": "Cardinality. belongsTo is NOT here — declare via foreignId field instead."
+          "description": "Cardinality. belongsTo is NOT here - declare via foreignId field instead."
         },
         "model": {
           "type": "string",

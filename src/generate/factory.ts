@@ -9,6 +9,15 @@ const templateDir = resolve(here, '..', '..', 'templates');
 const eta = new Eta({ views: templateDir, autoEscape: false, autoTrim: false });
 
 function fakeForField(name: string, field: UdoField): string {
+  if (field.default !== undefined) {
+    if (field.default === null) return 'null';
+    if (typeof field.default === 'boolean') return field.default ? 'true' : 'false';
+    if (typeof field.default === 'number') return String(field.default);
+    return `'${field.default.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
+  }
+
+  if (field.nullable && (field.type === 'dateTime' || field.type === 'timestamp')) return 'null';
+
   // Enum: random element from list
   if (Array.isArray(field.values) && field.values.length > 0) {
     const items = field.values
@@ -38,7 +47,11 @@ function fakeForField(name: string, field: UdoField): string {
     case 'uuid':
       return 'fake()->uuid()';
     case 'slug':
-      return 'fake()->slug()';
+      // fake()->slug() runs to 60+ characters; trim to a declared max so the
+      // factory passes the generated FormRequest, without a trailing hyphen.
+      return typeof field.max === 'number'
+        ? `rtrim(substr(fake()->slug(), 0, ${field.max}), '-')`
+        : 'fake()->slug()';
     case 'ipAddress':
       return 'fake()->ipv4()';
     case 'password':
@@ -68,13 +81,16 @@ function fakeForField(name: string, field: UdoField): string {
       return 'fake()->paragraphs(2, true)';
     case 'integer':
     case 'bigInteger':
-    case 'tinyInteger': {
+    case 'tinyInteger':
+    case 'smallInteger': {
       const min = field.min ?? -1000;
       const max = field.max ?? 1000;
       return `fake()->numberBetween(${min}, ${max})`;
     }
     case 'unsignedInteger':
-    case 'unsignedTinyInteger': {
+    case 'unsignedTinyInteger':
+    case 'unsignedSmallInteger':
+    case 'unsignedBigInteger': {
       const min = field.min ?? 0;
       const max = field.max ?? 1000;
       return `fake()->numberBetween(${min}, ${max})`;

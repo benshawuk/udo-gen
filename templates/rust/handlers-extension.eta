@@ -1,0 +1,21 @@
+//! The <%= it.resource %> API handlers. udo-gen wrote this file once; it is yours to edit.
+//!
+//! Every action comes from `generated/<%= it.module %>.rs`. To replace one, define `index`, `show`,
+//! `store`, `update` or `destroy` here: a local function shadows the re-exported one. An action
+//! that validates a request itself must call `crate::udo::runtime::validate`, which hands the
+//! tenant to the tenant-scoped rules and orders the errors; `request.validate()` skips both.
+<% if (it.writes === 'custom') { %>//!
+//! The UDO declares `writes: "custom"`: write your store, update and destroy actions here and
+//! route them yourself.
+<% } %><% if (it.custom) { %>//!
+//! The UDO makes <%= it.custom %> yours ("custom"): below, they start as
+//! udo-gen would generate them.
+<% } %>
+
+<% if (it.uses) { %><%= it.uses %>
+
+<% } %>pub use super::generated::<%= it.module %>::*;
+<% if (it.items) { %>
+
+<%= it.items %>
+<% } %>

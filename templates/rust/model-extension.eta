@@ -1,0 +1,14 @@
+//! The <%= it.resource %> model. udo-gen wrote this file once; it is yours to edit.
+//!
+//! The struct, its enums and its relations are generated in `src/models/generated/<%= it.snake %>.rs`
+//! and re-exported here. Add methods, scopes and hooks in `impl <%= it.resource %>` blocks below.
+
+<% if (it.uses) { %><%= it.uses %>
+
+<% } %>pub use super::generated::<%= it.snake %>::*;
+<% if (it.accessors) { %>
+
+impl <%= it.resource %> {
+<%= it.accessors %>
+}
+<% } %>

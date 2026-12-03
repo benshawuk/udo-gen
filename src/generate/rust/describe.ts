@@ -1,0 +1,497 @@
+import type { ProjectConfig } from '../../config.js';
+import type { PrimitiveType, UdoDocument, UdoField } from '../../types.js';
+import {
+  ownedByColumn,
+  serverManagedColumns,
+  tenantColumn,
+  tenantParentValidation,
+  writesPolicy,
+} from '../../utils/doc.js';
+import {
+  defaultTable,
+  deriveBelongsTo,
+  pascalToSnake,
+  singularize,
+  snakeToCamel,
+  snakeToPascal,
+} from '../../utils/naming.js';
+import { fieldIdent } from './syntax.js';
+
+/**
+ * Everything the laravel-rust renderers need to know about one UDO, worked out once: Rust names
+ * and types for every column, the wire encoding of each, the relations, and the facts that steer
+ * the handlers (tenancy, ownership, soft deletes, sorting, paging, write policy).
+ */
+
+export interface RustEnum {
+  name: string;
+  variants: { ident: string; value: string }[];
+}
+
+export interface RustColumn {
+  /** Column name, JSON key. */
+  name: string;
+  /** Rust field identifier (the column name unless it clashes with a keyword or model method). */
+  ident: string;
+  udo: UdoField;
+  /** Rust type of the model field, without `Option` (`PasswordHash` for a `hashed` cast). */
+  base: string;
+  nullable: boolean;
+  /** `Option<base>` or `base`. */
+  rust: string;
+  /**
+   * The plain type a request carries for the column, without `Option`: `base`, or for a
+   * `hashed` or `encrypted` cast the value before hashing or encryption (`String`, `Value`).
+   */
+  inputBase: string;
+  /** `Option<inputBase>` or `inputBase`. */
+  inputRust: string;
+  /** The supported Eloquent cast that changes how the column is stored, if any. */
+  cast?: 'hashed' | 'encrypted';
+  enumType?: RustEnum;
+  /** Laravel's message for the field's type rule, worded as the framework's `invalid`. */
+  invalid: string;
+  hidden: boolean;
+  serverManaged: boolean;
+  /** `serialize_with` path for the model's own `Serialize`, if the default would be off-contract. */
+  ser?: string;
+  /** Imports the model's base type needs. */
+  imports: string[];
+  /** Imports the input's type needs. */
+  inputImports: string[];
+}
+
+export interface RustRelation {
+  /** Rust field name (snake case). */
+  field: string;
+  /** JSON key (camelCase, WIRE section 5.2). */
+  key: string;
+  kind: 'belongsTo' | 'hasOne' | 'hasMany' | 'belongsToMany';
+  model: string;
+  /** Wrapper type, e.g. `BelongsTo<Option<Client>>`. */
+  wrapper: string;
+  /** The attribute, e.g. `#[belongs_to]` or `#[has_many(foreign_key = "parent_id")]`. */
+  attribute: string;
+  /** A `belongsTo`'s key field. */
+  foreignKey?: string;
+  /**
+   * A `belongsTo` on a non-null key (`BelongsTo<M>`, as the framework insists). The framework
+   * fails such a load when the parent row is filtered out, so the handlers eager-load it by hand.
+   */
+  required?: boolean;
+}
+
+export interface RustAppend {
+  name: string;
+  ident: string;
+  type: PrimitiveType;
+  nullable: boolean;
+  rust: string;
+  imports: string[];
+}
+
+export interface RustResource {
+  doc: UdoDocument;
+  resource: string;
+  /** snake_case of the resource: the model's module name. */
+  snake: string;
+  table: string;
+  /** The handler module name: the table name. */
+  module: string;
+  /** Collection path under `/api`, e.g. `/order-items`. */
+  path: string;
+  /** Route parameter, e.g. `order_item`. */
+  param: string;
+  columns: RustColumn[];
+  relations: RustRelation[];
+  /** Relations declared in the UDO that the Rust model cannot carry (morphs), with the reason. */
+  skippedRelations: { name: string; reason: string }[];
+  appends: RustAppend[];
+  timestamps: boolean;
+  softDeletes: boolean;
+  tenant: string | null;
+  scopeParents: boolean;
+  ownedBy: string | null;
+  writes: 'open' | 'readonly' | 'custom';
+  controllerCustom: boolean;
+  requestCustom: boolean;
+  transformerCustom: boolean;
+  pageSize: number;
+  sort: { column: string; descending: boolean } | null;
+  eagerLoad: RustRelation[];
+}
+
+export const INTEGER_TYPES: Partial<Record<PrimitiveType, string>> = {
+  integer: 'i32',
+  bigInteger: 'i64',
+  tinyInteger: 'i8',
+  smallInteger: 'i16',
+  unsignedInteger: 'u32',
+  unsignedTinyInteger: 'u8',
+  unsignedSmallInteger: 'u16',
+  unsignedBigInteger: 'u64',
+  foreignId: 'u64',
+};
+
+export const STRING_TYPES: PrimitiveType[] = ['string', 'text', 'mediumText', 'longText'];
+export const NUMERIC_TYPES: PrimitiveType[] = [...Object.keys(INTEGER_TYPES), 'decimal', 'float', 'double'] as PrimitiveType[];
+
+const IMPORT = {
+  Decimal: 'laravel::numeric::Decimal',
+  Uuid: 'laravel::str::Uuid',
+  Timestamp: 'laravel::time::Timestamp',
+  Date: 'laravel::time::civil::Date',
+  Time: 'laravel::time::civil::Time',
+};
+
+/** The Rust type of a UDO primitive, and what it imports. */
+export function rustType(type: PrimitiveType): { base: string; imports: string[] } {
+  const integer = INTEGER_TYPES[type];
+  if (integer) return { base: integer, imports: [] };
+  switch (type) {
+    case 'decimal':
+      return { base: 'Decimal', imports: [IMPORT.Decimal] };
+    case 'float':
+    case 'double':
+      return { base: 'f64', imports: [] };
+    case 'boolean':
+      return { base: 'bool', imports: [] };
+    case 'date':
+      return { base: 'Date', imports: [IMPORT.Date] };
+    case 'dateTime':
+    case 'timestamp':
+      return { base: 'Timestamp', imports: [IMPORT.Timestamp] };
+    case 'time':
+      return { base: 'Time', imports: [IMPORT.Time] };
+    case 'json':
+      return { base: 'Value', imports: ['serde_json::Value'] };
+    case 'uuid':
+      return { base: 'Uuid', imports: [IMPORT.Uuid] };
+    case 'binary':
+      return { base: 'Vec<u8>', imports: [] };
+    default:
+      return { base: 'String', imports: [] };
+  }
+}
+
+/** Laravel's message for a field's type rule (docs/WIRE.md section 8.4). */
+export function typeMessage(field: UdoField): string {
+  if (STRING_TYPES.includes(field.type) || field.type === 'binary') return 'The :attribute field must be a string.';
+  if (INTEGER_TYPES[field.type]) return 'The :attribute field must be an integer.';
+  switch (field.type) {
+    case 'decimal':
+    case 'float':
+    case 'double':
+      return 'The :attribute field must be a number.';
+    case 'boolean':
+      return 'The :attribute field must be true or false.';
+    case 'date':
+    case 'dateTime':
+    case 'timestamp':
+      return 'The :attribute field must be a valid date.';
+    case 'time':
+      return 'The :attribute field must match the format H:i:s.';
+    case 'json':
+      return 'The :attribute field must be an array.';
+    case 'uuid':
+      return 'The :attribute field must be a valid UUID.';
+    default:
+      return 'The :attribute field is invalid.';
+  }
+}
+
+/** A variant identifier for an enum value: PascalCase, prefixed when it would not start with a letter. */
+function variantIdent(value: string, taken: Set<string>): string {
+  const words = value.split(/[^A-Za-z0-9]+/).filter(Boolean);
+  let ident = words.map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join('') || 'Empty';
+  if (!/^[A-Za-z]/.test(ident)) ident = `V${ident}`;
+  let unique = ident;
+  for (let n = 2; taken.has(unique); n++) unique = `${ident}${n}`;
+  taken.add(unique);
+  return unique;
+}
+
+function serFor(type: PrimitiveType, field: UdoField, nullable: boolean): string | undefined {
+  const opt = nullable ? 'optional_' : '';
+  switch (type) {
+    case 'decimal':
+      return `crate::udo::runtime::ser::${opt}decimal::<${field.scale ?? 2}, _>`;
+    case 'date':
+      return `crate::udo::runtime::ser::${opt}day`;
+    case 'dateTime':
+    case 'timestamp':
+      return `crate::udo::runtime::ser::${opt}instant`;
+    case 'json':
+      return `crate::udo::runtime::ser::${opt}json`;
+    default:
+      return undefined;
+  }
+}
+
+/** Casts a column's type already stores and reads back as Laravel would: nothing to do. */
+function castCovered(field: UdoField, cast: string): boolean {
+  switch (cast) {
+    case 'array':
+    case 'json':
+      return field.type === 'json';
+    case 'boolean':
+    case 'bool':
+      return field.type === 'boolean';
+    case 'date':
+      return field.type === 'date';
+    case 'datetime':
+      return field.type === 'dateTime' || field.type === 'timestamp';
+    case 'integer':
+    case 'int':
+      return INTEGER_TYPES[field.type] !== undefined;
+    case 'float':
+    case 'double':
+      return field.type === 'float' || field.type === 'double';
+    case 'string':
+      return STRING_TYPES.includes(field.type);
+    default:
+      return field.type === 'decimal' && cast === `decimal:${field.scale ?? 2}`;
+  }
+}
+
+const ENCRYPTED_JSON_CASTS = new Set(['encrypted:array', 'encrypted:json', 'encrypted:object', 'encrypted:collection']);
+
+/**
+ * The storage a field's `cast` asks for: `hashed` (a bcrypt hash, the framework's `PasswordHash`),
+ * `encrypted` (the framework's `Encrypted<T>`), or nothing when the type already covers the cast.
+ * Any other cast is an error: silently storing a value Laravel would hash or encrypt in plain text
+ * is not an option.
+ */
+export function columnCast(resource: string, name: string, field: UdoField): 'hashed' | 'encrypted' | undefined {
+  const cast = field.cast;
+  if (cast === undefined) return undefined;
+  const where = `${resource}.${name}`;
+  const fail = (why: string): never => {
+    throw new Error(`${where}: cast '${cast}' ${why}`);
+  };
+  if (cast === 'hashed' || cast === 'encrypted' || ENCRYPTED_JSON_CASTS.has(cast)) {
+    const hashed = cast === 'hashed';
+    if (hashed && !STRING_TYPES.includes(field.type)) fail('needs a string-family type (string, text, mediumText, longText).');
+    if (cast === 'encrypted' && !STRING_TYPES.includes(field.type)) {
+      fail("needs a string-family type; use 'encrypted:array' (or ':json', ':object', ':collection') on a json field.");
+    }
+    if (ENCRYPTED_JSON_CASTS.has(cast) && field.type !== 'json') fail("needs a json field; use 'encrypted' on a string field.");
+    if (field.unique || field.index) fail('cannot be unique or indexed: the stored value differs from the value sent.');
+    if (field.default !== undefined && field.default !== null) {
+      fail('cannot have a default: the database would hold the default unhashed or unencrypted.');
+    }
+    if ((field.values ?? []).length > 0) fail('cannot be combined with values.');
+    return hashed ? 'hashed' : 'encrypted';
+  }
+  if (castCovered(field, cast)) return undefined;
+  return fail(
+    `has no laravel-rust equivalent for a ${field.type} field. Supported: hashed and encrypted on string ` +
+      'fields, encrypted:array/json/object/collection on json fields, and the cast the type already implies ' +
+      '(array or json on json, boolean on boolean, ...). Remove the cast or change the type.',
+  );
+}
+
+function describeColumn(resource: string, name: string, field: UdoField, serverManaged: Set<string>): RustColumn {
+  const nullable = field.nullable === true;
+  let { base, imports } = rustType(field.type);
+  let enumType: RustEnum | undefined;
+  let invalid = typeMessage(field);
+  const values = field.values ?? [];
+  if (values.length > 0 && values.every((v) => typeof v === 'string') && field.type !== 'json') {
+    const taken = new Set<string>();
+    enumType = {
+      name: `${resource}${snakeToPascal(name)}`,
+      variants: values.map((v) => ({ ident: variantIdent(String(v), taken), value: String(v) })),
+    };
+    base = enumType.name;
+    imports = [];
+    invalid = 'The selected :attribute is invalid.';
+  }
+  const inputBase = base;
+  const inputImports = imports;
+  const cast = columnCast(resource, name, field);
+  if (cast === 'hashed') {
+    base = 'PasswordHash';
+    imports = ['laravel::hash::PasswordHash'];
+  } else if (cast === 'encrypted') {
+    base = `Encrypted<${inputBase}>`;
+    imports = ['laravel::crypt::Encrypted', ...inputImports];
+  }
+  return {
+    name,
+    ident: fieldIdent(name),
+    udo: field,
+    base,
+    nullable,
+    rust: nullable ? `Option<${base}>` : base,
+    inputBase,
+    inputRust: nullable ? `Option<${inputBase}>` : inputBase,
+    cast,
+    enumType,
+    invalid,
+    // The framework refuses to serialise a hash or a ciphertext, so the model never writes them;
+    // the resource still reads a visible encrypted column back decrypted, as Laravel does.
+    hidden: field.hidden === true,
+    serverManaged: serverManaged.has(name),
+    ser: cast ? undefined : serFor(field.type, field, nullable),
+    imports,
+    inputImports,
+  };
+}
+
+/**
+ * The tenant key and the `ownedBy` column hold ids the hooks return as `u64`: they must be
+ * integer columns. Anything else is a generation error, not a build error in generated code.
+ */
+function checkKeyColumn(resource: string, role: string, column: RustColumn | undefined, name: string): void {
+  if (!column) {
+    throw new Error(`${resource}: ${role} '${name}' is not a declared field; declare it as an integer column (foreignId, integer, ...).`);
+  }
+  if (!INTEGER_TYPES[column.udo.type] || column.enumType || column.cast) {
+    throw new Error(
+      `${resource}: ${role} '${name}' is a ${column.udo.type} column; laravel-rust needs an integer column ` +
+        `(foreignId, unsignedBigInteger, bigInteger, integer, ...) because the tenant and user hooks return ids as u64.`,
+    );
+  }
+}
+
+function relationField(name: string): string {
+  return fieldIdent(pascalToSnake(name.charAt(0).toUpperCase() + name.slice(1)));
+}
+
+export function describe(doc: UdoDocument, config?: ProjectConfig): RustResource {
+  const table = doc.table ?? defaultTable(doc.resource);
+  const serverManaged = serverManagedColumns(doc, config);
+  const columns = Object.entries(doc.fields).map(([name, field]) =>
+    describeColumn(doc.resource, name, field, serverManaged),
+  );
+  const columnNames = new Set([...columns.map((c) => c.ident), 'id', 'created_at', 'updated_at', 'deleted_at']);
+
+  const relations: RustRelation[] = [];
+  const skippedRelations: { name: string; reason: string }[] = [];
+  for (const column of columns) {
+    if (column.udo.type !== 'foreignId') continue;
+    const inferred = deriveBelongsTo(column.name, column.udo.references);
+    if (!inferred) continue;
+    const field = fieldIdent(column.name.slice(0, -3));
+    if (columnNames.has(field)) {
+      skippedRelations.push({ name: inferred.relationName, reason: `a column is already named '${field}'` });
+      continue;
+    }
+    relations.push({
+      field,
+      key: inferred.relationName,
+      kind: 'belongsTo',
+      model: inferred.model,
+      wrapper: column.nullable ? `BelongsTo<Option<${inferred.model}>>` : `BelongsTo<${inferred.model}>`,
+      foreignKey: column.ident,
+      required: !column.nullable,
+      attribute: '#[belongs_to]',
+    });
+  }
+  for (const [name, rel] of Object.entries(doc.relationships ?? {})) {
+    const field = relationField(name);
+    const key = snakeToCamel(name);
+    const keys: string[] = [];
+    if (rel.foreignKey) keys.push(`foreign_key = "${rel.foreignKey}"`);
+    if (rel.localKey) keys.push(`local_key = "${rel.localKey}"`);
+    const attr = (macro: string, extra: string[] = []) => {
+      const args = [...extra, ...keys];
+      return args.length > 0 ? `#[${macro}(${args.join(', ')})]` : `#[${macro}]`;
+    };
+    if (columnNames.has(field)) {
+      skippedRelations.push({ name, reason: `a column is already named '${field}'` });
+      continue;
+    }
+    switch (rel.type) {
+      case 'hasOne':
+        relations.push({ field, key, kind: 'hasOne', model: rel.model, wrapper: `HasOne<Option<${rel.model}>>`, attribute: attr('has_one') });
+        break;
+      case 'hasMany':
+        if (rel.model === doc.resource && !rel.foreignKey && !doc.fields[`${pascalToSnake(doc.resource)}_id`]) {
+          skippedRelations.push({
+            name,
+            reason: `the default foreign key \`${pascalToSnake(doc.resource)}_id\` is not a column of \`${table}\`; give the relation a foreignKey`,
+          });
+          break;
+        }
+        relations.push({ field, key, kind: 'hasMany', model: rel.model, wrapper: `HasMany<${rel.model}>`, attribute: attr('has_many') });
+        break;
+      case 'belongsToMany':
+        relations.push({
+          field,
+          key,
+          kind: 'belongsToMany',
+          model: rel.model,
+          wrapper: `BelongsToMany<${rel.model}>`,
+          attribute: rel.pivot ? `#[belongs_to_many(table = "${rel.pivot}")]` : '#[belongs_to_many]',
+        });
+        break;
+      default:
+        skippedRelations.push({
+          name,
+          reason: `${rel.type} needs the morph columns and the set of parent models, which a UDO does not declare`,
+        });
+    }
+  }
+
+  const appends: RustAppend[] = Object.entries(doc.appends ?? {}).map(([name, a]) => {
+    const { base, imports } = rustType(a.type);
+    return {
+      name,
+      ident: fieldIdent(name),
+      type: a.type,
+      nullable: a.nullable === true,
+      rust: a.nullable ? `Option<${base}>` : base,
+      imports,
+    };
+  });
+
+  const controller = doc.controller ?? 'auto';
+  const options: Exclude<UdoDocument['controller'], string | undefined> | Record<string, never> =
+    typeof controller === 'object' ? controller : {};
+  const sortSpec = options.defaultSort;
+  const sort = sortSpec
+    ? { column: fieldIdent(sortSpec.replace(/^-/, '')), descending: sortSpec.startsWith('-') }
+    : null;
+  const eagerLoad = (options.eagerLoad ?? []).map((name: string) => {
+    const found = relations.find((r) => r.key === snakeToCamel(name) || r.field === relationField(name));
+    if (!found) {
+      throw new Error(
+        `${doc.resource}: eagerLoad names '${name}', which is not a relation the laravel-rust model has ` +
+          `(belongsTo from a foreignId, hasOne, hasMany or belongsToMany).`,
+      );
+    }
+    return found;
+  });
+
+  const tenant = tenantColumn(doc, config);
+  const ownedBy = ownedByColumn(doc);
+  if (tenant) checkKeyColumn(doc.resource, 'tenant key', columns.find((c) => c.name === tenant), tenant);
+  if (ownedBy) checkKeyColumn(doc.resource, 'ownedBy column', columns.find((c) => c.name === ownedBy), ownedBy);
+  return {
+    doc,
+    resource: doc.resource,
+    snake: pascalToSnake(doc.resource),
+    table,
+    module: table,
+    path: `/${table.replace(/_/g, '-')}`,
+    param: singularize(table),
+    columns,
+    relations,
+    skippedRelations,
+    appends,
+    timestamps: doc.timestamps ?? true,
+    softDeletes: doc.softDeletes ?? false,
+    tenant,
+    scopeParents: tenant !== null && tenantParentValidation(doc, config),
+    ownedBy,
+    writes: writesPolicy(doc),
+    controllerCustom: controller === 'custom',
+    requestCustom: (doc.request ?? 'auto') === 'custom',
+    transformerCustom: (doc.transformer ?? 'auto') === 'custom',
+    pageSize: options.pageSize ?? 25,
+    sort,
+    eagerLoad,
+  };
+}

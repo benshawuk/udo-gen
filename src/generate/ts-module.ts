@@ -1,8 +1,10 @@
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Eta } from 'eta';
+import type { ProjectConfig } from '../config.js';
 import type { UdoDocument, UdoField, PrimitiveType } from '../types.js';
 import { defaultTable } from '../utils/naming.js';
+import { serverManagedColumns, writesPolicy } from '../utils/doc.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const templateDir = resolve(here, '..', '..', 'templates');
@@ -15,11 +17,16 @@ const INT_TYPES: PrimitiveType[] = [
   'tinyInteger',
   'unsignedInteger',
   'unsignedTinyInteger',
+  'smallInteger',
+  'unsignedSmallInteger',
+  'unsignedBigInteger',
   'foreignId',
 ];
 const UNSIGNED_TYPES: PrimitiveType[] = [
   'unsignedInteger',
   'unsignedTinyInteger',
+  'unsignedSmallInteger',
+  'unsignedBigInteger',
   'foreignId',
 ];
 
@@ -59,7 +66,9 @@ function baseZodExpression(field: UdoField): string {
         expr += '.uuid()';
         break;
       case 'ipAddress':
-        expr += '.ip()';
+        // zod v4 removed z.string().ip(); a regex keeps the chain a ZodString
+        // and works on both v3 and v4
+        expr += ".regex(/^((\\d{1,3}\\.){3}\\d{1,3}|[0-9a-fA-F:]+)$/, 'Invalid IP address')";
         break;
       case 'slug':
         expr += ".regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'Must be kebab-case')";
@@ -95,8 +104,9 @@ function baseZodExpression(field: UdoField): string {
 
   if (field.type === 'boolean') return 'z.boolean()';
 
-  if (field.type === 'date' || field.type === 'dateTime' || field.type === 'timestamp') {
-    return "z.string().datetime({ offset: true }).or(z.string().date())";
+  if (field.type === 'date') return 'z.string().date()';
+  if (field.type === 'dateTime' || field.type === 'timestamp') {
+    return 'z.string().datetime({ offset: true })';
   }
 
   if (field.type === 'time') return "z.string().regex(/^\\d{2}:\\d{2}(:\\d{2})?$/)";
@@ -134,12 +144,11 @@ function tsType(field: UdoField): string {
     base = 'number';
   } else if (field.type === 'boolean') {
     base = 'boolean';
-  } else if (
-    field.type === 'date' ||
-    field.type === 'dateTime' ||
-    field.type === 'timestamp' ||
-    field.type === 'time'
-  ) {
+  } else if (field.type === 'date') {
+    base = 'DayString';
+  } else if (field.type === 'dateTime' || field.type === 'timestamp') {
+    base = 'InstantString';
+  } else if (field.type === 'time') {
     base = 'string';
   } else if (field.type === 'json') {
     base = 'unknown';
@@ -168,8 +177,14 @@ export interface TsModuleContext {
   queryKey: string;
   labelKey: string;
   fields: TsField[];
+  /** Fields that appear in the read Shape (all fields minus hidden ones). */
+  shapeFields: { name: string; shapeType: string }[];
+  /** Computed accessors ($appends) - read-only, serialized, not writable. */
+  appends: { name: string; shapeType: string }[];
   fieldsMetadata: { name: string; meta: string }[];
   timestamps: boolean;
+  /** False for `writes: "readonly"`: no create/update schemas or types. */
+  emitWriteSchemas: boolean;
 }
 
 function fieldMetadataExpr(field: UdoField): string {
@@ -191,17 +206,32 @@ function fieldMetadataExpr(field: UdoField): string {
   return `{ ${props.join(', ')} }`;
 }
 
-export function buildTsModuleContext(doc: UdoDocument): TsModuleContext {
+export function buildTsModuleContext(
+  doc: UdoDocument,
+  config?: ProjectConfig,
+): TsModuleContext {
   const table = doc.table ?? defaultTable(doc.resource);
-  const fields: TsField[] = Object.entries(doc.fields).map(([name, field]) => ({
+  // Server-managed columns (ownedBy, the tenant key) are readable in the
+  // Shape, but never part of the Create/Update payloads or the field metadata.
+  const serverManaged = serverManagedColumns(doc, config);
+  const writable = Object.entries(doc.fields).filter(([name]) => !serverManaged.has(name));
+  const fields: TsField[] = writable.map(([name, field]) => ({
     name,
     zod: withModifiers(baseZodExpression(field), field),
     shapeType: tsType(field),
     isRequired: field.required ?? false,
   }));
-  const fieldsMetadata = Object.entries(doc.fields).map(([name, field]) => ({
+  const fieldsMetadata = writable.map(([name, field]) => ({
     name,
     meta: fieldMetadataExpr(field),
+  }));
+  // Read Shape = serialized fields (drop hidden) + computed appends.
+  const shapeFields = Object.entries(doc.fields)
+    .filter(([, field]) => !field.hidden)
+    .map(([name, field]) => ({ name, shapeType: tsType(field) }));
+  const appends = Object.entries(doc.appends ?? {}).map(([name, spec]) => ({
+    name,
+    shapeType: tsType({ type: spec.type, nullable: spec.nullable } as UdoField),
   }));
   return {
     resource: doc.resource,
@@ -210,13 +240,19 @@ export function buildTsModuleContext(doc: UdoDocument): TsModuleContext {
     queryKey: queryKeyFromTable(table),
     labelKey: table,
     fields,
+    shapeFields,
+    appends,
     fieldsMetadata,
     timestamps: doc.timestamps ?? true,
+    emitWriteSchemas: writesPolicy(doc) !== 'readonly',
   };
 }
 
-export async function renderTsModule(doc: UdoDocument): Promise<string> {
-  const ctx = buildTsModuleContext(doc);
+export async function renderTsModule(
+  doc: UdoDocument,
+  config?: ProjectConfig,
+): Promise<string> {
+  const ctx = buildTsModuleContext(doc, config);
   const rendered = await eta.renderAsync('ts-module', ctx);
   if (typeof rendered !== 'string') {
     throw new Error('Eta returned non-string output for ts-module template.');

@@ -50,7 +50,7 @@ const examplesDir = join(import.meta.dirname, '..', 'examples');
 
 describe('PHP syntax validity of generated artifacts', () => {
   if (!HAS_PHP) {
-    it.skip('skipped — `php` not on PATH', () => {});
+    it.skip('skipped - `php` not on PATH', () => {});
     return;
   }
 
@@ -117,9 +117,11 @@ describe('PHP syntax validity of generated artifacts', () => {
       fields: {
         title: { type: 'string', required: true, max: 255 },
         new_field: { type: 'unsignedInteger', nullable: true },
+        headline: { type: 'string', renamedFrom: 'old_field' },
       },
     };
     const diff = diffUdo(snap, current);
+    expect(diff.renamed).toHaveLength(1);
     const output = await renderAlterMigration(current, diff);
     assertValidPhp('alter_products', output);
   });

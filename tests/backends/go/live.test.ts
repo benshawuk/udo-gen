@@ -1,0 +1,308 @@
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { patchRegistry } from '../../../src/generate/go/migration.js';
+
+/**
+ * Live end-to-end check of the laravel-go backend (UDO_LIVE_GO=1; CI skips
+ * it). It copies the pristine Laravel Go skeleton, generates every corpus UDO
+ * and the wire fixture through the CLI, and checks gofmt, go vet and go
+ * build. Then, on PostgreSQL and on MariaDB in turn, it migrates, replays
+ * tests/fixtures/wire/exchanges.json (tests/backends/go/harness), runs the
+ * generated URPC client against the served app (WIRE-27), and finally runs
+ * `udo migrate` for an added and a renamed field and migrates again.
+ *
+ * Needs: Go (GOTOOLCHAIN=auto), the skeleton at ~/.cache/udo-gen-dev/laravel-go,
+ * PostgreSQL on 127.0.0.1 as the current user, and MariaDB on 127.0.0.1:3306
+ * as udo_verify, its password in ~/.cache/udo-gen-dev/mariadb-udo-verify.pw.
+ * Every database it makes is named udo_go_live_* and dropped afterwards.
+ */
+
+const LIVE = process.env.UDO_LIVE_GO === '1';
+const here = dirname(fileURLToPath(import.meta.url));
+const repo = resolve(here, '../../..');
+const cache = join(homedir(), '.cache', 'udo-gen-dev');
+const skeleton = join(cache, 'laravel-go');
+const app = join(cache, 'work', `go-live-${process.pid}`);
+const harness = join(here, 'harness');
+const wireDir = join(repo, 'tests/fixtures/wire');
+const pgName = `udo_go_live_pg_${process.pid}`;
+const myName = `udo_go_live_my_${process.pid}`;
+const goEnv = { ...process.env, GOTOOLCHAIN: 'auto', GOFLAGS: '-mod=mod' };
+const servers: ChildProcess[] = [];
+
+let secret = '';
+const redact = (text: string) => (secret ? text.split(secret).join('***') : text);
+
+/** Runs a command, returning its stdout and stderr together; throws on failure. */
+function run(cmd: string, args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv } = {}): string {
+  const result = spawnSync(cmd, args, {
+    cwd: opts.cwd ?? app,
+    env: opts.env ?? goEnv,
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  const output = `${result.stdout ?? ''}${result.stderr ?? ''}`;
+  if (result.status !== 0) {
+    throw new Error(redact(`${cmd} ${args.join(' ')} failed (${result.status ?? result.signal}):\n${output}${result.error?.message ?? ''}`));
+  }
+  return output;
+}
+
+const udo = (...args: string[]) => run('npx', ['tsx', join(repo, 'src/cli.ts'), ...args], { cwd: repo, env: process.env });
+
+function mariadb(sql: string): void {
+  run('mariadb', ['-h127.0.0.1', '-P3306', '-uudo_verify', '-e', sql], {
+    env: { ...process.env, MYSQL_PWD: readFileSync(join(cache, 'mariadb-udo-verify.pw'), 'utf8').trim() },
+  });
+}
+
+function mariadbURL(): string {
+  const password = readFileSync(join(cache, 'mariadb-udo-verify.pw'), 'utf8').trim();
+  secret = encodeURIComponent(password);
+  return `mariadb://udo_verify:${secret}@127.0.0.1:3306/${myName}`;
+}
+
+const appEnv = (url: string) => ({
+  ...goEnv,
+  DATABASE_URL: url,
+  APP_ENV: 'local',
+  APP_KEY: 'base64:dWRvLWdlbi1saXZlLWdvLXRlc3Qta2V5LTMyLWJ5dGU=',
+  UDO_WIRE_DIR: wireDir,
+});
+
+function corpus(): string[] {
+  const dir = join(repo, 'tests/fixtures/corpus');
+  return readdirSync(dir)
+    .filter((f) => f.endsWith('.udo.json'))
+    .map((f) => join(dir, f));
+}
+
+/** The generated app, its harness files in place (see harness/). */
+function buildApp(): void {
+  rmSync(app, { recursive: true, force: true });
+  mkdirSync(dirname(app), { recursive: true });
+  cpSync(skeleton, app, {
+    recursive: true,
+    filter: (src) => !/[/\\](\.git|node_modules)$/.test(src),
+  });
+  mkdirSync(join(app, 'udo'), { recursive: true });
+  writeFileSync(join(app, 'udo/config.json'), JSON.stringify({ tenant: { key: 'organisation_id' } }, null, 2));
+
+  cpSync(join(harness, 'models/udo_harness.go'), join(app, 'models/udo_harness.go'));
+  cpSync(join(harness, 'database/migrations'), join(app, 'database/migrations'), { recursive: true });
+  const registry = join(app, 'database/migrations/migrations.go');
+  writeFileSync(
+    registry,
+    patchRegistry(readFileSync(registry, 'utf8'), [
+      { name: '0001_01_01_000100_create_udo_harness_tables', func: 'createUdoHarnessTables' },
+    ]).contents,
+  );
+  const bootstrap = join(app, 'bootstrap/app.go');
+  writeFileSync(
+    bootstrap,
+    readFileSync(bootstrap, 'utf8')
+      .replace('"go.laravel.com/db/postgres"', '"go.laravel.com/db/mysql"\n\t"go.laravel.com/db/postgres"')
+      .replace('[]db.Driver{postgres.Driver}', '[]db.Driver{postgres.Driver, mysql.Driver}'),
+  );
+
+  for (const udoFile of [join(wireDir, 'Project.udo.json'), ...corpus()]) {
+    udo('gen', udoFile, '--backend', 'laravel-go', '-o', app, '--no-react-page');
+  }
+  // The review-fix fixtures, Squad before the Member and Badge it relates to,
+  // then again so its relations (and Member's belongsTo) are declared.
+  for (const name of ['Squad', 'Member', 'Badge', 'Squad', 'Member']) {
+    udo('gen', join(harness, 'udo', `${name}.udo.json`), '--backend', 'laravel-go', '-o', app, '--no-react-page');
+  }
+
+  cpSync(join(harness, 'udogen/hooks/hooks.go'), join(app, 'udogen/hooks/hooks.go'));
+  cpSync(join(harness, 'models/project.go'), join(app, 'models/project.go'));
+  cpSync(join(harness, 'tests/feature/udo_wire_test.go'), join(app, 'tests/feature/udo_wire_test.go'));
+  cpSync(join(harness, 'tests/feature/udo_fixes_test.go'), join(app, 'tests/feature/udo_fixes_test.go'));
+  if (!existsSync(join(app, 'node_modules'))) symlinkSync(join(repo, 'node_modules'), join(app, 'node_modules'));
+  run('go', ['mod', 'tidy']);
+}
+
+function replay(url: string): { passed: string[]; output: string } {
+  const output = run('go', ['test', './tests/feature', '-run', 'Test(Wire(Exchanges|Checklist)|UdoReviewFixes)$', '-count=1', '-v'], {
+    env: appEnv(url),
+  });
+  const passed = [...output.matchAll(/--- PASS: (Test(?:Wire|UdoReviewFixes)\S*)/g)].map((m) => m[1]!);
+  return { passed, output: redact(output) };
+}
+
+async function serve(url: string, port: number): Promise<ChildProcess> {
+  const child = spawn(join(app, 'udo-live-app'), ['serve', '--port', String(port)], {
+    cwd: app,
+    env: appEnv(url),
+    stdio: 'ignore',
+  });
+  servers.push(child);
+  for (let i = 0; i < 50; i++) {
+    try {
+      await fetch(`http://127.0.0.1:${port}/up`);
+      return child;
+    } catch {
+      await new Promise((r) => setTimeout(r, 200));
+    }
+  }
+  throw new Error('the app did not start serving');
+}
+
+function stop(child: ChildProcess): void {
+  child.kill('SIGTERM');
+}
+
+async function urpc(url: string, port: number): Promise<string> {
+  run('go', ['test', './tests/feature', '-run', 'TestWireSeed$', '-count=1'], { env: { ...appEnv(url), UDO_WIRE_SEED: '1' } });
+  const child = await serve(url, port);
+  try {
+    return run('npx', ['tsx', '--tsconfig', join(app, 'tsconfig.json'), join(here, 'urpc-smoke.ts')], {
+      cwd: repo,
+      env: { ...process.env, UDO_GO_APP: app, UDO_BASE_URL: `http://127.0.0.1:${port}` },
+    });
+  } finally {
+    stop(child);
+  }
+}
+
+function binary(): string {
+  const path = join(app, 'udo-live-app');
+  run('go', ['build', '-o', path, '.']);
+  return path;
+}
+
+const databases = [
+  { label: 'PostgreSQL', url: () => `postgres://${process.env.USER ?? 'postgres'}@127.0.0.1/${pgName}`, port: 18761 },
+  { label: 'MariaDB', url: mariadbURL, port: 18762 },
+];
+
+describe.skipIf(!LIVE)('laravel-go live (UDO_LIVE_GO=1)', () => {
+  beforeAll(() => {
+    buildApp();
+    run('createdb', ['-h', '127.0.0.1', pgName]);
+    mariadb(`create database ${myName} character set utf8mb4 collate utf8mb4_unicode_ci`);
+  }, 900_000);
+
+  afterAll(() => {
+    for (const s of servers) s.kill('SIGKILL');
+    try {
+      run('dropdb', ['-h', '127.0.0.1', '--if-exists', pgName], { cwd: repo });
+    } finally {
+      try {
+        mariadb(`drop database if exists ${myName}`);
+      } finally {
+        rmSync(app, { recursive: true, force: true });
+      }
+    }
+  }, 120_000);
+
+  it('generates gofmt-clean Go that vets and builds', () => {
+    expect(run('gofmt', ['-l', '.']).trim()).toBe('');
+    run('go', ['vet', './...']);
+    run('go', ['build', './...']);
+  }, 900_000);
+
+  for (const database of databases) {
+    it(`migrates, answers every wire exchange and serves the URPC client on ${database.label}`, async () => {
+      const migrated = run(binary(), ['migrate'], { env: appEnv(database.url()) });
+      expect(migrated).toMatch(/migrations ran/);
+
+      const { passed, output } = replay(database.url());
+      const exchanges = JSON.parse(readFileSync(join(wireDir, 'exchanges.json'), 'utf8')) as unknown[];
+      expect(passed.filter((p) => p.startsWith('TestWireExchanges/')).length, output).toBe(exchanges.length);
+      expect(passed, output).toContain('TestWireExchanges');
+      expect(passed, output).toContain('TestWireChecklist');
+      expect(passed, output).toContain('TestUdoReviewFixes');
+      expect(passed.filter((p) => p.startsWith('TestUdoReviewFixes/')).length, output).toBe(6);
+
+      expect(await urpc(database.url(), database.port)).toMatch(/URPC OK/);
+    }, 900_000);
+  }
+
+  it('keeps building whatever order the examples and their related UDOs are generated in, warning where relations wait', () => {
+    const examples = join(cache, 'work', `go-live-examples-${process.pid}`);
+    rmSync(examples, { recursive: true, force: true });
+    cpSync(skeleton, examples, { recursive: true, filter: (src) => !/[/\\](\.git|node_modules)$/.test(src) });
+    try {
+      const gen = (file: string) => run('npx', ['tsx', join(repo, 'src/cli.ts'), 'gen', file, '--backend', 'laravel-go', '-o', examples, '--no-react-page'], { cwd: repo, env: process.env });
+      const build = () => run('go', ['build', './...'], { cwd: examples });
+      const ex = (n: string) => join(repo, 'examples', `${n}.udo.json`);
+      const co = (n: string) => join(repo, 'tests/fixtures/corpus', `${n}.udo.json`);
+      // Dependants first: every relation to Tag, Comment and Image waits.
+      const bad = [ex('Article'), ex('Product'), ex('VerificationCode'), co('Tag'), co('Comment'), co('Image')];
+      const warnings: string[] = [];
+      for (const file of bad) {
+        warnings.push(...gen(file).split('\n').filter((l) => l.startsWith('! ') && l.includes('left out')));
+        build();
+      }
+      expect(warnings.join('\n')).toMatch(/Article: relation tags left out: no Go model Tag under models\/ yet; generate the Tag UDO, then run `udo gen` on Article again\./);
+      expect(warnings.join('\n')).toMatch(/Article: eagerLoad 'tags' left out/);
+      // The good order: the related UDOs first, then the dependants again.
+      const after: string[] = [];
+      for (const file of [co('Tag'), co('Comment'), co('Image'), ex('Product'), ex('Article'), ex('VerificationCode')]) {
+        after.push(...gen(file).split('\n').filter((l) => l.startsWith('! ') && l.includes('left out')));
+        build();
+      }
+      expect(after.join('\n')).not.toMatch(/Article: relation tags left out/);
+      expect(after.join('\n')).toMatch(/Article: relation comments left out: a morphMany needs a morph_to field named Commentable on Comment/);
+      expect(readFileSync(join(examples, 'models/article_udo.go'), 'utf8')).toContain('[]ArticleTagsRow');
+      // A UDO change after the first run: writes closed and a new append.
+      const article = readFileSync(ex('Article'), 'utf8').replace('"writes": "open"', '"writes": "readonly"');
+      const changed = join(examples, 'Article.udo.json');
+      writeFileSync(changed, article.replace('"fields": {', '"appends": { "shout": { "type": "string" } },\n  "fields": {'));
+      expect(gen(changed)).toMatch(/the appended value shout answers null until models\/article\.go declares/);
+      build();
+      expect(run('gofmt', ['-l', '.'], { cwd: examples }).trim()).toBe('');
+      run('go', ['vet', './...'], { cwd: examples });
+    } finally {
+      rmSync(examples, { recursive: true, force: true });
+    }
+  }, 900_000);
+
+  it('runs `udo migrate` for an added and a renamed field, then migrates again on both databases', async () => {
+    const source = readFileSync(join(wireDir, 'Project.udo.json'), 'utf8');
+    const changed = source
+      .replace('"hours": { "type": "float", "nullable": true },', '"effort_hours": { "type": "float", "nullable": true, "renamedFrom": "hours" },')
+      .replace('"secret_token":', '"risk_level": { "type": "string", "nullable": true, "max": 20 },\n    "secret_token":');
+    expect(changed).not.toBe(source);
+    const udoFile = join(app, 'udo/Project.udo.json');
+    writeFileSync(udoFile, changed);
+
+    const plan = udo('migrate', udoFile, '-o', app, '--backend', 'laravel-go');
+    expect(plan).toMatch(/rename_hours_to_effort_hours_in_projects_table\.go/);
+    expect(plan).toMatch(/add_risk_level_to_projects_table\.go/);
+    const registry = readFileSync(join(app, 'database/migrations/migrations.go'), 'utf8');
+    expect(registry).toMatch(/_rename_hours_to_effort_hours_in_projects_table", Run: renameProjectsHoursToEffortHours/);
+
+    udo('gen', udoFile, '--backend', 'laravel-go', '-o', app, '--no-react-page');
+    expect(run('gofmt', ['-l', '.']).trim()).toBe('');
+    run('go', ['vet', './...']);
+    const bin = binary();
+
+    for (const database of databases) {
+      const migrated = run(bin, ['migrate'], { env: appEnv(database.url()) });
+      expect(migrated, database.label).toMatch(/rename_hours_to_effort_hours_in_projects_table/);
+      expect(migrated, database.label).toMatch(/add_risk_level_to_projects_table/);
+
+      run('go', ['test', './tests/feature', '-run', 'TestWireSeedRenamed$', '-count=1'], {
+        env: { ...appEnv(database.url()), UDO_WIRE_SEED: '1' },
+      });
+      const child = await serve(database.url(), database.port + 10);
+      try {
+        const res = await fetch(`http://127.0.0.1:${database.port + 10}/api/projects/1`, { headers: { Accept: 'application/json' } });
+        const body = (await res.json()) as { data: Record<string, unknown> };
+        expect(res.status, database.label).toBe(200);
+        expect(Object.keys(body.data), database.label).toContain('effort_hours');
+        expect(Object.keys(body.data), database.label).toContain('risk_level');
+        expect(Object.keys(body.data), database.label).not.toContain('hours');
+        expect(body.data.effort_hours, database.label).toBe(7.5);
+      } finally {
+        stop(child);
+      }
+    }
+  }, 900_000);
+});

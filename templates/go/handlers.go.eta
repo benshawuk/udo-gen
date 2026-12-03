@@ -1,0 +1,17 @@
+// Package <%= it.r.pkg %> answers /api/<%= it.r.routePath %>.
+//
+// udo gen wrote this file once and never touches it again: it is yours. The
+// routes and the generated actions live in <%= it.r.pkg %>_udo.go, which udo gen
+// rewrites. To change what an action does, set its field of Override from an
+// init function here, for example
+//
+//	func init() {
+//		Override.Show = func(r *web.Request) *web.Response {
+//			// checks of your own, then the generated action:
+//			return udoShow(r)
+//		}
+//	}
+//
+// The generated helpers (udoQuery, udoFind, the resource encoder) stay
+// available to an override.
+package <%= it.r.pkg %>

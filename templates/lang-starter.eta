@@ -7,7 +7,7 @@ declare(strict_types=1);
  *
  * Scaffold-once: this file is yours. udo-gen will never overwrite it after
  * the first generation. When you add new fields to the UDO, add their keys
- * here manually (or run `udo lang-check` to see what's missing — coming soon).
+ * here manually (or run `udo lang-check` to see what's missing - coming soon).
  */
 return [
     'name' => '<%= it.resourceLabel %>',

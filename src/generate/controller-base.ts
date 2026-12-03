@@ -1,8 +1,9 @@
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Eta } from 'eta';
-import type { UdoDocument } from '../types.js';
+import type { UdoDocument, WritesPolicy } from '../types.js';
 import { pascalToCamel } from '../utils/naming.js';
+import { offersWrites, writesPolicy } from '../utils/doc.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const templateDir = resolve(here, '..', '..', 'templates');
@@ -15,21 +16,28 @@ export interface ControllerBaseContext {
   defaultSortColumn: string | null;
   defaultSortDirection: 'asc' | 'desc';
   pageSize: number;
+  ownedBy: string | null;
+  /** Declared write policy, for the class docblock. */
+  writes: WritesPolicy;
+  /** False for readonly/custom: no store, update or destroy is generated. */
+  emitWrites: boolean;
 }
 
 function controllerKnobs(doc: UdoDocument): {
   eagerLoad: string[];
   defaultSort: string | null;
   pageSize: number;
+  ownedBy: string | null;
 } {
   const controller = doc.controller ?? 'auto';
   if (controller === 'auto' || controller === 'custom') {
-    return { eagerLoad: [], defaultSort: null, pageSize: 25 };
+    return { eagerLoad: [], defaultSort: null, pageSize: 25, ownedBy: null };
   }
   return {
     eagerLoad: controller.eagerLoad ?? [],
     defaultSort: controller.defaultSort ?? null,
     pageSize: controller.pageSize ?? 25,
+    ownedBy: controller.ownedBy ?? null,
   };
 }
 
@@ -54,6 +62,9 @@ export function buildControllerBaseContext(doc: UdoDocument): ControllerBaseCont
     defaultSortColumn,
     defaultSortDirection,
     pageSize: knobs.pageSize,
+    ownedBy: knobs.ownedBy,
+    writes: writesPolicy(doc),
+    emitWrites: offersWrites(doc),
   };
 }
 

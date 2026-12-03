@@ -1,7 +1,10 @@
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Eta } from 'eta';
+import type { ProjectConfig } from '../config.js';
 import type { UdoDocument, UdoField, PrimitiveType } from '../types.js';
+import { serverManagedColumns, tenantColumn, tenantParentValidation } from '../utils/doc.js';
+import { defaultTable, deriveBelongsTo, singularize } from '../utils/naming.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const templateDir = resolve(here, '..', '..', 'templates');
@@ -13,6 +16,9 @@ const NUMERIC_TYPES: PrimitiveType[] = [
   'tinyInteger',
   'unsignedInteger',
   'unsignedTinyInteger',
+  'smallInteger',
+  'unsignedSmallInteger',
+  'unsignedBigInteger',
   'foreignId',
 ];
 
@@ -109,40 +115,121 @@ export function buildFieldRules(name: string, field: UdoField): FieldRule {
 
   // Skip rules listed in validation.skip.backend
   const skip = new Set(field.validation?.skip?.backend ?? []);
-  const filtered = rules.filter((r) => !skip.has(r.split(':')[0] ?? r));
+  // Deduplicate: type: uuid with format: uuid would otherwise say 'uuid' twice.
+  const filtered = [...new Set(rules)].filter((r) => !skip.has(r.split(':')[0] ?? r));
 
   return { field: name, rules: filtered };
 }
 
-function phpArrayLiteral(rules: string[], leadOption: string): string {
-  // Renders the inline ternary for required/sometimes, then the rest as PHP strings.
-  const tail = rules.map((r) => `'${r}'`).join(', ');
-  if (tail.length === 0) return `[${leadOption}]`;
-  return `[${leadOption}, ${tail}]`;
+function phpArrayLiteral(rules: string[], leadOption: string, expressions: string[]): string {
+  // Renders the inline ternary for required/sometimes, then the rest as PHP
+  // strings, then any raw PHP expressions (closures) verbatim.
+  const parts = [leadOption, ...rules.map((r) => `'${r}'`), ...expressions];
+  return `[${parts.join(', ')}]`;
 }
 
 export interface FormRequestContext {
   resource: string;
   rows: { field: string; expression: string }[];
+  /** True when at least one rule is a tenant-scoped existence closure. */
+  tenantScopedExists: boolean;
+  /** True when at least one rule is a Rule::unique() object. */
+  usesUniqueRule: boolean;
 }
 
-export function buildFormRequestContext(doc: UdoDocument): FormRequestContext {
-  const rows = Object.entries(doc.fields).map(([name, field]) => {
-    const fr = buildFieldRules(name, field);
-    const lead = field.required
-      ? `$isUpdate ? 'sometimes' : 'required'`
-      : field.nullable
-        ? `'nullable'`
-        : `$isUpdate ? 'sometimes' : 'nullable'`;
-    // Remove duplicates if lead already covers nullable
-    const dedup = fr.rules.filter((r) => r !== 'nullable' || !field.nullable);
-    return { field: name, expression: phpArrayLiteral(dedup, lead) };
-  });
-  return { resource: doc.resource, rows };
+/**
+ * The route parameter Laravel's apiResource() binds for this resource: the
+ * singular of the last URI segment, with hyphens turned into underscores.
+ */
+function routeParameter(table: string): string {
+  return singularize(table);
 }
 
-export async function renderFormRequest(doc: UdoDocument): Promise<string> {
-  const ctx = buildFormRequestContext(doc);
+/**
+ * A `unique: true` column needs a validation rule as well as its index, or a
+ * duplicate reaches the database and answers 500 instead of 422. The rule
+ * ignores the row being updated, so re-sending a record's own value is not a
+ * clash. A hand-written `unique:` rule on another table or column, or
+ * `unique` in validation.skip.backend, leaves the column to the author.
+ */
+function uniqueRule(name: string, field: UdoField, table: string): string | null {
+  if ((field.validation?.skip?.backend ?? []).includes('unique')) return null;
+  const backend = field.validation?.backend ?? [];
+  const own = backend.some((r) => isOwnUniqueRule(r, name, table));
+  if (!field.unique && !own) return null;
+  if (!own && backend.some((r) => r.split(':')[0] === 'unique')) return null;
+  return `Rule::unique('${table}', '${name}')->ignore($this->route('${routeParameter(table)}'))`;
+}
+
+/**
+ * `unique:{table},{column}` naming this resource's own table and this very
+ * column. Written as a string it cannot ignore the row being updated, so a
+ * PATCH that re-sends a record's own value fails with "already taken". It is
+ * upgraded to the Rule::unique form; any other unique: rule is left verbatim.
+ */
+function isOwnUniqueRule(rule: string, name: string, table: string): boolean {
+  return rule === `unique:${table},${name}` || rule === `unique:${table}`;
+}
+
+export function buildFormRequestContext(
+  doc: UdoDocument,
+  config?: ProjectConfig,
+): FormRequestContext {
+  // Server-managed columns (the ownedBy column, the tenant key) are set from
+  // the request context, never from its body, so the client may not send them.
+  const serverManaged = serverManagedColumns(doc, config);
+  // On a tenant-scoped resource a bare `exists:` rule is tenant-blind: it
+  // queries the parent table directly and happily accepts another tenant's
+  // row. Those checks go through the parent model instead - unless the project
+  // turns parentValidation off, having chosen to catch a foreign parent at the
+  // model layer instead, where it is a 404 rather than a 422.
+  const scopeParents =
+    tenantColumn(doc, config) !== null && tenantParentValidation(doc, config);
+  let tenantScopedExists = false;
+  let usesUniqueRule = false;
+  const table = doc.table ?? defaultTable(doc.resource);
+
+  const rows = Object.entries(doc.fields)
+    .filter(([name]) => !serverManaged.has(name))
+    .map(([name, field]) => {
+      const fr = buildFieldRules(name, field);
+      const lead = field.required
+        ? `$isUpdate ? 'sometimes' : 'required'`
+        : field.nullable
+          ? `'nullable'`
+          : `$isUpdate ? 'sometimes' : 'nullable'`;
+      // Remove duplicates if lead already covers nullable
+      let rules = fr.rules.filter((r) => r !== 'nullable' || !field.nullable);
+      const expressions: string[] = [];
+
+      const parent =
+        scopeParents && field.type === 'foreignId' && typeof field.references === 'string'
+          ? deriveBelongsTo(name, field.references)
+          : null;
+      if (parent) {
+        rules = rules.filter((r) => !r.startsWith('exists:'));
+        expressions.push(`$this->existsInTenant(\\App\\Models\\${parent.model}::class)`);
+        tenantScopedExists = true;
+      }
+
+      const unique = uniqueRule(name, field, table);
+      if (unique) {
+        rules = rules.filter((r) => !isOwnUniqueRule(r, name, table));
+        expressions.push(unique);
+        usesUniqueRule = true;
+      }
+
+      return { field: name, expression: phpArrayLiteral(rules, lead, expressions) };
+    });
+
+  return { resource: doc.resource, rows, tenantScopedExists, usesUniqueRule };
+}
+
+export async function renderFormRequest(
+  doc: UdoDocument,
+  config?: ProjectConfig,
+): Promise<string> {
+  const ctx = buildFormRequestContext(doc, config);
   const rendered = await eta.renderAsync('form-request', ctx);
   if (typeof rendered !== 'string') {
     throw new Error('Eta returned non-string output for form-request template.');

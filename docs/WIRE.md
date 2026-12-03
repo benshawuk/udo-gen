@@ -1,0 +1,676 @@
+# The udo-gen wire contract
+
+This is the HTTP contract every backend adapter must answer for a UDO. The
+`laravel` (PHP) adapter defines it; `laravel-go` and `laravel-rust` must
+reproduce it exactly, so that the generated TS module, its Zod schemas, the
+URPC client (`templates/urpc-runtime.eta`, `templates/urpc-resource.eta`) and
+the `react` and `autoform` frontends work unchanged whichever backend is
+behind them.
+
+It is derived from the generators and templates (`controller-base`,
+`resource-transformer`, `form-request`, `model-base`, `routes`, `ts-module`,
+`urpc-*`) and from Laravel's own behaviour, checked against the source of
+`laravel/framework` 13.35.0 and `nesbot/carbon` 3.14.2. Where this document
+and the generated PHP disagree, the PHP wins and this document is the bug,
+with one deliberate exception, the `date` encoding (section 6.2).
+
+Examples use the fixture resource `tests/fixtures/wire/Project.udo.json`
+(section 12). `{R}` is the resource name, `{table}` its table, `{param}` the
+route parameter.
+
+## 1. Preconditions
+
+The Laravel behaviour described here assumes the stock framework set-up that
+the generated code relies on:
+
+1. The application timezone is `UTC` (`config('app.timezone')`, Laravel's
+   default). Instants are stored as UTC wall-clock values.
+2. The client sends `Accept: application/json`. Laravel renders errors as
+   JSON only then (`$request->expectsJson()`); without it a validation
+   failure is a 302 redirect. The URPC default transport always sends it. A
+   new backend answers JSON whatever the `Accept` header says.
+3. The default global middleware runs, including `TrimStrings` and
+   `ConvertEmptyStringsToNull` (section 3.2).
+4. No app code has changed the serialisation: no `Carbon::serializeUsing`, no
+   `JsonResource::withoutWrapping()`, no published `pagination.php` or
+   `validation.php` language lines that differ from the framework's English.
+5. The default English locale.
+
+## 2. Endpoints and verbs
+
+### 2.1 Paths
+
+- Collection: `/api/{table-kebab}`, the table name with `_` replaced by `-`
+  (`order_items` becomes `/api/order-items`). This is the TS module's
+  `endpoint`.
+- Member: `/api/{table-kebab}/{id}`. `{id}` is the row's integer primary key
+  in decimal. The route parameter is named after the singular of the last
+  segment with `-` turned into `_` (`order_item`); the name is not visible on
+  the wire.
+- No trailing slash. Laravel answers `/api/projects/` exactly as
+  `/api/projects` (its router trims the slash); a backend should do the same.
+
+### 2.2 Verbs per write policy
+
+| Action | Verb and path | `writes: "open"` | `"readonly"` | `"custom"` |
+| --- | --- | --- | --- | --- |
+| index | `GET` (and `HEAD`) collection | yes | yes | yes |
+| show | `GET` (and `HEAD`) member | yes | yes | yes |
+| store | `POST` collection | yes | 405 | 405, unless the app routes its own |
+| update | `PUT` member and `PATCH` member | yes | 405 | 405, unless the app routes its own |
+| destroy | `DELETE` member | yes | 405 | 405, unless the app routes its own |
+
+`controller: "custom"` registers no routes at all; the app owns them and
+this contract does not apply. `PUT` and `PATCH` are the same action with the
+same partial-update semantics (section 8.2); the URPC client uses `PATCH`.
+
+A verb the path does not register answers `405` with a JSON `message`. A
+path that matches no route answers `404`.
+
+## 3. Requests
+
+### 3.1 Bodies
+
+Write requests carry a JSON object body (`Content-Type: application/json`).
+Laravel also accepts form-encoded bodies; a new backend must accept JSON and
+may reject anything else with 415.
+
+### 3.2 Input normalisation (before validation)
+
+1. Every string value is trimmed of leading and trailing whitespace
+   (`TrimStrings`; Laravel exempts only `current_password`, `password` and
+   `password_confirmation`).
+2. Every empty string, after trimming, becomes `null`
+   (`ConvertEmptyStringsToNull`).
+
+Both apply recursively inside arrays and objects.
+
+### 3.3 Keys
+
+- Only keys that have a validation rule survive (`$request->validated()`).
+  Unknown keys are dropped silently, never a 422.
+- Server-managed columns (the tenant key and the `ownedBy` column, section 9)
+  have no rule, so a client that sends one has it dropped silently.
+- Hidden fields (`hidden: true`) are writable: they have rules like any other
+  field. They are never read back (section 5).
+- Appends and relations are read-only and dropped on write.
+
+### 3.4 Query parameters
+
+The index reads exactly one query parameter, `page` (section 7.3). Every
+other parameter is ignored: there is no filtering, sorting, `per_page` or
+`include`. Laravel reads `page` with `$request->input('page')`, so a `page`
+key in a JSON body is honoured too; clients must not rely on that.
+
+## 4. Status codes and error bodies
+
+| Situation | Status | Body |
+| --- | --- | --- |
+| index, show | 200 | section 7, section 5.1 |
+| store | 201 | `{"data": {...}}`, the stored row re-read (section 5.1) |
+| update | 200 | `{"data": {...}}`, the stored row re-read |
+| destroy | 200 | `{"message": "{R} deleted."}`, for example `{"message": "Project deleted."}` |
+| validation failure | 422 | `{"message": ..., "errors": {...}}` (section 8.5) |
+| missing row, soft-deleted row, another tenant's row, a row the caller does not own (`ownedBy`), a non-numeric id | 404 | `{"message": string}` |
+| verb not registered for the path | 405 | `{"message": string}` |
+| unauthenticated, when the project's route middleware requires auth | 401 | `{"message": "Unauthenticated."}` |
+
+The `message` of a 404 or 405 is not part of the contract. Laravel's texts
+differ by cause: a missing row says `No query results for model
+[App\Models\Project] 999`, an `ownedBy` refusal comes from `abort(404)` and
+says `""` (empty string) when `app.debug` is off. Clients may only rely on the
+status and on `message` being a string. A new backend should not leak model
+class names.
+
+Successful responses carry `Content-Type: application/json`. No `Location`
+header is sent on 201. Destroy answers 200 with a body, not 204 (the URPC
+client accepts both).
+
+## 5. Resource bodies
+
+### 5.1 Wrapping
+
+A single resource is wrapped: `{"data": {...}}`. That holds for show, store
+and update. A collection is the paginator envelope of section 7.
+
+### 5.2 Keys and their order
+
+A resource object has these keys, in this order:
+
+1. `id` (integer).
+2. Every declared field in UDO declaration order, except fields with
+   `hidden: true`. This includes foreign keys, the tenant key and the
+   `ownedBy` column.
+3. Every `appends` entry, in declaration order. The value is computed by the
+   app (the model extension's accessor in Laravel); the key is always present.
+4. `created_at` then `updated_at`, when `timestamps` is not `false`.
+5. Relations, only when loaded (section 5.3): first the implied `belongsTo`
+   of every `foreignId` field ending in `_id`, in field order, keyed by the
+   camelCase field name without `_id` (`client_id` gives `client`); then the
+   declared `relationships`, in declaration order, keyed by their camelCase
+   name.
+
+`deleted_at` is never serialised, even with `softDeletes`. Nothing else
+appears: no `links`, no `meta`, no type tags.
+
+Key order is part of the contract: JSON objects are unordered in theory, but
+fixtures are compared byte for byte by some tests, and Laravel's order is
+stable, so match it.
+
+### 5.3 Relations
+
+A relation key is present only when the relation was loaded for this
+response (Laravel's `$this->whenLoaded(...)`, absent rather than `null` when
+not loaded). The generated controller loads the `eagerLoad` relations on
+index and show only. Store and update never load them, so their bodies never
+carry relation keys, whatever `eagerLoad` says.
+
+When loaded:
+
+- a to-one relation (`belongsTo`, `hasOne`, `morphTo`) is the related object,
+  or `null` when there is no related row (a `null` foreign key);
+- a to-many relation (`hasMany`, `belongsToMany`, `morphMany`) is an array,
+  `[]` when empty.
+
+A related object is not run through the related resource's transformer: it
+is the related model's own serialisation (Eloquent `toArray()`). That is
+every column of the related row except its `$hidden` ones, plus its
+`$appends`, with its casts applied, except that every date-cast column
+(`date`, `datetime`, `created_at`, `updated_at`, `deleted_at`) is an instant
+in the section 6.3 format, `date` columns included. A `belongsToMany` row
+also carries a `pivot` object holding the two pivot keys. The order of keys
+inside a related object is not part of the contract.
+
+Known Laravel quirk: a declared relationship whose name is snake_case
+(`line_items`) is checked as `whenLoaded('line_items')` while its method is
+`lineItems`, so it never appears. Declared relationship names should be
+camelCase; a new backend should treat the camelCase key as authoritative.
+
+## 6. Value encoding
+
+### 6.1 Per type
+
+| UDO type | JSON value | Example |
+| --- | --- | --- |
+| `id` | number (integer) | `1` |
+| `string`, `text`, `mediumText`, `longText` | string, as stored | `"Harbour refit"` |
+| `integer`, `bigInteger`, `tinyInteger`, `smallInteger`, the four `unsigned*` types, `foreignId` | number (integer) | `3` |
+| `float`, `double` | number | `7.5` |
+| `decimal` | string with exactly `scale` decimal places (default 2) | `"1200.50"` |
+| `boolean` | `true` or `false` | `true` |
+| `date` | string `YYYY-MM-DD` (section 6.2) | `"2026-03-01"` |
+| `dateTime`, `timestamp`, `created_at`, `updated_at` | string, ISO instant (section 6.3) | `"2026-03-01T09:30:00.000000Z"` |
+| `time` | string `HH:MM:SS` | `"09:15:00"` |
+| `json` | the stored JSON value, raw (section 6.4) | `{"colour": "teal"}` |
+| `uuid` | string, as stored (case preserved) | `"9b2f6c1e-4d3a-4f7b-8a1e-2c5d6e7f8a90"` |
+| `binary` | not supported on the wire; mark it `hidden` | - |
+| an enum (`values`) | the stored value, string or number as declared | `"live"` |
+| any `null` column | `null` | `null` |
+
+Details:
+
+- Integers are 64-bit. Values above 2^53 lose precision in JavaScript
+  clients; that is not the backend's concern, but it must not encode them as
+  strings.
+- Floats: PHP encodes a whole float as `8.0`; a backend may write `8`. Both
+  parse to the same number and clients must not care.
+- Decimals: Laravel's `decimal:N` cast is `BigDecimal::of($value)->toScale(N,
+  HALF_UP)`, so rounding is half away from zero (`"99.999"` gives `"100.00"`,
+  `"-2.345"` gives `"-2.35"`), there is never an exponent or a thousands
+  separator, a negative zero is `"0.00"`, and `scale: 0` has no decimal point
+  (`"7"`).
+- A field's `cast` override (`hashed`, `encrypted`, ...) changes the stored
+  value, not the wire type: a hashed value is read back as the hash string.
+  Such fields are normally `hidden`.
+- Strings: Laravel's `json_encode` escapes `/` as `\/` and non-ASCII
+  characters as `\uXXXX`. The contract is about JSON values, not bytes; a
+  backend may write them unescaped.
+
+### 6.2 `date`: a bare day
+
+A `date` is the string `YYYY-MM-DD`, with no time and no offset. The TS module
+types it `DayString` and validates it with `z.string().date()`.
+
+Divergence: the stock `laravel` adapter does not do this yet. Its transformer
+returns the `date`-cast Carbon, which JSON-encodes as an instant
+(`"2026-03-01T00:00:00.000000Z"`), and README "Dates on the wire" tells the
+project to add a day cast or transformer. The contract follows the TS module:
+new backends emit the bare day, and the Laravel adapter is the one to fix
+(see `TODO.md`).
+
+### 6.3 Instants
+
+`dateTime`, `timestamp`, `created_at` and `updated_at` are Carbon
+`toISOString()`: the value converted to UTC and formatted
+`YYYY-MM-DDTHH:mm:ss.SSSSSSZ`, exactly six fractional digits (zero-padded,
+`.000000` when the column has no fractions) and a literal `Z`. A year outside
+0 to 9999 uses a six-digit signed year. A `null` column is `null`.
+
+The `datetime` cast and the explicit `?->toISOString()` on the timestamps
+produce the same format.
+
+### 6.4 `json`
+
+The stored JSON is decoded the way PHP's `json_decode($value, true)` does and
+re-encoded. Consequences a backend must reproduce:
+
+- a JSON object with no keys, `{}`, anywhere in the value, comes back as `[]`;
+- an object whose keys are exactly `"0"`, `"1"`, ... in order comes back as
+  an array;
+- every other value round-trips unchanged.
+
+On write the rule is `array` (section 8.1), so only a JSON object or array is
+accepted; a scalar is a 422.
+
+## 7. Collections and pagination
+
+### 7.1 The envelope
+
+The index body is Laravel's `JsonResource::collection($paginator)` for a
+length-aware paginator, keys in this order:
+
+```json
+{
+  "data": [ { "id": 2, ... }, { "id": 1, ... } ],
+  "links": {
+    "first": "http://localhost/api/projects?page=1",
+    "last": "http://localhost/api/projects?page=2",
+    "prev": null,
+    "next": "http://localhost/api/projects?page=2"
+  },
+  "meta": {
+    "current_page": 1,
+    "from": 1,
+    "last_page": 2,
+    "links": [
+      { "url": null, "label": "&laquo; Previous", "page": null, "active": false },
+      { "url": "http://localhost/api/projects?page=1", "label": "1", "page": 1, "active": true },
+      { "url": "http://localhost/api/projects?page=2", "label": "2", "page": 2, "active": false },
+      { "url": "http://localhost/api/projects?page=2", "label": "Next &raquo;", "page": 2, "active": false }
+    ],
+    "path": "http://localhost/api/projects",
+    "per_page": 2,
+    "to": 2,
+    "total": 3
+  }
+}
+```
+
+- `data`: the page's resources (section 5), each unwrapped.
+- `path`: the absolute request URL without its query string and without a
+  trailing slash (`$request->url()`): scheme, host, port if not default, path.
+- Every page URL is `{path}?page={n}`. Other query parameters are not carried
+  into the links.
+- `links.first` is page 1, `links.last` is page `last_page`, `links.prev` is
+  page `current_page - 1` when `current_page > 1` else `null`, `links.next` is
+  page `current_page + 1` when `current_page < last_page` else `null`.
+- `meta.current_page`: the requested page (section 7.3), even when it is
+  past the last page.
+- `meta.last_page`: `max(ceil(total / per_page), 1)`, so an empty table has
+  one page.
+- `meta.from` and `meta.to`: the 1-based positions of the first and last item
+  on this page, both `null` when the page is empty.
+- `meta.per_page`: the page size (section 10), an integer.
+- `meta.total`: the number of rows the index query matches, an integer.
+
+### 7.2 `meta.links`
+
+An array of `{url, label, page, active}` objects, in order:
+
+1. Previous: `url` is `links.prev`, `label` is the literal string
+   `&laquo; Previous` (HTML entity, not decoded), `page` is
+   `current_page - 1` or `null`, `active` is `false`.
+2. The page window (below). A page entry is `{url, label: "{n}", page: n,
+   active: n === current_page}`; a gap is `{url: null, label: "...", active:
+   false}` with no `page` key.
+3. Next: `url` is `links.next`, `label` is `Next &raquo;`, `page` is
+   `current_page + 1` when there is a next page or `null`, `active` is
+   `false`.
+
+The window is Laravel's `UrlWindow` with `onEachSide = 3`, so `window = 7`,
+for `L = last_page` and `c = current_page`:
+
+- `L < 14`: every page, `1 .. L`;
+- else `c <= 7`: `1 .. 10`, gap, `L-1, L`;
+- else `c > L - 7`: `1, 2`, gap, `L-9 .. L`;
+- else: `1, 2`, gap, `c-3 .. c+3`, gap, `L-1, L`.
+
+Older Laravel releases sent link entries without the `page` key; it is part
+of the contract because the version checked (13.35.0) sends it.
+
+### 7.3 `?page=`
+
+`page` is honoured when it is a decimal integer `>= 1` (PHP
+`FILTER_VALIDATE_INT`, so `"2"` and `"+2"` pass, `"2.0"`, `"abc"`, `"0"` and
+`"-1"` do not). Anything else, or no `page`, means page 1. A page past the
+last answers 200 with `data: []`, `from` and `to` `null`, and `current_page`
+as requested.
+
+## 8. Validation
+
+### 8.1 Rules per field
+
+Validation applies to store, update (`PUT` and `PATCH`) only. Each writable
+field (every declared field except the server-managed ones, section 9) gets
+a lead rule, then the derived rules in this order:
+
+| Order | Rule | When |
+| --- | --- | --- |
+| lead | see section 8.2 | always |
+| 1 | `nullable` | `nullable: true` (merged into the lead) |
+| 2 | type rule | `string` for the string types and `binary`; `integer` for integer types and `foreignId`; `numeric` for `decimal`, `float`, `double`; `boolean`; `date` for `date`, `dateTime`, `timestamp`; `date_format:H:i:s` for `time`; `array` for `json`; `uuid` for `uuid` |
+| 3 | format rule | `format`: `email`, `url`, `uuid`, `ip` (`ipAddress`), slug `regex:/^[a-z0-9]+(?:-[a-z0-9]+)*$/` |
+| 4 | `size:N`, `max:N`, `min:N` | string types, in that order, from `length`, `max`, `min` |
+| 4 | `min:N`, `max:N` | numeric types, in that order |
+| 5 | `in:a,b,c` | `values` |
+| 6 | `exists:{table},{column}` | `foreignId` with `references`, unless tenant-scoped (section 9.1) |
+| 7 | `validation.backend` extras | verbatim, in order |
+| 8 | tenant-scoped existence | section 9.1 |
+| 9 | `unique` ignoring the current row | `unique: true`, or a `unique:{own table}[,{own column}]` extra |
+
+A rule named in `validation.skip.backend` is removed, and a duplicate rule is
+kept once.
+
+What each rule accepts:
+
+- `string`: a JSON string.
+- `integer`: a JSON integer, or a string of decimal digits with an optional
+  sign (`"5"`).
+- `numeric`: a JSON number, or a numeric string (`"12.5"`, `"1e3"`).
+- `boolean`: exactly `true`, `false`, `0`, `1`, `"0"`, `"1"`. Not `"true"` or
+  `"false"`.
+- `date`: a string PHP's `strtotime` parses whose year, month and day form a
+  real date: `"2026-03-01"` and `"2026-03-01T10:00:00Z"` pass, `"2026-02-30"`
+  fails. A new backend must accept at least `YYYY-MM-DD` and RFC 3339
+  instants, and reject impossible dates.
+- `date_format:H:i:s`: exactly two-digit `HH:MM:SS` (`"9:15:00"` and
+  `"09:15"` fail).
+- `array`: a JSON object or array.
+- `uuid`: `8-4-4-4-12` hexadecimal digits, either case, any version.
+- `size`, `max`, `min` on strings count characters (UTF-8 code points); on
+  numbers compare the value.
+- `in`: the value's string form equals one of the listed values.
+- `exists`: a row with that column value exists in the table, read directly
+  (soft-deleted rows and other tenants' rows count).
+- `unique`: no other row has this value in the column, read directly
+  (soft-deleted rows and other tenants' rows count), ignoring the row being
+  updated.
+
+### 8.2 Create versus update
+
+| Field | Lead on create (`POST`) | Lead on update (`PUT`, `PATCH`) |
+| --- | --- | --- |
+| `required: true` | `required`: must be present and not `null` | `sometimes`: when present, validated by the rest |
+| not required, `nullable: true` | `nullable` | `nullable` |
+| not required, not nullable | `nullable` | `sometimes` |
+
+Semantics a backend must match:
+
+- An absent key is never validated unless its lead is `required`.
+- `nullable` lets `null` through and skips the field's other rules.
+- On update, a present `null` for a field that is not nullable is validated
+  by the type rule and fails it (`{"name": null}` gives "The name field must
+  be a string.").
+- After a failed `required`, the field's other rules do not run. After any
+  other failed rule, the remaining rules still run, so a field can collect
+  several messages.
+- Update is partial: only the keys sent change. A request that changes
+  nothing does not touch `updated_at`.
+
+### 8.3 Defaults
+
+A field omitted on create takes its database default (`default` in the UDO),
+or `null`. The store response re-reads the row, so defaults appear in it.
+
+### 8.4 Messages
+
+Each message is Laravel's English line with `:attribute` replaced by the
+field name with `_` turned into spaces (`starts_on` reads `starts on`):
+
+| Rule | Message |
+| --- | --- |
+| `required` | `The {attribute} field is required.` |
+| `string` | `The {attribute} field must be a string.` |
+| `integer` | `The {attribute} field must be an integer.` |
+| `numeric` | `The {attribute} field must be a number.` |
+| `boolean` | `The {attribute} field must be true or false.` |
+| `date` | `The {attribute} field must be a valid date.` |
+| `date_format` | `The {attribute} field must match the format H:i:s.` |
+| `array` | `The {attribute} field must be an array.` |
+| `uuid` | `The {attribute} field must be a valid UUID.` |
+| `email` | `The {attribute} field must be a valid email address.` |
+| `url` | `The {attribute} field must be a valid URL.` |
+| `ip` | `The {attribute} field must be a valid IP address.` |
+| `regex` | `The {attribute} field format is invalid.` |
+| `size` (string) | `The {attribute} field must be {n} characters.` |
+| `max` (string) | `The {attribute} field must not be greater than {n} characters.` |
+| `min` (string) | `The {attribute} field must be at least {n} characters.` |
+| `max` (numeric) | `The {attribute} field must not be greater than {n}.` |
+| `min` (numeric) | `The {attribute} field must be at least {n}.` |
+| `in` | `The selected {attribute} is invalid.` |
+| `exists`, tenant-scoped existence | `The selected {attribute} is invalid.` |
+| `unique` | `The {attribute} has already been taken.` |
+
+`size`, `min` and `max` use the numeric wording when the field has a
+numeric type rule, else the string wording. Messages for
+`validation.backend` extras are Laravel's lines for those rules.
+
+### 8.5 The 422 body
+
+```json
+{
+  "message": "The name field is required. (and 3 more errors)",
+  "errors": {
+    "name": ["The name field is required."],
+    "code": ["The code field is required."],
+    "budget": ["The budget field is required."],
+    "starts_on": ["The starts on field is required."]
+  }
+}
+```
+
+- `errors` maps each failing field to its messages, fields in rule order
+  (UDO declaration order, server-managed fields absent), messages in rule
+  order.
+- `message` is the first message of the first failing field. When there are
+  N further messages in total (counting every message of every field, not
+  fields), it is followed by a space and `(and N more error)` for N = 1 or
+  `(and N more errors)` for N > 1.
+
+## 9. Tenancy and ownership
+
+### 9.1 Tenant-scoped resources
+
+A resource is tenant-scoped when its tenant key resolves (SPEC section 5.2).
+Then:
+
+- the tenant key is server-managed: it has no rule, any value a client sends
+  is dropped, and store sets it from the current tenant (the project's tenant
+  trait does this in Laravel);
+- it is still read back in the resource body;
+- rows of another tenant do not exist for this API: absent from the index
+  and its `total`, 404 on show, update and destroy;
+- when parent validation is on (the default; `tenant.parentValidation`), each
+  `foreignId` with `references` is checked through the parent model's own
+  scopes instead of `exists:`, so a parent row that exists in another tenant
+  fails with `The selected {attribute} is invalid.` (422). With it off, the
+  plain `exists:` rule applies.
+
+The tenancy mechanism itself (how the current tenant is known, the global
+scope) belongs to the project; a new backend must expose the same hook.
+
+### 9.2 `ownedBy`
+
+With `controller.ownedBy: "{column}"`:
+
+- the column is server-managed: no rule, dropped from input, read back;
+- index returns only rows whose column equals the authenticated user's id;
+- show, update and destroy answer 404, never 403, for a row the user does not
+  own, so a foreign id is indistinguishable from a missing one;
+- store sets the column to the authenticated user's id.
+
+The API is meant to sit behind authentication (`routes.middleware`). Without
+an authenticated user Laravel compares against `null`; that case is not part
+of the contract.
+
+### 9.3 Soft deletes
+
+With `softDeletes: true`, destroy sets `deleted_at` instead of deleting, and
+a soft-deleted row behaves as missing everywhere (absent from index, 404 on
+show, update, destroy). `unique` and `exists` still see it (section 8.1).
+
+## 10. Index query
+
+The index is: the resource's rows, filtered by tenancy (9.1), soft deletes
+(9.3) and ownership (9.2), sorted, paginated, with relations loaded.
+
+- `defaultSort`: one `ORDER BY` on that column, ascending, or descending with
+  a leading `-`. Ties, and the order when no `defaultSort` is declared, are
+  whatever the database returns and are not part of the contract.
+- `pageSize`: the page size, default 25.
+- `eagerLoad`: relations loaded on index and show (section 5.3).
+- `scopes` and `search` are reserved and have no wire effect in v1.
+
+## 11. Not part of the contract
+
+Clients must not rely on, and backends need not reproduce:
+
+- the `message` text of 401, 404 and 405 responses;
+- byte-level JSON formatting (whitespace, `\/` escaping, `8.0` versus `8`);
+- the order of keys inside an eager-loaded related object;
+- row order beyond the single `defaultSort` column;
+- inputs outside the documented forms: lenient date strings such as
+  `03/01/2026`, numeric strings in exponent form, form-encoded bodies;
+- an instant sent with a non-zero offset. Laravel keeps the wall-clock time
+  and drops the offset (`2026-03-01T10:00:00+02:00` is stored and read back
+  as `10:00Z`). Clients send UTC (`Z`); a new backend should convert to UTC;
+- a create that omits a non-required, non-nullable field with no default:
+  validation passes and the database rejects the row, which Laravel answers
+  with 500;
+- behaviour without an authenticated user on an `ownedBy` resource.
+
+## 12. Fixtures
+
+`tests/fixtures/wire/` is the machine-readable form of this document for one
+resource:
+
+- `Project.udo.json`: a resource that exercises every encoding above (bare
+  day, instant, decimal, float, unsigned integer, boolean, time, uuid, json,
+  enum, hidden field, append, tenant key, `ownedBy`, a nullable eager-loaded
+  `belongsTo`, a unique column, soft deletes, page size 2, a descending
+  default sort).
+- `scenario.json`: the preconditions and seed. Project config
+  `tenant.key = organisation_id`, authenticated user 7, current tenant 3,
+  frozen clock `2026-05-02T10:00:00Z`, base URL `http://localhost`, the
+  `display_name` append rule, the `projects` rows (database-neutral stored
+  values) and a `clients` row that belongs to another tenant.
+- `exchanges.json`: an array of `{name, request: {method, path, body?},
+  response: {status, body? | bodyShape: "message"}}`. Every exchange runs
+  against a freshly seeded database. `body` must equal the response body
+  as JSON values, keys in the same order; `bodyShape: "message"` means any
+  JSON object with a string `message`.
+
+`tests/support/wire-reference.ts` is a reference encoder for the read side
+(`encodeResource`, `encodePage`, `encodeValidationError`, `encodeValue`), and
+`tests/wire.test.ts` proves the fixtures agree with it and with the Laravel
+transformer's key order. A backend test can use the encoder to build the
+expected body for any UDO and row.
+
+## 13. Backend checklist
+
+A backend adapter passes when its generated API, run against the
+`tests/fixtures/wire` scenario (and, where a point needs another UDO, against
+a corpus UDO that has the construct), satisfies every item. Each item names
+the fixture exchange that tests it, where there is one.
+
+**Routes**
+
+- [ ] WIRE-01 `GET /api/projects` and `GET /api/projects/{id}` are routed;
+  the collection path is `/api/` plus the table name with `_` turned into `-`.
+- [ ] WIRE-02 Under `writes: "open"`, `POST` collection, `PUT` and `PATCH`
+  member and `DELETE` member are routed, and `PUT` behaves exactly as `PATCH`.
+- [ ] WIRE-03 Under `writes: "readonly"` and `"custom"`, only index and show
+  are generated; `POST`, `PATCH`, `PUT` and `DELETE` answer 405 with a JSON
+  `message`.
+- [ ] WIRE-04 `controller: "custom"` generates no routes.
+
+**Reads**
+
+- [ ] WIRE-05 Show answers 200 `{"data": {...}}` (exchange `show`).
+- [ ] WIRE-06 Resource keys are `id`, non-hidden fields in UDO order, appends,
+  `created_at`, `updated_at`, then loaded relations, in that order; hidden
+  fields and `deleted_at` never appear (`show`).
+- [ ] WIRE-07 `timestamps: false` omits `created_at` and `updated_at`.
+- [ ] WIRE-08 Every type encodes as section 6.1: `date` `"2026-03-01"`,
+  instants `"2026-03-01T09:30:00.000000Z"`, decimal `"1200.50"` and
+  `"100.00"` from `99.999`, float `7.5`, integer `3`, boolean `true`, time
+  `"09:15:00"`, uuid as stored, enum as stored, null as `null` (`show`,
+  `index page 1`, `index page 2`).
+- [ ] WIRE-09 A json column round-trips with `{}` turned into `[]` at any
+  depth (`show`: `settings.limits`; `index page 2`: `settings`).
+- [ ] WIRE-10 Eager-loaded relations appear on index and show only; a to-one
+  relation with no row is `null` (`show`: `"client": null`); store and update
+  bodies carry no relation keys (`store`, `update (PATCH) ...`).
+- [ ] WIRE-11 Index answers the section 7.1 envelope, keys in order, with
+  absolute URLs built from the request URL (`index page 1`).
+- [ ] WIRE-12 `meta.links` matches section 7.2, including the `&laquo;
+  Previous` and `Next &raquo;` labels and the `page` keys (`index page 1`,
+  `index page 2`); a 20-page result shows the window `1 .. 10, ..., 19, 20`
+  on page 1 and `1, 2, ..., 7 .. 13, ..., 19, 20` on page 10.
+- [ ] WIRE-13 `?page=` beyond the last page answers 200 with `data: []` and
+  `from`/`to` `null` (`index past the last page`); an invalid `page` reads
+  page 1 (`index with an invalid page reads page 1`); an empty table answers
+  `last_page: 1`, `total: 0`.
+- [ ] WIRE-14 The index sorts by `defaultSort` (descending with `-`), pages
+  by `pageSize` (default 25), and ignores every other query parameter
+  (`index page 1`).
+
+**Writes**
+
+- [ ] WIRE-15 Store answers 201 with the row re-read from the database,
+  defaults filled in, wrapped in `data` (`store`).
+- [ ] WIRE-16 Strings are trimmed and empty strings become `null` before
+  validation (`store`: `"  New wharf  "`).
+- [ ] WIRE-17 Unknown keys and server-managed keys are dropped without error
+  (`store`: `unknown_key`, `organisation_id`, `owner_id`); hidden fields are
+  written but not read back (`store`: `secret_token`).
+- [ ] WIRE-18 Update is partial and answers 200 with the re-read row
+  (`update (PATCH) ...`); re-sending a row's own unique value passes and an
+  unchanged row keeps its `updated_at` (`update keeps its own unique value`).
+- [ ] WIRE-19 Destroy answers 200 `{"message": "{R} deleted."}`
+  (`destroy`); with `softDeletes` the row then reads as missing.
+
+**Validation**
+
+- [ ] WIRE-20 Required fields are required on create and `sometimes` on
+  update; a present `null` for a non-nullable field fails its type rule
+  (`store with nothing`, `update with null for a required field`).
+- [ ] WIRE-21 Every derived rule of section 8.1 accepts and rejects what
+  Laravel does, with the section 8.4 message (`store with bad values`).
+- [ ] WIRE-22 The 422 body is `{message, errors}`, fields and messages in
+  rule order, with the `(and N more error[s])` summary (`store with nothing`,
+  `store with bad values`).
+- [ ] WIRE-23 `unique` ignores the row being updated and sees soft-deleted
+  and other tenants' rows; `exists` reads the table directly.
+
+**Scoping**
+
+- [ ] WIRE-24 Missing, soft-deleted, other-tenant and not-owned rows all
+  answer 404 with a JSON `message` on show, update and destroy (`show a
+  missing row`, `show a soft-deleted row`, `show a row in another tenant`,
+  `show a row another user owns`, `update another user's row`, `destroy
+  another user's row`), and are absent from the index and its `total`
+  (`index page 1`).
+- [ ] WIRE-25 Store sets the tenant key from the current tenant and the
+  `ownedBy` column from the authenticated user, whatever the body says
+  (`store`).
+- [ ] WIRE-26 With parent validation on, a parent key that exists only in
+  another tenant fails with `The selected {attribute} is invalid.`
+  (`store with bad values`: `client_id`).
+
+**Frontends**
+
+- [ ] WIRE-27 The generated URPC client, unchanged, completes `list`,
+  `listPage`, `listAll`, `get`, `create`, `update` and `remove` against the
+  backend, and every read body parses with the TS module's types
+  (`DayString`, `InstantString`).

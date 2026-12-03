@@ -1,0 +1,14 @@
+{
+  // Test-only resource for the laravel-rust live check: transformer and request "custom", whose
+  // scaffolded handler module must compile and answer as the generated code would.
+  "$schema": "../../../../schema/udo-v1.schema.json",
+  "udoVersion": 1,
+  "resource": "Gadget",
+  "transformer": "custom",
+  "request": "custom",
+  "fields": {
+    "name": { "type": "string", "required": true, "max": 60 },
+    "price": { "type": "decimal", "required": true, "precision": 8, "scale": 2 },
+    "tags": { "type": "json", "nullable": true }
+  }
+}

@@ -134,6 +134,22 @@ describe('buildRelationMethods', () => {
     expect(methods[0]?.body).toContain("'post_tag'");
   });
 
+  it('passes a morphName that differs from the relation name to morphTo', () => {
+    const methods = buildRelationMethods({
+      udoVersion: 1,
+      resource: 'Attachment',
+      fields: {},
+      relationships: {
+        owner: { type: 'morphTo', model: 'Attachment', morphName: 'attachable' },
+        imageable: { type: 'morphTo', model: 'Attachment', morphName: 'imageable' },
+      },
+    });
+    expect(methods.map((m) => m.body)).toEqual([
+      "return $this->morphTo('attachable');",
+      'return $this->morphTo();',
+    ]);
+  });
+
   it('emits morphTo without model argument', () => {
     const methods = buildRelationMethods({
       udoVersion: 1,

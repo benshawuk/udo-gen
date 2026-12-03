@@ -19,6 +19,9 @@ const ALL_TYPES: PrimitiveType[] = [
   'tinyInteger',
   'unsignedInteger',
   'unsignedTinyInteger',
+  'smallInteger',
+  'unsignedSmallInteger',
+  'unsignedBigInteger',
   'decimal',
   'float',
   'double',
@@ -69,7 +72,7 @@ describe('every primitive type renders a model base with correct casts', () => {
 });
 
 describe('every primitive type produces a valid TS shape', () => {
-  // `json` is intentionally `unknown` / `z.unknown()` — JSON can hold anything.
+  // `json` is intentionally `unknown` / `z.unknown()` - JSON can hold anything.
   const EXPECT_NON_UNKNOWN = ALL_TYPES.filter((t) => t !== 'json');
 
   for (const t of EXPECT_NON_UNKNOWN) {
@@ -116,7 +119,7 @@ describe('format combinations', () => {
     { format: 'email', type: 'string', expectInZod: '.email()' },
     { format: 'url', type: 'string', expectInZod: '.url()' },
     { format: 'uuid', type: 'string', expectInZod: '.uuid()' },
-    { format: 'ipAddress', type: 'string', expectInZod: '.ip()' },
+    { format: 'ipAddress', type: 'string', expectInZod: '.regex(' },
     { format: 'slug', type: 'string', expectInZod: '.regex(' },
   ];
 

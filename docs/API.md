@@ -1,0 +1,195 @@
+# UDO type reference
+
+<!-- Generated from src/types.ts by `pnpm docs:api`. Do not edit by hand. -->
+
+The TypeScript types that mirror the UDO v1 JSON schema
+(`schema/udo-v1.schema.json`). The schema is the validation authority; these
+types are what the generators read. See `docs/SPEC.md` for the meaning of each
+construct and what every generator does with it.
+
+## `PrimitiveType`
+
+```ts
+type PrimitiveType = | 'string'
+  | 'text'
+  | 'longText'
+  | 'mediumText'
+  | 'integer'
+  | 'bigInteger'
+  | 'tinyInteger'
+  | 'unsignedInteger'
+  | 'unsignedTinyInteger'
+  | 'smallInteger'
+  | 'unsignedSmallInteger'
+  | 'unsignedBigInteger'
+  | 'decimal'
+  | 'float'
+  | 'double'
+  | 'boolean'
+  | 'date'
+  | 'dateTime'
+  | 'timestamp'
+  | 'time'
+  | 'json'
+  | 'uuid'
+  | 'foreignId'
+  | 'binary';
+```
+
+## `ControllerConfig`
+
+```ts
+type ControllerConfig = | 'auto'
+  | 'custom'
+  | {
+      mode: 'auto';
+      eagerLoad?: string[];
+      scopes?: string[];
+      defaultSort?: string;
+      search?: string[];
+      pageSize?: number;
+      /**
+       * FK column tying each row to auth()->id(). The generated controller
+       * scopes index() to the owner, forces the column on store(), and 404s
+       * show/update/destroy for non-owners. The column is excluded from the
+       * FormRequest and from the TS Create/Update payloads.
+       */
+      ownedBy?: string;
+    };
+```
+
+## `WritesPolicy`
+
+Which write endpoints the generated resource offers.
+ - 'open'     (default): full CRUD - index, show, store, update, destroy.
+ - 'readonly': index + show only. Nothing writes through the generated stack.
+ - 'custom':   index + show only, and the writes live in the scaffolded
+               extension controller under whatever URLs it registers.
+
+```ts
+type WritesPolicy = 'open' | 'readonly' | 'custom';
+```
+
+## `UdoField`
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `type` | `PrimitiveType` | yes |  |
+| `format` | `string` | no |  |
+| `required` | `boolean` | no |  |
+| `nullable` | `boolean` | no |  |
+| `unique` | `boolean` | no |  |
+| `index` | `boolean` | no | Add a single-column non-unique index on this field. |
+| `default` | `string \| number \| boolean \| null` | no | Default value. Type depends on field type. Use null for explicit nullable default. |
+| `max` | `number` | no | For strings: max length. For numbers: max value. |
+| `min` | `number` | no | For strings: min length. For numbers: min value. |
+| `length` | `number` | no | Exact length (e.g. for char(N) or string(N)). |
+| `precision` | `number` | no | decimal/numeric precision. |
+| `scale` | `number` | no | decimal/numeric scale. |
+| `values` | `(string \| number)[]` | no | For enum fields: allowed values. |
+| `references` | `string` | no | For foreignId: 'table.column' the FK points at. Implies belongsTo relationship. |
+| `onDelete` | `'cascade' \| 'restrict' \| 'set null' \| 'no action'` | no | FK onDelete behavior. Only applies to foreignId. |
+| `displayField` | `string` | no | For foreignId: the related row's field shown in pickers and option labels. e.g. 'name'. |
+| `label` | `string` | no | Translation key override. If omitted, convention is '{resource}.fields.{field_name}'. |
+| `hidden` | `boolean` | no | Exclude from API serialization (Laravel $hidden) + the read Shape. Still writable. |
+| `cast` | `string` | no | Override the inferred Eloquent cast, e.g. 'hashed', 'encrypted', 'encrypted:array'. |
+| `renamedFrom` | `string` | no | The field's previous name. `udo migrate` emits a renameColumn instead of a drop plus add when the snapshot still has the old name and not the new one. Harmless to leave in place once the rename has been migrated. |
+| `validation` | `{ backend?: string[]; frontend?: string[]; skip?: { backend?: string[]; frontend?: string[] }; }` | no | Escape hatches for FE/BE validation divergence. Use only when semantic facets aren't enough. |
+| `ui` | `{ widget?: string; help?: string; placeholder?: string; format?: string; }` | no | Per-field UI hints. All optional; widget defaults are inferred from type+format. |
+
+## `UdoRelationship`
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `type` | `'hasOne' \| 'hasMany' \| 'belongsToMany' \| 'morphTo' \| 'morphMany'` | yes | Cardinality. belongsTo is NOT here - declare via foreignId field instead. |
+| `model` | `string` | yes | Target resource's PascalCase name. |
+| `foreignKey` | `string` | no | FK column name override. Defaults to Laravel convention. |
+| `localKey` | `string` | no | Local key override. Defaults to 'id'. |
+| `pivot` | `string` | no | For belongsToMany: pivot table name. |
+| `morphName` | `string` | no | For morphMany/morphTo: the morph name (e.g. 'commentable'). |
+
+## `UdoIndex`
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `columns` | `string[]` | yes |  |
+| `unique` | `boolean` | no |  |
+| `name` | `string` | no | Custom index name; auto-derived if omitted. |
+
+## `UdoFormView`
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `fields` | `string[]` | no | Field names in the order they appear in the form. Omitted fields are excluded. |
+| `layout` | `'single-column' \| 'two-column'` | no |  |
+
+## `UdoTableColumn`
+
+```ts
+type UdoTableColumn = | string
+  | {
+      field: string;
+      label?: string;
+      sortable?: boolean;
+      align?: 'left' | 'center' | 'right';
+      badge?: boolean;
+      format?: string;
+    };
+```
+
+## `UdoTableView`
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `columns` | `UdoTableColumn[]` | no |  |
+| `search` | `string[]` | no | Fields included in full-text search. |
+| `defaultSort` | `string` | no | Default sort. Prefix '-' for descending. e.g. '-created_at'. |
+| `pageSize` | `number` | no |  |
+
+## `UdoCardView`
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `title` | `string` | no | Field shown as card title. |
+| `subtitle` | `string` | no | Field shown as card subtitle. Supports dotted paths. |
+| `body` | `string[]` | no | Fields shown in the card body. |
+
+## `UdoNav`
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `section` | `string` | no | Sidebar section name (translation key). |
+| `icon` | `string` | no | Lucide icon name. |
+| `order` | `number` | no |  |
+
+## `UdoTenant`
+
+The object form of a UDO's `tenant` fact: a per-resource override.
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `key` | `string` | no | Tenant key for this resource. Omit to inherit the project's tenant.key. |
+| `parentValidation` | `boolean` | no | Overrides the project's tenant.parentValidation for this resource. |
+
+## `UdoDocument`
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `$schema` | `string` | no | Reference to this schema. Enables editor autocomplete and validation. |
+| `udoVersion` | `1` | yes | UDO schema version. Required so generators can branch on schema evolution. |
+| `resource` | `string` | yes | PascalCase resource name. e.g. 'Product', 'VerificationCode'. Drives class names, file names, and translation keys. |
+| `table` | `string` | no | DB table name. If omitted, defaults to snake_case_plural of the resource. |
+| `softDeletes` | `boolean` | no | Adds Laravel SoftDeletes trait + deleted_at column. |
+| `timestamps` | `boolean` | no | Adds created_at and updated_at columns. Default true. |
+| `indexes` | `UdoIndex[]` | no | Composite indexes. Single-column indexes come from field-level `unique: true` (unique) or `index: true` (non-unique). |
+| `controller` | `ControllerConfig` | no | How the controller is generated. Default 'auto' produces a stock RESTful controller. |
+| `transformer` | `'auto' \| 'custom'` | no | How the API Resource transformer is generated. |
+| `request` | `'auto' \| 'custom'` | no | How the FormRequest is generated. 'custom' keeps a hand-written request (skip regeneration) when validation carries logic the schema can't express (conditional rules, injected fields, auth). |
+| `factory` | `'auto' \| false` | no | Whether to emit a Laravel factory. |
+| `tenant` | `string \| false \| UdoTenant` | no | Tenant key: the column tying every row to its tenant. Omit to inherit the project config's `tenant.key` (which applies whenever this resource declares a field of that name); `false` opts the resource out. The object form names the key and/or overrides the project's `parentValidation`. |
+| `writes` | `WritesPolicy` | no | Which write endpoints the generated resource offers. Default 'open'. |
+| `nav` | `UdoNav` | no | Optional sidebar entry. If omitted, the resource isn't auto-added to nav. |
+| `fields` | `Record<string, UdoField>` | yes | Map of field name (snake_case) to field declaration. |
+| `relationships` | `Record<string, UdoRelationship>` | no | Non-belongsTo relationships. belongsTo is inferred from foreignId fields. |
+| `appends` | `Record<string, { type: PrimitiveType; nullable?: boolean }>` | no | Computed accessor attributes appended to serialization (Laravel $appends). Accessor bodies live in the model extension; the declared read-only type flows to the API Resource and the frontend Shape. |
+| `views` | `{ form?: UdoFormView; table?: UdoTableView; card?: UdoCardView; }` | no | Optional UI structure for form/table/card views. All optional with sensible defaults. |

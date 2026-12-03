@@ -119,9 +119,10 @@ describe('backend-owned udo migrate', () => {
   });
 
   it('fails clearly for a backend without a migrate hook', async () => {
+    registerBackend({ name: 'test-no-migrate', artifacts: [] });
     await expect(
-      planMigration(next, doc, diffUdo(doc, next), { out: tmp(), config: { backend: 'laravel-go' } }),
-    ).rejects.toThrow("The 'laravel-go' backend does not support `udo migrate` yet.");
+      planMigration(next, doc, diffUdo(doc, next), { out: tmp(), config: { backend: 'test-no-migrate' } }),
+    ).rejects.toThrow("The 'test-no-migrate' backend does not support `udo migrate` yet.");
   });
 
   it('runs a registered backend hook with the diff and returns every action', async () => {

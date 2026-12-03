@@ -180,7 +180,7 @@ describe('laravel-go backend: the wire fixture (docs/WIRE.md)', () => {
     expect(model).toMatch(/SecretToken +\*string +`json:"-" db:"secret_token"`/);
     expect(model).toMatch(/Client +\*Client +`json:"client,omitzero" model:"belongs_to,foreign_key=client_id"`/);
     expect(model).toContain('func (Project) TableName() string {\n\treturn "projects"\n}');
-    expect(model).toContain('o.Raw("starts_on", udogen.DayInstant(m.StartsOn))');
+    expect(model).toContain('o.Raw("starts_on", udogen.Day(m.StartsOn))');
     expect(model).toContain('organisation: no Go model Organisation under models/ yet');
   });
 

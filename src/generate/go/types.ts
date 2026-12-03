@@ -145,8 +145,6 @@ export function goType(field: UdoField): GoType {
         modelImport: 'go.laravel.com/date',
         encode: runtime('Day'),
         encodePtr: runtime('DayPtr'),
-        encodeArray: runtime('DayInstant'),
-        encodeArrayPtr: runtime('DayInstantPtr'),
         // Untyped input, checked by udogen.Date: Laravel's date rule takes a
         // day, a date and time or an instant, and fails a number as a date.
         form: 'any',

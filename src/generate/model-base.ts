@@ -4,7 +4,7 @@ import { Eta } from 'eta';
 import type { ProjectConfig } from '../config.js';
 import type { UdoDocument, UdoField, UdoRelationship } from '../types.js';
 import { deriveBelongsTo, snakeToCamel, defaultTable } from '../utils/naming.js';
-import { referenceIssue, routeKeyColumn, tenantColumn, tenantTrait, type ReferenceIssue } from '../utils/doc.js';
+import { dayCast, referenceIssue, routeKeyColumn, tenantColumn, tenantTrait, type ReferenceIssue } from '../utils/doc.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const templateDir = resolve(here, '..', '..', 'templates');
@@ -25,11 +25,12 @@ interface RelationMethod {
 }
 
 function castFor(name: string, field: UdoField): CastRow | null {
+  // A day-only field takes UdoDay, even over its own date cast.
+  const day = dayCast(field);
+  if (day) return { field: name, cast: day };
   // Explicit override wins (e.g. 'hashed', 'encrypted', 'encrypted:array').
   if (field.cast) return { field: name, cast: field.cast };
   switch (field.type) {
-    case 'date':
-      return { field: name, cast: 'date' };
     case 'dateTime':
     case 'timestamp':
       return { field: name, cast: 'datetime' };
@@ -214,3 +215,16 @@ export async function renderModelBase(
 }
 
 export const MODEL_BASE_TEMPLATE = resolve(templateDir, 'model-base.eta');
+
+/**
+ * app/Casts/UdoDay.php, the class cast every `date` field takes (see
+ * dayCast). It is udo-gen's own runtime, the same for every resource, so it
+ * is rewritten on each run like the model bases.
+ */
+export async function renderDayCast(): Promise<string> {
+  const rendered = await eta.renderAsync('udo-day', {});
+  if (typeof rendered !== 'string') {
+    throw new Error('Eta returned non-string output for udo-day template.');
+  }
+  return rendered.replace(/\n*$/, '\n');
+}

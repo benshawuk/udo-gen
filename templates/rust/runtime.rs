@@ -29,11 +29,6 @@ pub fn day(value: &Date) -> Value {
     Value::String(value.strftime("%Y-%m-%d").to_string())
 }
 
-/// A calendar day as the instant at its UTC midnight, as Eloquent serialises a `date` cast.
-pub fn day_instant(value: &Date) -> Value {
-    Value::String(value.strftime("%Y-%m-%dT00:00:00.000000Z").to_string())
-}
-
 /// A time of day as `HH:MM:SS`.
 pub fn time(value: &Time) -> Value {
     Value::String(value.strftime("%H:%M:%S").to_string())
@@ -161,8 +156,8 @@ pub fn decimal_text(text: &str, scale: u32) -> String {
     }
 }
 
-/// Serde helpers for a model's own `Serialize`, which is what a related object reads as: dates
-/// and instants as instants, decimals at their scale, JSON as PHP decodes it.
+/// Serde helpers for a model's own `Serialize`, which is what a related object reads as: a `date`
+/// as a bare day, instants as instants, decimals at their scale, JSON as PHP decodes it.
 pub mod ser {
     use laravel::numeric::Decimal;
     use laravel::time::Timestamp;
@@ -179,11 +174,11 @@ pub mod ser {
     }
 
     pub fn day<S: Serializer>(value: &Date, serializer: S) -> Result<S::Ok, S::Error> {
-        super::day_instant(value).serialize(serializer)
+        super::day(value).serialize(serializer)
     }
 
     pub fn optional_day<S: Serializer>(value: &Option<Date>, serializer: S) -> Result<S::Ok, S::Error> {
-        super::optional(value, super::day_instant).serialize(serializer)
+        super::optional(value, super::day).serialize(serializer)
     }
 
     pub fn decimal<const SCALE: u32, S: Serializer>(value: &Decimal, serializer: S) -> Result<S::Ok, S::Error> {

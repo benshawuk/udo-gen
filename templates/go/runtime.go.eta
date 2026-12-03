@@ -204,19 +204,6 @@ func DayPtr(d *date.Date) []byte {
 	return Day(*d)
 }
 
-// DayInstant encodes a calendar date the way Eloquent's toArray() does, as
-// midnight UTC, for a related object (WIRE section 5.3).
-func DayInstant(d date.Date) []byte { return String(d.String() + "T00:00:00.000000Z") }
-
-// DayInstantPtr encodes a nullable calendar date as DayInstant does.
-func DayInstantPtr(d *date.Date) []byte {
-	if d == nil {
-		return Null()
-	}
-
-	return DayInstant(*d)
-}
-
 // FormatDecimal formats decimal text at exactly scale places, rounding half
 // away from zero, as Laravel's decimal:N cast does. Negative zero is
 // written without its sign.
@@ -949,7 +936,7 @@ func relatedColumn(fv reflect.Value) ([]byte, bool) {
 	case timeType:
 		return Instant(fv.Interface().(time.Time)), true
 	case dateType:
-		return DayInstant(fv.Interface().(date.Date)), true
+		return Day(fv.Interface().(date.Date)), true
 	case decimalType:
 		return String(fv.Interface().(numeric.Decimal).String()), true
 	case jsonType:

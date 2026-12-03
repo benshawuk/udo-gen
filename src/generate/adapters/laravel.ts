@@ -1,7 +1,7 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Adapter, ArtifactContext, PlannedAction } from '../adapter.js';
-import { renderModelBase } from '../model-base.js';
+import { renderDayCast, renderModelBase } from '../model-base.js';
 import { renderModelExtension } from '../model-extension.js';
 import { renderMigration } from '../migration.js';
 import { renderAlterMigration } from '../migration-alter.js';
@@ -13,6 +13,7 @@ import { renderLangStarter } from '../lang-starter.js';
 import { injectRoutes, loadRoutesFile } from '../routes.js';
 import { snapshotPath } from '../snapshot.js';
 import { defaultTable } from '../../utils/naming.js';
+import { usesDayCast } from '../../utils/doc.js';
 
 /**
  * The Laravel backend adapter: model, migration, FormRequest, API Resource,
@@ -51,6 +52,14 @@ export const laravelAdapter: Adapter = {
       mode: 'regenerate',
       path: (ctx) => join(ctx.root, 'app/Models/Generated', `${r(ctx)}Base.php`),
       render: (ctx) => renderModelBase(ctx.doc, ctx.config),
+    },
+    {
+      // The bare-day class cast the model's `date` fields name (WIRE 6.2).
+      name: 'day-cast',
+      mode: 'regenerate',
+      enabled: (ctx) => usesDayCast(ctx.doc),
+      path: (ctx) => join(ctx.root, 'app/Casts/UdoDay.php'),
+      render: () => renderDayCast(),
     },
     {
       name: 'model-extension',

@@ -134,6 +134,7 @@ urpc-manifest WRITE resources/js/udo/urpc.ts
 routes PATCH routes/api.php
 # tests/fixtures/corpus/Profile.udo.json
 model-base WRITE app/Models/Generated/ProfileBase.php
+day-cast WRITE app/Casts/UdoDay.php
 model-extension WRITE app/Models/Profile.php
 migration WRITE database/migrations/2026_01_02_030405_create_profiles_table.php
 snapshot WRITE udo/.snapshots/Profile.snapshot.json
@@ -172,6 +173,7 @@ urpc-manifest WRITE resources/js/udo/urpc.ts
 routes PATCH routes/api.php
 # tests/fixtures/wire/Project.udo.json
 model-base WRITE app/Models/Generated/ProjectBase.php
+day-cast SKIP-UNCHANGED app/Casts/UdoDay.php
 model-extension WRITE app/Models/Project.php
 migration WRITE database/migrations/2026_01_02_030405_create_projects_table.php
 snapshot WRITE udo/.snapshots/Project.snapshot.json
@@ -284,6 +286,110 @@ urpc-manifest WRITE resources/js/udo/urpc.ts
 routes SKIP-PATCH-PRESENT routes/api.php
 
 ##### FILES #####
+===== app/Casts/UdoDay.php =====
+<?php
+
+declare(strict_types=1);
+
+namespace App\Casts;
+
+use Carbon\CarbonInterface;
+use DateTimeInterface;
+use Illuminate\Contracts\Database\Eloquent\CastsAttributes;
+use Illuminate\Contracts\Database\Eloquent\SerializesCastableAttributes;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Date;
+
+/**
+ * DO NOT EDIT.
+ *
+ * Written by udo-gen for every UDO `date` field (docs/WIRE.md section 6.2)
+ * and rewritten on each `udo gen`.
+ *
+ * A day-only column: a Carbon at midnight in the app timezone in code, a bare
+ * `Y-m-d` on the wire, whichever way it leaves. Laravel's own `date` cast
+ * gets the first half right and the second wrong: `toArray()` runs it through
+ * the datetime serialiser, and a Resource that hands the attribute out raw
+ * JSON-encodes the Carbon itself, and both write midnight in the app timezone
+ * converted to UTC, which east of Greenwich is the evening before. A
+ * `date:Y-m-d` format cast fixes `toArray()` alone.
+ *
+ * So the value carries its own JSON form (Carbon's per-instance
+ * `toJsonFormat`), and `serialize()` below is what `toArray()` asks a class
+ * cast for, which covers a related object too. `UdoDay::class.':immutable'`
+ * hands out a CarbonImmutable, for a field whose UDO `cast` is
+ * `immutable_date`.
+ *
+ * @implements CastsAttributes<CarbonInterface|null, DateTimeInterface|string|null>
+ */
+class UdoDay implements CastsAttributes, SerializesCastableAttributes
+{
+    private const DAY = 'Y-m-d';
+
+    /**
+     * Never hand back the object that was assigned. Eloquent caches an object
+     * given to a class cast and returns that same object on every read, so a
+     * plain Carbon assigned by a controller would reach a Resource without
+     * the JSON format and print as an instant. Every read goes through get().
+     */
+    public bool $withoutObjectCaching = true;
+
+    public function __construct(private readonly string $kind = 'mutable')
+    {
+    }
+
+    public function get(Model $model, string $key, mixed $value, array $attributes): ?CarbonInterface
+    {
+        if ($value === null || $value === '') {
+            return null;
+        }
+        $day = Date::parse((string) $value)->startOfDay();
+        $day = $this->kind === 'immutable' ? $day->toImmutable() : $day;
+
+        return $day->settings(['toJsonFormat' => self::DAY]);
+    }
+
+    public function set(Model $model, string $key, mixed $value, array $attributes): ?string
+    {
+        if ($value === null || $value === '') {
+            return null;
+        }
+        if ($value instanceof DateTimeInterface) {
+            return $value->format(self::DAY);
+        }
+        $value = (string) $value;
+        // A bare day is stored as written: parsing it would only round-trip
+        // it through a timezone it never had.
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $value) === 1) {
+            return $value;
+        }
+
+        return Date::parse($value)->format(self::DAY);
+    }
+
+    /**
+     * What toArray() prints. Eloquent runs a DateTimeInterface through its own
+     * datetime serialiser before handing it here, so what arrives is usually
+     * the UTC instant this cast exists to keep off the wire; it is read back
+     * in the app timezone before the day is taken.
+     */
+    public function serialize(Model $model, string $key, mixed $value, array $attributes): ?string
+    {
+        if ($value === null || $value === '') {
+            return null;
+        }
+        if ($value instanceof DateTimeInterface) {
+            return Date::instance($value)->setTimezone(date_default_timezone_get())->format(self::DAY);
+        }
+        $value = (string) $value;
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $value) === 1) {
+            return $value;
+        }
+
+        return Date::parse($value)->setTimezone(date_default_timezone_get())->format(self::DAY);
+    }
+}
+
 ===== app/Http/Controllers/ArticleController.php =====
 <?php
 
@@ -2279,12 +2385,21 @@ class ProfileResource extends JsonResource
             'avatar_url' => $this->avatar_url,
             'website' => $this->website,
             'twitter_handle' => $this->twitter_handle,
-            'birthday' => $this->birthday?->toDateString(),
+            'birthday' => self::day($this->birthday),
             'created_at' => $this->created_at?->toISOString(),
             'updated_at' => $this->updated_at?->toISOString(),
 
             'user' => $this->whenLoaded('user'),
         ];
+    }
+
+    /**
+     * A day-only value as a bare `Y-m-d` (udo-gen docs/WIRE.md section 6.2),
+     * whatever cast produced it; anything that is not a date passes through.
+     */
+    private static function day(mixed $value): mixed
+    {
+        return $value instanceof \DateTimeInterface ? $value->format('Y-m-d') : $value;
     }
 }
 
@@ -2322,7 +2437,7 @@ class ProjectResource extends JsonResource
             'hours' => $this->hours,
             'seats' => $this->seats,
             'active' => $this->active,
-            'starts_on' => $this->starts_on?->toDateString(),
+            'starts_on' => self::day($this->starts_on),
             'kickoff_at' => $this->kickoff_at,
             'daily_standup' => $this->daily_standup,
             'settings' => $this->settings,
@@ -2335,6 +2450,15 @@ class ProjectResource extends JsonResource
             'owner' => $this->whenLoaded('owner'),
             'client' => $this->whenLoaded('client'),
         ];
+    }
+
+    /**
+     * A day-only value as a bare `Y-m-d` (udo-gen docs/WIRE.md section 6.2),
+     * whatever cast produced it; anything that is not a date passes through.
+     */
+    private static function day(mixed $value): mixed
+    {
+        return $value instanceof \DateTimeInterface ? $value->format('Y-m-d') : $value;
     }
 }
 
@@ -3176,7 +3300,7 @@ abstract class ProfileBase extends Model
      */
     protected $casts = [
         'user_id' => 'integer',
-        'birthday' => 'date',
+        'birthday' => 'App\Casts\UdoDay',
     ];
 
     public function user(): BelongsTo
@@ -3270,7 +3394,7 @@ abstract class ProjectBase extends Model
         'hours' => 'float',
         'seats' => 'integer',
         'active' => 'boolean',
-        'starts_on' => 'date',
+        'starts_on' => 'App\Casts\UdoDay',
         'kickoff_at' => 'datetime',
         'settings' => 'array',
     ];

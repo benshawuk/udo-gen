@@ -1,0 +1,13 @@
+{
+  // The PHP live check's bare-day fixture (docs/WIRE.md sections 5.3 and
+  // 6.2): a date with no cast, one with its own immutable_date cast, and a
+  // belongsTo Matter whose own date field reaches the body as a related object.
+  "$schema": "../../../../schema/udo-v1.schema.json",
+  "udoVersion": 1,
+  "resource": "Hearing",
+  "fields": {
+    "matter_id": { "type": "foreignId", "required": true, "references": "matters.id" },
+    "held_on": { "type": "date", "nullable": true },
+    "listed_on": { "type": "date", "nullable": true, "cast": "immutable_date" }
+  }
+}

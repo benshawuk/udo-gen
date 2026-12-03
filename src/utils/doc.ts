@@ -1,6 +1,6 @@
 import pluralize from 'pluralize';
 import type { ProjectConfig } from '../config.js';
-import type { UdoDocument, WritesPolicy } from '../types.js';
+import type { UdoDocument, UdoField, WritesPolicy } from '../types.js';
 
 /**
  * The controller's ownedBy column, or null when ownership scoping is off.
@@ -177,4 +177,26 @@ export function writesPolicy(doc: UdoDocument): WritesPolicy {
 /** True when the generated stack offers store/update/destroy. */
 export function offersWrites(doc: UdoDocument): boolean {
   return writesPolicy(doc) === 'open';
+}
+
+/**
+ * The cast the `laravel` model gives a `date` field: udo-gen's `UdoDay` class
+ * cast (app/Casts/UdoDay.php), so the day leaves as a bare `Y-m-d` from the
+ * Resource, from `toArray()` and inside a related object alike (docs/WIRE.md
+ * section 6.2). A field whose own `cast` is a date cast (`date`,
+ * `immutable_date`, `date:...`, `immutable_date:...`) takes it too, the
+ * immutable ones as `:immutable`; any other `cast` is the developer's and is
+ * kept. Null for a field that is not a `date` or keeps its own cast.
+ */
+export function dayCast(field: UdoField): string | null {
+  if (field.type !== 'date') return null;
+  const cast = field.cast;
+  if (!cast || cast === 'date' || cast.startsWith('date:')) return 'App\\Casts\\UdoDay';
+  if (cast === 'immutable_date' || cast.startsWith('immutable_date:')) return 'App\\Casts\\UdoDay:immutable';
+  return null;
+}
+
+/** Whether any field of the UDO takes the `UdoDay` cast. */
+export function usesDayCast(doc: UdoDocument): boolean {
+  return Object.values(doc.fields).some((field) => dayCast(field) !== null);
 }

@@ -213,10 +213,14 @@ const OPTIONAL_FIXTURE = `${IMPORTS}
 // nullable: "optional": a nullable key may be left out, as laravel-typegen wrote it.
 export const p: Project = {
   id: 1, reference: 'prj-2026-0001', company_id: 2, owner_id: 1, name: 'Bridge', status: 'live',
-  starts_on: '2026-03-01', display_name: 'Bridge', can_edit: true,
+  starts_on: '2026-03-01', display_name: 'Bridge', can_edit: true, next_review_on: null,
   watchers: [], created_at: '2026-01-02T03:04:05.000000Z', updated_at: '2026-01-02T03:04:05.000000Z',
 };
 export const reviewed: number | undefined = p.reviewed_by;
+// A resource field keeps its truthful type: the typegen never wrote one, and apps typed them \`T | null\`.
+export const nextReview: Project['next_review_on'] = null;
+// @ts-expect-error - a nullable resource field is still required
+export const missingField: Project = { ...p, next_review_on: undefined };
 // The related form keeps the truthful type.
 // @ts-expect-error - email is still required (and may be null) on UserRelated
 export const related: UserRelated = { id: 1, name: 'Ada', email_verified_at: null, last_seen_at: null, created_at: '2026-01-02T03:04:05.000000Z', updated_at: '2026-01-02T03:04:05.000000Z', avatar_url: null };

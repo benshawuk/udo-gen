@@ -99,8 +99,9 @@ export function buildModelTypesFile(
   if (optional) {
     lines.push(
       '',
-      '// frontend.modelTypes.nullable is "optional": each {R} types a nullable key as `key?: T`',
-      '// (the laravel-typegen convention). {R}Related and {R}Relations keep the truthful types.',
+      '// frontend.modelTypes.nullable is "optional": each {R} types a nullable column, append or',
+      '// relation as `key?: T` (the laravel-typegen convention). Resource fields, {R}Related and',
+      '// {R}Relations keep the truthful types.',
       `import type { NullAsOptional } from '${wire}';`,
     );
   }
@@ -111,7 +112,9 @@ export function buildModelTypesFile(
     if (optional) {
       lines.push(
         `import type { Model as ${name}Model } from '${from}';`,
-        `export type ${name} = NullAsOptional<${name}Model>;`,
+        // The resource fields are the Shape keys the Related form lacks. Inline
+        // import types, so no name beyond {R}Model is added to the file.
+        `export type ${name} = NullAsOptional<${name}Model, Exclude<keyof import('${from}').Shape, keyof import('${from}').Related>>;`,
         `export type { Related as ${name}Related, Relations as ${name}Relations } from '${from}';`,
       );
     } else {

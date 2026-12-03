@@ -149,6 +149,9 @@ func seed(t *testing.T, ctx context.Context, s scenario, extra ...map[string]any
 	}
 }
 
+// renamed maps a scenario column to its name after `udo migrate` renamed it.
+var renamed = map[string]string{}
+
 func whole(v any) any {
 	if f, ok := v.(float64); ok && f == float64(int64(f)) {
 		return int64(f)
@@ -163,6 +166,9 @@ func rowValues(t *testing.T, row map[string]jsontext.Value) db.Values {
 	t.Helper()
 	values := db.Values{}
 	for column, raw := range row {
+		if to, ok := renamed[column]; ok {
+			column = to
+		}
 		if column == "settings" {
 			if string(raw) == "null" {
 				values[column] = nil
@@ -383,4 +389,25 @@ func TestWireChecklist(t *testing.T) {
 			t.Fatalf("non-numeric id: %d", status)
 		}
 	})
+}
+
+// TestWireSeed only seeds the scenario, for the URPC smoke run against a
+// served app (UDO_WIRE_SEED=1).
+func TestWireSeed(t *testing.T) {
+	if os.Getenv("UDO_WIRE_SEED") != "1" {
+		t.Skip("UDO_WIRE_SEED is not set")
+	}
+	s, _ := fixtures(t)
+	seed(t, newClient(t, s).Context(), s)
+}
+
+// TestWireSeedRenamed seeds the scenario after the live test's `udo migrate`
+// renamed hours to effort_hours (UDO_WIRE_SEED=1).
+func TestWireSeedRenamed(t *testing.T) {
+	if os.Getenv("UDO_WIRE_SEED") != "1" {
+		t.Skip("UDO_WIRE_SEED is not set")
+	}
+	renamed["hours"] = "effort_hours"
+	s, _ := fixtures(t)
+	seed(t, newClient(t, s).Context(), s)
 }

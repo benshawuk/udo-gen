@@ -264,7 +264,7 @@ Backends:
 | Backend | Stack | Status |
 | --- | --- | --- |
 | `laravel` | Laravel (PHP) | shipped; section 6.2 |
-| `laravel-go` | Laravel Go (go.laravel.com) | registered placeholder, no artifacts yet; [`docs/backends/laravel-go.md`](backends/laravel-go.md) |
+| `laravel-go` | Laravel Go (go.laravel.com) | implemented, passes the WIRE checklist on PostgreSQL and MariaDB; [`docs/backends/laravel-go.md`](backends/laravel-go.md) |
 | `laravel-rust` | Laravel Rust (crate `laravel-rust`) | registered placeholder, no artifacts yet; [`docs/backends/laravel-rust.md`](backends/laravel-rust.md) |
 
 Every backend answers the same HTTP contract, [`docs/WIRE.md`](WIRE.md), so

@@ -1,0 +1,106 @@
+<% if (it.helpers.day) { %>
+    /**
+     * A day-only value as a bare `Y-m-d` (udo-gen docs/WIRE.md section 6.2),
+     * whatever cast produced it; anything that is not a date passes through.
+     */
+    private static function day(mixed $value): mixed
+    {
+        return $value instanceof \DateTimeInterface ? $value->format('Y-m-d') : $value;
+    }
+<% } %><% if (it.helpers.instant) { %>
+    /**
+     * An instant in UTC, `2026-03-01T09:30:00.000000Z`, as Carbon's
+     * toISOString() writes it (udo-gen docs/WIRE.md section 6.3); anything
+     * that is not a date passes through.
+     */
+    private static function instant(mixed $value): mixed
+    {
+        if (! $value instanceof \DateTimeInterface) {
+            return $value;
+        }
+
+        return \DateTimeImmutable::createFromInterface($value)
+            ->setTimezone(new \DateTimeZone('UTC'))
+            ->format('Y-m-d\TH:i:s.u\Z');
+    }
+<% } %><% if (it.helpers.enumValue) { %>
+    /** An enum as its value: a backed enum case gives its backing value. */
+    private static function enumValue(mixed $value): mixed
+    {
+        return $value instanceof \BackedEnum ? $value->value : $value;
+    }
+<% } %><% if (it.helpers.rebuild) { %>
+    /**
+     * A list or object resource field rebuilt from its UDO declaration, at any
+     * depth, so the body is exactly what the frontend types say: object keys
+     * in declared order, undeclared keys dropped, days and instants encoded as
+     * at the top level, enums as their values. A declared key that is missing,
+     * or null where the UDO does not allow it, is a mistake in the hook.
+     *
+     * @param  array{0: string, 1: bool, 2?: mixed}  $spec  [encoding, nullable, item or fields]
+     */
+    private static function rebuild(mixed $value, array $spec, string $path): mixed
+    {
+        [$kind, $nullable] = $spec;
+        if ($value === null) {
+            if ($nullable) {
+                return null;
+            }
+            throw new \LogicException("<%= it.resource %>Resource: {$path} is null, but the UDO does not declare it nullable.");
+        }
+
+        switch ($kind) {
+            case 'list':
+                if ($value instanceof \Traversable) {
+                    $value = iterator_to_array($value, false);
+                }
+                if (! is_array($value)) {
+                    throw new \LogicException("<%= it.resource %>Resource: {$path} must be a list.");
+                }
+                $out = [];
+                foreach (array_values($value) as $i => $item) {
+                    $out[] = self::rebuild($item, $spec[2], "{$path}[{$i}]");
+                }
+
+                return $out;
+            case 'object':
+                $out = [];
+                foreach ($spec[2] as $key => $field) {
+                    $out[$key] = self::rebuild(self::member($value, $key, "{$path}.{$key}"), $field, "{$path}.{$key}");
+                }
+
+                return $out;
+            case 'day':
+                return self::day($value);
+            case 'instant':
+                return self::instant($value);
+            case 'enum':
+                return self::enumValue($value);
+            default:
+                return $value;
+        }
+    }
+
+    /** One declared key of an object value: from an array, an ArrayAccess or a plain object. */
+    private static function member(mixed $object, string $key, string $path): mixed
+    {
+        if (is_array($object)) {
+            if (! array_key_exists($key, $object)) {
+                throw new \LogicException("<%= it.resource %>Resource: {$path} is missing.");
+            }
+
+            return $object[$key];
+        }
+        if ($object instanceof \ArrayAccess) {
+            return $object[$key] ?? null;
+        }
+        if (is_object($object)) {
+            if (! property_exists($object, $key) && ! isset($object->{$key})) {
+                throw new \LogicException("<%= it.resource %>Resource: {$path} is missing.");
+            }
+
+            return $object->{$key};
+        }
+        throw new \LogicException("<%= it.resource %>Resource: " . substr($path, 0, (int) strrpos($path, '.')) . ' must be an object.');
+    }
+<% } %>

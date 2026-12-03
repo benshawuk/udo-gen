@@ -1,4 +1,4 @@
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Adapter, ArtifactContext, PlannedAction } from '../adapter.js';
 import { renderDayCast, renderModelBase } from '../model-base.js';
@@ -6,7 +6,14 @@ import { renderModelExtension } from '../model-extension.js';
 import { renderMigration } from '../migration.js';
 import { renderAlterMigration } from '../migration-alter.js';
 import { renderFormRequest } from '../form-request.js';
-import { renderTransformer } from '../resource-transformer.js';
+import {
+  extensionHookGaps,
+  hasResourceFieldHooks,
+  isGeneratedResource,
+  renderResourceBase,
+  renderResourceExtension,
+  renderTransformer,
+} from '../resource-transformer.js';
 import { renderFactory } from '../factory.js';
 import { renderControllerBase, renderControllerExtension } from '../controller-base.js';
 import { renderLangStarter } from '../lang-starter.js';
@@ -39,6 +46,8 @@ function existingMigrationForTable(migrationsDir: string, tableName: string): st
   const match = readdirSync(migrationsDir).find((f) => f.endsWith(suffix));
   return match ? join(migrationsDir, match) : null;
 }
+
+const resourcePath = (ctx: ArtifactContext) => join(ctx.root, 'app/Http/Resources', `${r(ctx)}Resource.php`);
 
 const controllerCustom = (ctx: ArtifactContext) =>
   (ctx.doc.controller ?? 'auto') === 'custom' ? 'controller: "custom" in UDO' : null;
@@ -116,12 +125,90 @@ export const laravelAdapter: Adapter = {
       optOut: (ctx) => ((ctx.doc.request ?? 'auto') === 'custom' ? 'request: "custom" in UDO' : null),
     },
     {
+      // The plain regenerated resource, for a UDO without resource fields.
       name: 'transformer',
       mode: 'regenerate',
-      path: (ctx) => join(ctx.root, 'app/Http/Resources', `${r(ctx)}Resource.php`),
+      enabled: (ctx) => !hasResourceFieldHooks(ctx.doc),
+      path: (ctx) => resourcePath(ctx),
       render: (ctx) => renderTransformer(ctx.doc),
-      optOut: (ctx) =>
-        (ctx.doc.transformer ?? 'auto') === 'custom' ? 'transformer: "custom" in UDO' : null,
+      optOut: (ctx) => {
+        if ((ctx.doc.transformer ?? 'auto') === 'custom') return 'transformer: "custom" in UDO';
+        // The UDO dropped its resource fields, but the file is the
+        // developer's extension now: never overwrite it.
+        const path = resourcePath(ctx);
+        if (existsSync(path) && !isGeneratedResource(readFileSync(path, 'utf8'), r(ctx))) {
+          return (
+            `${r(ctx)}Resource.php is yours (it extends ${r(ctx)}ResourceBase) and the UDO declares no resource fields now: ` +
+            `delete it and app/Http/Resources/Generated/${r(ctx)}ResourceBase.php to go back to the regenerated resource.`
+          );
+        }
+        return null;
+      },
+    },
+    {
+      // With resource fields: the regenerated half of the pair, one abstract
+      // hook per field (docs/specs/model-types.md section 8.1).
+      name: 'transformer-base',
+      mode: 'regenerate',
+      enabled: (ctx) => hasResourceFieldHooks(ctx.doc),
+      path: (ctx) => join(ctx.root, 'app/Http/Resources/Generated', `${r(ctx)}ResourceBase.php`),
+      render: (ctx) => renderResourceBase(ctx.doc),
+    },
+    {
+      // The developer's half, scaffold-once. A file that is still the
+      // regenerated resource (its generated header) is machine-owned and is
+      // replaced; anything else is the developer's and is only checked.
+      name: 'transformer-extension',
+      mode: 'custom',
+      enabled: (ctx) => hasResourceFieldHooks(ctx.doc),
+      render: (ctx) => renderResourceExtension(ctx.doc),
+      async emit(ctx, { writeIfNeeded, read }): Promise<PlannedAction[]> {
+        const path = resourcePath(ctx);
+        const existing = read(path);
+        const takeover = existing !== null && isGeneratedResource(existing, r(ctx));
+        const hooks = `app/Http/Resources/${r(ctx)}Resource.php`;
+        if (existing === null || takeover || ctx.forceScaffold) {
+          const contents = await renderResourceExtension(ctx.doc);
+          const changed = writeIfNeeded(path, contents);
+          return [
+            {
+              artifact: 'transformer-extension',
+              kind: changed ? 'WRITE' : 'SKIP-UNCHANGED',
+              path,
+              contents,
+              reason: takeover
+                ? `It held the regenerated resource; ${r(ctx)} now declares resource fields, so it becomes the extension of ${r(ctx)}ResourceBase.`
+                : undefined,
+              warning: changed
+                ? `${r(ctx)}: write the resource field hooks in ${hooks}; each throws until it returns its value.`
+                : undefined,
+            },
+          ];
+        }
+        const gaps = extensionHookGaps(ctx.doc, existing);
+        const warnings: string[] = [];
+        if (gaps.missing.length > 0) {
+          warnings.push(
+            `${r(ctx)}: ${hooks} does not implement ${gaps.missing.map((m) => `${m.method}()`).join(', ')}, ` +
+              `so PHP will refuse to load it. Add:\n` +
+              gaps.missing.map((m) => `    protected function ${m.method}(Request $request): ${m.returnType}`).join('\n'),
+          );
+        }
+        if (gaps.surplus.length > 0) {
+          warnings.push(
+            `${r(ctx)}: ${hooks} defines ${gaps.surplus.map((m) => `${m}()`).join(', ')}, which no resource field calls any more.`,
+          );
+        }
+        return [
+          {
+            artifact: 'transformer-extension',
+            kind: 'SKIP-EXISTS',
+            path,
+            reason: 'Scaffold-once file already exists. Pass --force-scaffold to overwrite.',
+            ...(warnings.length > 0 ? { warning: warnings.join('\n') } : {}),
+          },
+        ];
+      },
     },
     {
       name: 'factory',

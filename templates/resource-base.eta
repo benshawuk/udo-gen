@@ -1,0 +1,26 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Http\Resources\Generated;
+
+use Illuminate\Http\Request;
+use Illuminate\Http\Resources\Json\JsonResource;
+
+/**
+ * DO NOT EDIT.
+ *
+ * Auto-generated from the <%= it.resource %> UDO by udo-gen.
+ * Edits will be overwritten on the next `pnpm udo gen`.
+ *
+ * The resource fields the UDO declares are read from the hooks below, which
+ * App\Http\Resources\<%= it.resource %>Resource writes; PHP refuses to load it
+ * until every one is there. Set `transformer: "custom"` in the UDO if you
+ * need to write the whole resource yourself.
+ */
+abstract class <%= it.resource %>ResourceBase extends JsonResource
+{
+<%~ include('partials/resource-to-array', it) %><% it.resourceFields.forEach(function (f) { %>
+    /** The `<%= f.key %>` value the resource sends. */
+    abstract protected function <%= f.method %>(Request $request): <%= f.returnType %>;
+<% }) %><%~ include('partials/resource-helpers', it) %>}

@@ -1,8 +1,9 @@
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Eta } from 'eta';
-import type { UdoDocument, UdoRelationship } from '../types.js';
-import { deriveBelongsTo, snakeToCamel } from '../utils/naming.js';
+import type { UdoDocument, UdoValue } from '../types.js';
+import { inResourceForm, modelRelations } from '../utils/doc.js';
+import { snakeToPascal } from '../utils/naming.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const templateDir = resolve(here, '..', '..', 'templates');
@@ -11,95 +12,224 @@ const eta = new Eta({ views: templateDir, autoEscape: false, autoTrim: false });
 interface RelationRow {
   /** PHP array key, e.g. 'tags' or 'category'. */
   key: string;
-  /** PHP value expression, e.g. "TagResource::collection($this->whenLoaded('tags'))". */
+  /** PHP value expression, e.g. "$this->whenLoaded('tags')". */
+  expression: string;
+}
+
+/** One resource field (docs/specs/model-types.md section 8.1): its key, hook and encoding. */
+export interface ResourceFieldRow {
+  /** The key it is sent under, e.g. 'can_edit'. */
+  key: string;
+  /** The developer's hook, e.g. 'fieldCanEdit'. */
+  method: string;
+  /** The hook's PHP return type, e.g. '?\DateTimeInterface'. */
+  returnType: string;
+  /** The value expression in toArray(), the hook call passed through its encoder. */
   expression: string;
 }
 
 export interface TransformerContext {
   resource: string;
+  /** Fields the resource sends: not hidden and not `inResource: false`, in UDO order. */
   fieldKeys: string[];
   /**
-   * Every `date` field. The model's UdoDay cast already makes the value print
-   * as a bare day; the Resource formats any DateTimeInterface it is handed as
-   * `Y-m-d` as well (docs/WIRE.md section 6.2), so a field whose cast the
-   * developer chose still never leaves as an instant, which reads as the day
-   * before anywhere east of UTC.
+   * Every `date` field the resource sends. The model's UdoDay cast already
+   * makes the value print as a bare day; the Resource formats any
+   * DateTimeInterface it is handed as `Y-m-d` as well (docs/WIRE.md section
+   * 6.2), so a field whose cast the developer chose still never leaves as an
+   * instant, which reads as the day before anywhere east of UTC.
    */
   dayKeys: string[];
+  /** Appends the resource sends (not `inResource: false`), in declaration order. */
   appendKeys: string[];
+  /** Resource fields, after the appends and before the timestamps. Empty for the plain resource. */
+  resourceFields: ResourceFieldRow[];
   timestamps: boolean;
   relations: RelationRow[];
+  /** Which encoding helpers the class needs. */
+  helpers: { day: boolean; instant: boolean; enumValue: boolean; rebuild: boolean };
 }
 
-// Emit raw whenLoaded for any related model. Laravel auto-serializes the model
-// or collection into the API response; the related model's own `$hidden` config
-// handles attribute redaction. If you want a typed Resource wrap, set
-// `transformer: "custom"` in the UDO and write the transformer by hand.
-function collectionExpr(relName: string, _model: string): string {
-  return `$this->whenLoaded('${relName}')`;
-}
-
-function singleExpr(relName: string, _model: string): string {
-  return `$this->whenLoaded('${relName}')`;
-}
-
+/**
+ * Relation keys in WIRE 5.2 order, from the shared relation list, so a
+ * relation renamed by `belongsTo` is sent under its new name and one dropped
+ * by `belongsTo: false` is not sent at all.
+ *
+ * Laravel auto-serialises the loaded model or collection (`toArray()`, the
+ * related form of WIRE 5.3); the related model's own `$hidden` handles
+ * redaction. A declared relationship is checked by its declared name, as it
+ * always has been (WIRE 5.3 notes the snake_case quirk).
+ */
 function relationsFor(doc: UdoDocument): RelationRow[] {
-  const rows: RelationRow[] = [];
+  return modelRelations(doc).map((rel) => ({
+    key: rel.key,
+    expression: `$this->whenLoaded('${rel.kind === 'belongsTo' ? rel.key : rel.declaredAs}')`,
+  }));
+}
 
-  // Implied belongsTo from foreignId fields
-  for (const [name, field] of Object.entries(doc.fields)) {
-    if (field.type !== 'foreignId') continue;
-    const inferred = deriveBelongsTo(name, field.references, field.belongsTo);
-    if (!inferred) continue;
-    rows.push({
-      key: inferred.relationName,
-      expression: singleExpr(inferred.relationName, inferred.model),
-    });
+/** Whether a UDO's generated resource is the base/extension pair: an auto transformer with resource fields. */
+export function hasResourceFieldHooks(doc: UdoDocument): boolean {
+  return (doc.transformer ?? 'auto') === 'auto' && Object.keys(doc.resourceFields ?? {}).length > 0;
+}
+
+/** The hook a resource field is read from: `can_edit` gives `fieldCanEdit`. */
+export function resourceFieldMethod(name: string): string {
+  return `field${snakeToPascal(name)}`;
+}
+
+type Encoding = 'day' | 'instant' | 'enum' | 'value';
+
+function scalarEncoding(value: UdoValue): Encoding {
+  if (value.type === 'list' || value.type === 'object') throw new Error('not a scalar');
+  if (value.values && value.values.length > 0) return 'enum';
+  if (value.type === 'date') return 'day';
+  if (value.type === 'dateTime' || value.type === 'timestamp') return 'instant';
+  return 'value';
+}
+
+const INT_TYPES = new Set([
+  'integer',
+  'bigInteger',
+  'tinyInteger',
+  'unsignedInteger',
+  'unsignedTinyInteger',
+  'smallInteger',
+  'unsignedSmallInteger',
+  'unsignedBigInteger',
+]);
+
+/** The hook's return type (spec 8.1): `?` when nullable, a union gaining `|null`. */
+export function phpReturnType(value: UdoValue): string {
+  let base: string;
+  if (value.type === 'list' || value.type === 'object') base = 'array';
+  else if (value.values && value.values.length > 0) base = 'string|int|\\BackedEnum';
+  else if (value.type === 'boolean') base = 'bool';
+  else if (INT_TYPES.has(value.type)) base = 'int';
+  else if (value.type === 'float' || value.type === 'double') base = 'float';
+  else if (value.type === 'date' || value.type === 'dateTime' || value.type === 'timestamp') base = '\\DateTimeInterface';
+  else if (value.type === 'json') return 'mixed';
+  else base = 'string';
+  if (value.nullable !== true) return base;
+  return base.includes('|') ? `${base}|null` : `?${base}`;
+}
+
+/**
+ * A value's declaration as the PHP array `rebuild()` walks: its encoding,
+ * whether it may be null, and the item (`of`) or the keys (`fields`) in
+ * declared order.
+ */
+function specLiteral(value: UdoValue): string {
+  const nullable = value.nullable === true ? 'true' : 'false';
+  if (value.type === 'list') return `['list', ${nullable}, ${specLiteral(value.of)}]`;
+  if (value.type === 'object') {
+    const fields = Object.entries(value.fields).map(([k, v]) => `'${k}' => ${specLiteral(v)}`);
+    return `['object', ${nullable}, [${fields.join(', ')}]]`;
   }
+  return `['${scalarEncoding(value)}', ${nullable}]`;
+}
 
-  // Declared relationships
-  const declared: [string, UdoRelationship][] = Object.entries(doc.relationships ?? {});
-  for (const [name, rel] of declared) {
-    const key = snakeToCamel(name);
-    switch (rel.type) {
-      case 'hasOne':
-      case 'morphTo':
-        rows.push({ key, expression: singleExpr(name, rel.model) });
-        break;
-      case 'hasMany':
-      case 'belongsToMany':
-      case 'morphMany':
-        rows.push({ key, expression: collectionExpr(name, rel.model) });
-        break;
+function walk(value: UdoValue, seen: Set<Encoding>): void {
+  if (value.type === 'list') walk(value.of, seen);
+  else if (value.type === 'object') for (const v of Object.values(value.fields)) walk(v, seen);
+  else seen.add(scalarEncoding(value));
+}
+
+function resourceFieldRows(doc: UdoDocument, helpers: TransformerContext['helpers']): ResourceFieldRow[] {
+  if (!hasResourceFieldHooks(doc)) return [];
+  return Object.entries(doc.resourceFields ?? {}).map(([key, value]) => {
+    const method = resourceFieldMethod(key);
+    const call = `$this->${method}($request)`;
+    let expression: string;
+    if (value.type === 'list' || value.type === 'object') {
+      helpers.rebuild = true;
+      const seen = new Set<Encoding>();
+      walk(value, seen);
+      if (seen.has('day')) helpers.day = true;
+      if (seen.has('instant')) helpers.instant = true;
+      if (seen.has('enum')) helpers.enumValue = true;
+      expression = `self::rebuild(${call}, ${specLiteral(value)}, '${key}')`;
+    } else {
+      const encoding = scalarEncoding(value);
+      if (encoding === 'day') {
+        helpers.day = true;
+        expression = `self::day(${call})`;
+      } else if (encoding === 'instant') {
+        helpers.instant = true;
+        expression = `self::instant(${call})`;
+      } else if (encoding === 'enum') {
+        helpers.enumValue = true;
+        expression = `self::enumValue(${call})`;
+      } else {
+        expression = call;
+      }
     }
-  }
-
-  return rows;
+    return { key, method, returnType: phpReturnType(value), expression };
+  });
 }
 
 export function buildTransformerContext(doc: UdoDocument): TransformerContext {
+  const sent = Object.entries(doc.fields).filter(([, field]) => inResourceForm(field));
+  const dayKeys = sent.filter(([, field]) => field.type === 'date').map(([name]) => name);
+  const helpers = { day: dayKeys.length > 0, instant: false, enumValue: false, rebuild: false };
+  const resourceFields = resourceFieldRows(doc, helpers);
   return {
     resource: doc.resource,
     // Hidden fields are omitted from the API response (Laravel $hidden would
-    // redact them anyway; leaving them out keeps the transformer honest).
-    fieldKeys: Object.entries(doc.fields)
-      .filter(([, field]) => !field.hidden)
+    // redact them anyway; leaving them out keeps the transformer honest), and
+    // so are `inResource: false` ones, which toArray() still writes.
+    fieldKeys: sent.map(([name]) => name),
+    dayKeys,
+    // Computed accessors are serialized read-only attributes; the model's
+    // $appends keeps every one for the related form.
+    appendKeys: Object.entries(doc.appends ?? {})
+      .filter(([, append]) => append.inResource !== false)
       .map(([name]) => name),
-    dayKeys: Object.entries(doc.fields)
-      .filter(([, field]) => !field.hidden && field.type === 'date')
-      .map(([name]) => name),
-    // Computed accessors are serialized read-only attributes.
-    appendKeys: Object.keys(doc.appends ?? {}),
+    resourceFields,
     timestamps: doc.timestamps ?? true,
     relations: relationsFor(doc),
+    helpers,
   };
 }
 
-export async function renderTransformer(doc: UdoDocument): Promise<string> {
-  const ctx = buildTransformerContext(doc);
-  const rendered = await eta.renderAsync('resource-transformer', ctx);
+async function render(template: string, ctx: object): Promise<string> {
+  const rendered = await eta.renderAsync(template, ctx);
   if (typeof rendered !== 'string') {
-    throw new Error('Eta returned non-string output for resource-transformer template.');
+    throw new Error(`Eta returned non-string output for ${template} template.`);
   }
   return rendered.replace(/\n*$/, '\n');
+}
+
+/** app/Http/Resources/{R}Resource.php, the regenerated resource of a UDO with no resource fields. */
+export async function renderTransformer(doc: UdoDocument): Promise<string> {
+  return render('resource-transformer', buildTransformerContext(doc));
+}
+
+/** app/Http/Resources/Generated/{R}ResourceBase.php: the regenerated half of the pair, one abstract hook per resource field. */
+export async function renderResourceBase(doc: UdoDocument): Promise<string> {
+  return render('resource-base', buildTransformerContext(doc));
+}
+
+/** app/Http/Resources/{R}Resource.php, the developer's half: a stub per hook that throws until it is written. */
+export async function renderResourceExtension(doc: UdoDocument): Promise<string> {
+  return render('resource-extension', buildTransformerContext(doc));
+}
+
+/** Whether a resource file is the regenerated one udo-gen wrote, and so machine-owned. */
+export function isGeneratedResource(contents: string, resource: string): boolean {
+  return contents.includes(`Auto-generated from the ${resource} UDO by udo-gen.`) && contents.includes('DO NOT EDIT');
+}
+
+/**
+ * What a developer's resource extension lacks or has left over: the hooks
+ * the base declares that it does not define (PHP refuses to load it until it
+ * does), and `field...` methods no resource field calls any more.
+ */
+export function extensionHookGaps(doc: UdoDocument, contents: string): { missing: ResourceFieldRow[]; surplus: string[] } {
+  const rows = buildTransformerContext(doc).resourceFields;
+  const defined = new Set([...contents.matchAll(/function\s+(field[A-Z][A-Za-z0-9_]*)\s*\(/g)].map((m) => m[1]!));
+  const wanted = new Set(rows.map((r) => r.method));
+  return {
+    missing: rows.filter((r) => !defined.has(r.method)),
+    surplus: [...defined].filter((m) => !wanted.has(m)),
+  };
 }

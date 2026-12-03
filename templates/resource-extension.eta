@@ -1,0 +1,26 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Http\Resources;
+
+use App\Http\Resources\Generated\<%= it.resource %>ResourceBase;
+use Illuminate\Http\Request;
+
+/**
+ * <%= it.resource %> API resource.
+ *
+ * Scaffold-once: this file is yours forever. udo-gen will never overwrite
+ * it on subsequent runs. The keys, their order and their encoding come from
+ * the <%= it.resource %> UDO, through <%= it.resource %>ResourceBase; here you
+ * write the value of each resource field the UDO declares. `$this` reads the
+ * model, as in any JsonResource.
+ */
+class <%= it.resource %>Resource extends <%= it.resource %>ResourceBase
+{
+<% it.resourceFields.forEach(function (f, i) { %><% if (i > 0) { %>
+<% } %>    protected function <%= f.method %>(Request $request): <%= f.returnType %>
+    {
+        throw new \LogicException('<%= it.resource %>Resource::<%= f.method %>() is not written yet: return the <%= f.key %> value here.');
+    }
+<% }) %>}

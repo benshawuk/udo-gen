@@ -1,0 +1,16 @@
+    /**
+     * @return array<string, mixed>
+     */
+    public function toArray(Request $request): array
+    {
+        return [
+            'id' => $this->id,
+<% it.fieldKeys.forEach(function (k) { %>            '<%= k %>' => <%= it.dayKeys.includes(k) ? `self::day($this->${k})` : `$this->${k}` %>,
+<% }) %><% it.appendKeys.forEach(function (a) { %>            '<%= a %>' => $this-><%= a %>,
+<% }) %><% it.resourceFields.forEach(function (f) { %>            '<%= f.key %>' => <%= f.expression %>,
+<% }) %><% if (it.timestamps) { %>            'created_at' => $this->created_at?->toISOString(),
+            'updated_at' => $this->updated_at?->toISOString(),
+<% } %><% if (it.relations.length > 0) { %>
+<% it.relations.forEach(function (r) { %>            '<%= r.key %>' => <%= r.expression %>,
+<% }) %><% } %>        ];
+    }

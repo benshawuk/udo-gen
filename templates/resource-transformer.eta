@@ -15,28 +15,4 @@ use Illuminate\Http\Resources\Json\JsonResource;
  */
 class <%= it.resource %>Resource extends JsonResource
 {
-    /**
-     * @return array<string, mixed>
-     */
-    public function toArray(Request $request): array
-    {
-        return [
-            'id' => $this->id,
-<% it.fieldKeys.forEach(function (k) { %>            '<%= k %>' => <%= it.dayKeys.includes(k) ? `self::day($this->${k})` : `$this->${k}` %>,
-<% }) %><% it.appendKeys.forEach(function (a) { %>            '<%= a %>' => $this-><%= a %>,
-<% }) %><% if (it.timestamps) { %>            'created_at' => $this->created_at?->toISOString(),
-            'updated_at' => $this->updated_at?->toISOString(),
-<% } %><% if (it.relations.length > 0) { %>
-<% it.relations.forEach(function (r) { %>            '<%= r.key %>' => <%= r.expression %>,
-<% }) %><% } %>        ];
-    }
-<% if (it.dayKeys.length > 0) { %>
-    /**
-     * A day-only value as a bare `Y-m-d` (udo-gen docs/WIRE.md section 6.2),
-     * whatever cast produced it; anything that is not a date passes through.
-     */
-    private static function day(mixed $value): mixed
-    {
-        return $value instanceof \DateTimeInterface ? $value->format('Y-m-d') : $value;
-    }
-<% } %>}
+<%~ include('partials/resource-to-array', it) %><%~ include('partials/resource-helpers', it) %>}

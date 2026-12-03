@@ -2,8 +2,8 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Eta } from 'eta';
 import type { UdoDocument, WritesPolicy } from '../types.js';
-import { pascalToCamel } from '../utils/naming.js';
-import { offersWrites, writesPolicy } from '../utils/doc.js';
+import { pascalToCamel, snakeToCamel } from '../utils/naming.js';
+import { modelRelations, offersWrites, writesPolicy } from '../utils/doc.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const templateDir = resolve(here, '..', '..', 'templates');
@@ -23,6 +23,22 @@ export interface ControllerBaseContext {
   emitWrites: boolean;
 }
 
+/**
+ * The relation an eagerLoad entry names, as the model base declares it: the
+ * relation key itself, its snake_case spelling, or the foreignId or
+ * relationship it was declared by (`reviewed_by` loads `reviewer` when the
+ * field says `belongsTo: "reviewer"`). An entry that names none is kept as
+ * written, for a relation the model extension declares by hand.
+ */
+export function resolveEagerLoad(doc: UdoDocument, entry: string): string {
+  const relations = modelRelations(doc);
+  const found =
+    relations.find((rel) => rel.key === entry) ??
+    relations.find((rel) => rel.key === snakeToCamel(entry)) ??
+    relations.find((rel) => rel.declaredAs === entry);
+  return found ? found.key : entry;
+}
+
 function controllerKnobs(doc: UdoDocument): {
   eagerLoad: string[];
   defaultSort: string | null;
@@ -34,7 +50,7 @@ function controllerKnobs(doc: UdoDocument): {
     return { eagerLoad: [], defaultSort: null, pageSize: 25, ownedBy: null };
   }
   return {
-    eagerLoad: controller.eagerLoad ?? [],
+    eagerLoad: [...new Set((controller.eagerLoad ?? []).map((entry) => resolveEagerLoad(doc, entry)))],
     defaultSort: controller.defaultSort ?? null,
     pageSize: controller.pageSize ?? 25,
     ownedBy: controller.ownedBy ?? null,

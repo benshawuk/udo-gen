@@ -297,6 +297,23 @@ export type ${ctx.resource}FormData = Record<string, unknown>;
 `;
 }
 
+/**
+ * The plan warning for a routeKey resource. autoform's CRUD hooks build member
+ * URLs from `item.id` (use-crud-mutations.ts, use-delete-modal.ts,
+ * use-modal.ts) and have no option to use another field, so its update and
+ * delete call a numeric-id URL, which a routeKey resource answers with 404
+ * (docs/WIRE.md section 2.3). Undefined for any other resource.
+ */
+export function autoformRouteKeyWarning(doc: UdoDocument): string | undefined {
+  if (!doc.routeKey) return undefined;
+  return (
+    `${doc.resource} is addressed by its routeKey '${doc.routeKey}', but autoform's CRUD update and delete ` +
+    'build their URLs from item.id, which the API answers with 404. They need autoform key support ' +
+    '(a key option in use-crud-mutations.ts, use-delete-modal.ts and use-modal.ts); until then, ' +
+    'call update and remove through the generated URPC client, which takes the route key.'
+  );
+}
+
 /** Renders `autoform-config.ts` (scaffold-once; write only if absent). */
 export function renderAutoformConfig(doc: UdoDocument, config?: ProjectConfig): string {
   const ctx = buildAutoformContext(doc, config);
@@ -320,8 +337,11 @@ export function renderAutoformConfig(doc: UdoDocument, config?: ProjectConfig): 
     })
     .join('\n');
 
-  const allFields = ctx.fields.map((f) => `'${f.name}'`).join(', ');
-  // The route key is fixed once created: shown, never edited.
+  // An issued route key is server-managed, so it has no form field, but the
+  // table lists it first: people address rows by it.
+  const issued = doc.routeKey && !ctx.fields.some((f) => f.name === doc.routeKey) ? [doc.routeKey] : [];
+  const allFields = [...issued, ...ctx.fields.map((f) => f.name)].map((n) => `'${n}'`).join(', ');
+  // The route key is fixed once created: listed in the table, never edited.
   const editable = ctx.fields
     .filter((f) => f.name !== doc.routeKey)
     .map((f) => `'${f.name}'`)

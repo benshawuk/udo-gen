@@ -186,6 +186,8 @@ async function emitArtifact(
     return [{ artifact: artifact.name, kind: 'SKIP-OPTED-OUT', path, reason: optedOut }];
   }
 
+  const warned = artifact.warning?.(ctx);
+  const warning = warned ? { warning: warned } : {};
   if (artifact.mode === 'scaffold-once' && existsSync(path) && !ctx.forceScaffold) {
     return [
       {
@@ -193,11 +195,12 @@ async function emitArtifact(
         kind: 'SKIP-EXISTS',
         path,
         reason: 'Scaffold-once file already exists. Pass --force to overwrite.',
+        ...warning,
       },
     ];
   }
 
   const contents = await artifact.render(ctx);
   const changed = helpers.writeIfNeeded(path, contents);
-  return [{ artifact: artifact.name, kind: changed ? 'WRITE' : 'SKIP-UNCHANGED', path, contents }];
+  return [{ artifact: artifact.name, kind: changed ? 'WRITE' : 'SKIP-UNCHANGED', path, contents, ...warning }];
 }

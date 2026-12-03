@@ -54,12 +54,26 @@ Master task list. Near-term goal: open-source the repo on GitHub.
 - [ ] Live-verify the Go and Rust backends on MySQL proper (only MariaDB was
       available); the MySQL rules are handled in code but not exercised.
 - [x] Make the `laravel` adapter emit a `date` field as a bare `YYYY-MM-DD`
-      (`docs/WIRE.md` section 6.2): its Resource formats each `date` field
-      with `?->toDateString()`. Verified through the Resource on Laravel
-      13.35 against PostgreSQL and MariaDB.
+      on every path (`docs/WIRE.md` section 6.2): the generated
+      `app/Casts/UdoDay.php` class cast on every `date` field (its own date
+      cast included), so the Resource, `toArray()` and a related object all
+      print the day; the Resource also formats any `DateTimeInterface`.
+      Verified on Laravel 13.35 with an Australia/Sydney app timezone against
+      PostgreSQL and MariaDB.
 - [x] Public route keys (`routeKey`) and issued references
-      (`format: "reference"`) on all three backends, the TS module, URPC and
-      autoform (docs/SPEC.md section 3.7, docs/WIRE.md 2.3 and 8.6).
+      (`format: "reference"`) on all three backends, the TS module and URPC
+      (docs/SPEC.md section 3.7, docs/WIRE.md 2.3 and 8.6).
+- [ ] autoform with a routeKey resource: autoform has no option for the
+      field a member URL is built from, so its update and delete call
+      `${endpoint}/${item.id}`, which answers 404. `udo gen --target autoform`
+      warns and lists the issued key in `visibleFields`. autoform needs a key
+      option (for example `crud.routeKey`) read in
+      `src/hooks/use-crud-mutations.ts` (update and delete URLs, lines 75
+      and 107), `src/hooks/use-delete-modal.ts` (line 117),
+      `src/hooks/use-modal.ts` (line 35, which also coerces the id to a
+      number), `src/components/autoform/use-autoform-setup.ts` (the edit
+      URL, line 30) and `src/core/form/optimistic-updates/edit.ts` (the row
+      match, lines 62 to 65); then emit it from `src/generate/autoform.ts`.
 - [ ] Route-key polish in the React list page (`resource-page-runtime`,
       scaffold-once): show the route key instead of `id` in its first column.
 

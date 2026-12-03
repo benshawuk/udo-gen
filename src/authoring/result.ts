@@ -101,9 +101,17 @@ export function validateDocument(absolute: string, document: unknown): ParseResu
 const ROUTE_KEY_TYPES = new Set(['string', 'text', 'mediumText', 'longText']);
 
 /**
+ * The least `max` an issued reference's field may declare: a tenant code (or
+ * prefix) of up to 28 characters, `-YYYY-`, and a number of up to 6 digits,
+ * 28 + 6 + 6 = 40 (SPEC section 3.7). A longer prefix needs a larger max.
+ */
+export const REFERENCE_MIN_MAX = 40;
+
+/**
  * What the schema cannot say about `routeKey`, `format: "reference"` and
  * `reference`: the key names a declared unique, non-nullable string field,
- * and only that field may be issued. Whether a prefix is needed depends on
+ * required when the client chooses it, long enough when the server issues
+ * it, and only that field may be issued. Whether a prefix is needed depends on
  * tenancy, which the project config decides, so generators check that
  * (`referenceIssue` in src/utils/doc.ts).
  */
@@ -119,6 +127,16 @@ export function routeKeyProblems(doc: UdoDocument): string[] {
       if (field.unique !== true) problems.push(`/routeKey: '${key}' must be unique: true`);
       if (field.nullable === true) problems.push(`/routeKey: '${key}' must not be nullable`);
       if (field.hidden === true) problems.push(`/routeKey: '${key}' must not be hidden: clients address rows by it`);
+      if (field.format === 'reference') {
+        const reach = Math.max(REFERENCE_MIN_MAX, (doc.reference?.prefix?.length ?? 0) + 12);
+        if (field.max !== undefined && field.max < reach) {
+          problems.push(
+            `/fields/${key}/max: an issued reference can reach ${reach} characters (a code or prefix of up to ${reach - 12}, -YYYY- and 6 digits), so max must be at least ${reach} or left out`,
+          );
+        }
+      } else if (field.required !== true) {
+        problems.push(`/routeKey: '${key}' is chosen by the client, so it must be required: true`);
+      }
     }
   }
   for (const [name, field] of Object.entries(doc.fields)) {

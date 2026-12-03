@@ -12,14 +12,33 @@ import { endpoint, queryKey, type Shape } from './<%= it.resource %>';
  * present and answering 405<% if (it.writes === 'custom') { %>; the write endpoints live in the extension
  * controller under their own URLs, so call them from your own client<% } %>.
  */
+<% if (it.routeKey) { %>const client = defineResource<Shape, never, never>({
+  endpoint,
+  queryKey,
+});
+
+/** get takes the row's `<%= it.routeKey %>` (its route key), never its numeric id. */
 export const <%= it.camel %>: Pick<
+  UrpcResource<Shape, never, never>,
+  'endpoint' | 'queryKey' | 'list' | 'listPage' | 'listAll'
+> & {
+  get(key: Shape['<%= it.routeKey %>']): Promise<Shape>;
+} = {
+  endpoint: client.endpoint,
+  queryKey: client.queryKey,
+  list: client.list,
+  listPage: client.listPage,
+  listAll: client.listAll,
+  get: (key) => client.get(encodeURIComponent(key)),
+};
+<% } else { %>export const <%= it.camel %>: Pick<
   UrpcResource<Shape, never, never>,
   'endpoint' | 'queryKey' | 'list' | 'listPage' | 'listAll' | 'get'
 > = defineResource<Shape, never, never>({
   endpoint,
   queryKey,
 });
-<% } else { %>
+<% } %><% } else { %>
 import { defineResource<%= it.routeKey ? ', type UrpcResource' : '' %> } from '@/lib/urpc/client';
 import {
   endpoint,

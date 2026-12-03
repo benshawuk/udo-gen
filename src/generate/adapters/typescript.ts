@@ -2,7 +2,12 @@ import { join } from 'node:path';
 import type { Adapter, ArtifactContext, CustomArtifact, FrontendAdapter } from '../adapter.js';
 import { renderTsModule } from '../ts-module.js';
 import { renderUrpcRuntime, renderUrpcResource, buildUrpcManifest } from '../urpc.js';
-import { renderAutoformGenerated, renderAutoformConfig, renderAutoformForm } from '../autoform.js';
+import {
+  autoformRouteKeyWarning,
+  renderAutoformGenerated,
+  renderAutoformConfig,
+  renderAutoformForm,
+} from '../autoform.js';
 import { buildManifest } from '../manifest.js';
 import { renderScaffoldPage, renderResourcePageRuntime, scaffoldPagePath } from '../react-scaffold.js';
 
@@ -99,6 +104,7 @@ export const autoformAdapter: FrontendAdapter = {
       mode: 'regenerate',
       path: (ctx) => join(featureDir(ctx), 'validation', 'generated.ts'),
       render: (ctx) => renderAutoformGenerated(ctx.doc, ctx.config),
+      warning: (ctx) => autoformRouteKeyWarning(ctx.doc),
     },
     {
       name: 'autoform-config',

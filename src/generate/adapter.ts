@@ -87,6 +87,8 @@ interface ArtifactBase {
    * Defaults to true.
    */
   enabled?(ctx: ArtifactContext): boolean;
+  /** A warning the plan carries for this artifact whether it is written or skipped. */
+  warning?(ctx: ArtifactContext): string | undefined;
 }
 
 /** Rewritten on every run; identical contents are reported SKIP-UNCHANGED. */

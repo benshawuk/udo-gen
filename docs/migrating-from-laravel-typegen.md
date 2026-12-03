@@ -65,8 +65,9 @@ that already imports `@/udo/Project` keeps compiling.
    tighten second with the compatibility modes:
 
    - `"frontend": { "modelTypes": { "nullable": "optional" } }` types each
-     `{R}` in the combined file as the typegen did, `key?: T`. The related
-     forms and the modules stay truthful.
+     `{R}` in the combined file as the typegen did, `key?: T`. Resource
+     fields keep `T | null`, as the patch scripts that added them wrote them;
+     the related forms and the modules stay truthful.
    - `"frontend": { "dates": "loose" }` makes `DayString` and
      `InstantString` plain `string`. The read schemas still check the formats
      at run time.

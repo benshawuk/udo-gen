@@ -207,7 +207,7 @@ describe('directory manifests', () => {
     const optional = buildModelTypesFile(d, join(d, 'model-types.ts'), { frontend: { modelTypes: { nullable: 'optional' } } });
     expect(optional).toContain("import type { NullAsOptional } from './wire-types';");
     expect(optional).toContain(
-      "import type { Model as UserModel } from './User';\nexport type User = NullAsOptional<UserModel>;\nexport type { Related as UserRelated, Relations as UserRelations } from './User';",
+      "import type { Model as UserModel } from './User';\nexport type User = NullAsOptional<UserModel, Exclude<keyof import('./User').Shape, keyof import('./User').Related>>;\nexport type { Related as UserRelated, Relations as UserRelations } from './User';",
     );
   });
 

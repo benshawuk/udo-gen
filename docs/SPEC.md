@@ -434,8 +434,10 @@ Settings every frontend target shares.
   root, default `udo/model-types.ts`; an app replacing a laravel-typegen file
   sets it to the old path (`types/model.ts`) so every import keeps working.
   `nullable: "optional"` is a compatibility mode: each `{R}` export types a
-  nullable key as the typegen did, `key?: T`, through `NullAsOptional`;
-  `{R}Related`, `{R}Relations` and the modules stay truthful.
+  nullable column, append or relation as the typegen did, `key?: T`, through
+  `NullAsOptional`; its resource fields (which the typegen never wrote, so
+  apps typed them `T | null` by hand), `{R}Related`, `{R}Relations` and the
+  modules stay truthful.
 - `dates`: `"strict"` (default) or `"loose"`. Loose makes `DayString` and
   `InstantString` plain `string` in `wire-types.ts` and nowhere else, for an
   app whose fixtures are loosely typed; the read schemas still check the

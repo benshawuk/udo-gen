@@ -444,12 +444,14 @@ export type Loaded<T, K extends keyof T> = Omit<T, K> & { [P in K]-?: Exclude<T[
 /**
  * T with every key that may be null made optional and non-null instead: the
  * laravel-typegen convention, used by `frontend.modelTypes.nullable: "optional"`.
+ * Keys in Keep keep their truthful types: the combined file passes the resource
+ * fields, which the typegen never generated and apps typed as `T | null`.
  * Shallow: related objects keep their truthful types.
  */
-export type NullAsOptional<T> = {
-  [K in keyof T as null extends T[K] ? never : K]: T[K];
+export type NullAsOptional<T, Keep extends PropertyKey = never> = {
+  [K in keyof T as K extends Keep ? K : null extends T[K] ? never : K]: T[K];
 } & {
-  [K in keyof T as null extends T[K] ? K : never]?: Exclude<T[K], null>;
+  [K in keyof T as K extends Keep ? never : null extends T[K] ? K : never]?: Exclude<T[K], null>;
 };
 ```
 
@@ -495,8 +497,10 @@ export type { Model as User, Related as UserRelated, Relations as UserRelations 
 Export names: `{R}` is the model with optional relations (what the typegen
 called `{R}`), `{R}Related` the related form, `{R}Relations` the relation map.
 Under `nullable: "optional"` the `{R}` line becomes an import plus
-`export type Project = NullAsOptional<ProjectModel>;`, and the other two
-names are re-exported as before.
+`export type Project = NullAsOptional<ProjectModel, Exclude<keyof import('./Project').Shape, keyof import('./Project').Related>>;`
+(the second argument is the resource fields, the `Shape` keys the related
+form lacks, which keep `T | null`: the typegen never wrote them, and apps
+patched them in truthfully), and the other two names are re-exported as before.
 
 ### 6.6 Worked example
 

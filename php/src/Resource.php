@@ -65,6 +65,21 @@ abstract class Resource
      */
     protected string $writes = 'open';
 
+    /**
+     * The field member URLs address a row by instead of its numeric id, e.g.
+     * 'reference'. It must be a unique, non-nullable string field, and is
+     * immutable after create. With ->format('reference') on that field the
+     * server issues it on store: {tenant code or prefix}-{year}-{NNNN}.
+     * null keeps addressing rows by id.
+     */
+    protected ?string $routeKey = null;
+
+    /**
+     * Issued-reference settings for a resource that is not tenant-scoped:
+     * ['prefix' => 'inv'] gives inv-2026-0001.
+     */
+    protected ?array $reference = null;
+
     /** Sidebar hint: ['section' => ..., 'icon' => ..., 'order' => ...]. */
     protected ?array $nav = null;
 
@@ -134,6 +149,8 @@ abstract class Resource
         if ($this->factory !== 'auto') $doc['factory'] = false;
         if ($this->tenant !== null) $doc['tenant'] = $this->tenant;
         if ($this->writes !== 'open') $doc['writes'] = $this->writes;
+        if ($this->routeKey !== null) $doc['routeKey'] = $this->routeKey;
+        if ($this->reference !== null) $doc['reference'] = $this->reference;
         if ($this->nav !== null) $doc['nav'] = $this->nav;
 
         $fields = $blueprint->fieldsToArray();

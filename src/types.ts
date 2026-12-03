@@ -155,6 +155,16 @@ export interface UdoTenant {
   parentValidation?: boolean;
 }
 
+/**
+ * The `reference` fact: how a non-tenant resource's issued references begin.
+ * A tenant-scoped resource takes its tenant's code instead and must not
+ * declare it.
+ */
+export interface UdoReference {
+  /** Fixed lowercase prefix of every issued reference, e.g. 'inv' gives `inv-2026-0001`. */
+  prefix: string;
+}
+
 export interface UdoDocument {
   $schema?: string;
   udoVersion: 1;
@@ -176,6 +186,17 @@ export interface UdoDocument {
   tenant?: string | false | UdoTenant;
   /** Which write endpoints the generated resource offers. Default 'open'. */
   writes?: WritesPolicy;
+  /**
+   * The field member URLs address a row by, instead of its numeric id:
+   * `/api/{table}/{routeKey value}`, so an id in the URL answers 404. It must
+   * name a declared `unique`, non-nullable string field, which is immutable
+   * after create. With `format: "reference"` on that field the server issues
+   * it on store as `{tenant code or prefix}-{year}-{NNNN}`. Omit to keep
+   * addressing rows by id. Recommended for every new resource.
+   */
+  routeKey?: string;
+  /** Issued-reference settings for a resource that is not tenant-scoped. */
+  reference?: UdoReference;
   nav?: UdoNav;
   fields: Record<string, UdoField>;
   relationships?: Record<string, UdoRelationship>;

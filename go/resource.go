@@ -30,6 +30,8 @@ type Resource struct {
 	noFactory     bool
 	tenant        any
 	writes        Writes
+	routeKey      string
+	refPrefix     string
 	nav           *NavConfig
 	appendNames   []string
 	appends       map[string]*Appended
@@ -131,6 +133,16 @@ func (t *TenantConfig) ParentValidation(on bool) *TenantConfig {
 // Writes sets which write endpoints are generated (WritesOpen by default).
 func (r *Resource) Writes(mode Writes) *Resource { r.writes = mode; return r }
 
+// RouteKey names the field member URLs address a row by instead of its
+// numeric id, e.g. "reference". It must be a unique, non-nullable string
+// field, and is immutable after create. With Format("reference") on that field
+// the server issues it on store: {tenant code or prefix}-{year}-{NNNN}.
+func (r *Resource) RouteKey(field string) *Resource { r.routeKey = field; return r }
+
+// ReferencePrefix sets the fixed prefix of the issued references of a
+// resource that is not tenant-scoped: "inv" gives inv-2026-0001.
+func (r *Resource) ReferencePrefix(prefix string) *Resource { r.refPrefix = prefix; return r }
+
 // Nav adds the resource to the sidebar. Chain Section, Icon and Order.
 func (r *Resource) Nav() *NavConfig {
 	r.nav = &NavConfig{}
@@ -224,6 +236,14 @@ func (r *Resource) document() *object {
 	}
 	if r.writes != "" && r.writes != WritesOpen {
 		doc.set("writes", string(r.writes))
+	}
+	if r.routeKey != "" {
+		doc.set("routeKey", r.routeKey)
+	}
+	if r.refPrefix != "" {
+		o := newObject()
+		o.set("prefix", r.refPrefix)
+		doc.set("reference", o)
 	}
 	if r.nav != nil {
 		o := newObject()

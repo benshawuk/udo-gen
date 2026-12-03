@@ -19,6 +19,8 @@ class Everything extends Resource
     protected string|false $factory = false;
     protected string|false|array|null $tenant = 'owner_id';
     protected string $writes = 'readonly';
+    protected ?string $routeKey = 'code';
+    protected ?array $reference = ['prefix' => 'evr'];
     protected ?array $nav = ['section' => 'Admin', 'icon' => 'boxes', 'order' => 5];
     protected array $appends = [
         'is_ready' => 'boolean',
@@ -31,7 +33,7 @@ class Everything extends Resource
             ->widget('textarea')->help('x.help')->placeholder('x.ph')->displayFormat('currency:USD')
             ->rules(backend: ['unique:everythings,title'], frontend: ['startsWith:a'])
             ->skipRules(backend: ['min'], frontend: ['max']);
-        $table->string('code', 8)->unique()->index()->default('none')->renamedFrom('old_code');
+        $table->string('code', 8)->format('reference')->unique()->index()->default('none')->renamedFrom('old_code');
         $table->string('slug_thing')->format('slug')->nullable();
         $table->string('secret')->hidden()->cast('encrypted');
         $table->enum('status', ['draft', 'live']);

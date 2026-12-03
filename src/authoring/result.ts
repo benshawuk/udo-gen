@@ -86,9 +86,48 @@ export function validateDocument(absolute: string, document: unknown): ParseResu
     };
   }
 
+  const semantic = routeKeyProblems(document as UdoDocument);
+  if (semantic.length > 0) {
+    return { ok: false, filePath: absolute, stage: 'schema', errors: semantic };
+  }
+
   return {
     ok: true,
     filePath: absolute,
     document: document as UdoDocument,
   };
+}
+
+const ROUTE_KEY_TYPES = new Set(['string', 'text', 'mediumText', 'longText']);
+
+/**
+ * What the schema cannot say about `routeKey`, `format: "reference"` and
+ * `reference`: the key names a declared unique, non-nullable string field,
+ * and only that field may be issued. Whether a prefix is needed depends on
+ * tenancy, which the project config decides, so generators check that
+ * (`referenceIssue` in src/utils/doc.ts).
+ */
+export function routeKeyProblems(doc: UdoDocument): string[] {
+  const problems: string[] = [];
+  const key = doc.routeKey;
+  if (key !== undefined) {
+    const field = doc.fields[key];
+    if (!field) {
+      problems.push(`/routeKey: '${key}' is not a declared field`);
+    } else {
+      if (!ROUTE_KEY_TYPES.has(field.type)) problems.push(`/routeKey: '${key}' must be a string type, not ${field.type}`);
+      if (field.unique !== true) problems.push(`/routeKey: '${key}' must be unique: true`);
+      if (field.nullable === true) problems.push(`/routeKey: '${key}' must not be nullable`);
+      if (field.hidden === true) problems.push(`/routeKey: '${key}' must not be hidden: clients address rows by it`);
+    }
+  }
+  for (const [name, field] of Object.entries(doc.fields)) {
+    if (field.format === 'reference' && name !== key) {
+      problems.push(`/fields/${name}/format: 'reference' is issued by the server only for the routeKey field`);
+    }
+  }
+  if (doc.reference !== undefined && (key === undefined || doc.fields[key]?.format !== 'reference')) {
+    problems.push(`/reference: needs a routeKey field with format: 'reference'`);
+  }
+  return problems;
 }

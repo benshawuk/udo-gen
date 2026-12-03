@@ -70,6 +70,12 @@
           "type": "boolean",
           "default": true,
           "description": "Whether a tenant-scoped resource's parent keys are validated through the parent model ($this->existsInTenant(...)) rather than with a bare exists: rule. Default true. Set false in a project that already enforces tenancy at the model layer: the scoped check rejects a foreign parent at validation time (422), where model-layer enforcement answers 404, so opting out keeps that contract. A UDO can override this with tenant: { parentValidation: ... }."
+        },
+        "codeColumn": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "default": "code",
+          "description": "Column of the tenant table (the table the tenant key references) holding each tenant's short code, e.g. 'scc'. An issued reference (a routeKey field with format 'reference') starts with it, lowercased: scc-2026-0042. It is read under the row lock on the tenant row that serialises issuing, so it must be a real column (a generated column works)."
         }
       }
     }

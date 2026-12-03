@@ -15,6 +15,8 @@ pub fn define() -> Resource {
         .no_factory()
         .tenant("owner_id")
         .writes(Writes::Readonly)
+        .route_key("code")
+        .reference_prefix("evr")
         .nav(Nav::new().section("Admin").icon("boxes").order(5))
         .append("is_ready", Type::Boolean)
         .append_nullable("display_name", Type::String)
@@ -23,7 +25,7 @@ pub fn define() -> Resource {
                 .widget("textarea").help("x.help").placeholder("x.ph").display_format("currency:USD")
                 .backend_rules(["unique:everythings,title"]).frontend_rules(["startsWith:a"])
                 .skip_frontend(["max"]);
-            t.string("code").length(8).unique().index().default("none").renamed_from("old_code");
+            t.string("code").length(8).format("reference").unique().index().default("none").renamed_from("old_code");
             t.string("slug_thing").format("slug").nullable();
             t.string("secret").hidden().cast("encrypted");
             t.enumeration("status", ["draft", "live"]);

@@ -33,6 +33,7 @@ const schemaProps: Record<string, Record<string, { description?: string }> | und
   UdoTableView: schema.$defs.tableView.properties,
   UdoCardView: schema.$defs.cardView.properties,
   UdoNav: schema.properties.nav.properties,
+  UdoReference: schema.properties.reference.properties,
   UdoTenant: schema.properties.tenant.oneOf.find((o: { type?: string }) => o.type === 'object')?.properties,
 };
 

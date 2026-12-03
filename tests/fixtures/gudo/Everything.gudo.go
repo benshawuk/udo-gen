@@ -15,7 +15,9 @@ func Everything(r *gudo.Resource) {
 		CustomRequest().
 		NoFactory().
 		Tenant("owner_id").
-		Writes(gudo.WritesReadonly)
+		Writes(gudo.WritesReadonly).
+		RouteKey("code").
+		ReferencePrefix("evr")
 	r.Nav().Section("Admin").Icon("boxes").Order(5)
 	r.Append("is_ready", gudo.TypeBoolean)
 	r.Append("display_name", gudo.TypeString).Nullable()
@@ -25,7 +27,7 @@ func Everything(r *gudo.Resource) {
 		Widget("textarea").Help("x.help").Placeholder("x.ph").DisplayFormat("currency:USD").
 		BackendRules("unique:everythings,title").FrontendRules("startsWith:a").
 		SkipBackendRules("min").SkipFrontendRules("max")
-	t.String("code", 8).Unique().Index().Default("none").RenamedFrom("old_code")
+	t.String("code", 8).Format("reference").Unique().Index().Default("none").RenamedFrom("old_code")
 	t.String("slug_thing").Format("slug").Nullable()
 	t.String("secret").Hidden().Cast("encrypted")
 	t.Enum("status", "draft", "live")

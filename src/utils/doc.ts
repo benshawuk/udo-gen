@@ -1,3 +1,4 @@
+import pluralize from 'pluralize';
 import type { ProjectConfig } from '../config.js';
 import type { UdoDocument, WritesPolicy } from '../types.js';
 
@@ -91,7 +92,81 @@ export function serverManagedColumns(doc: UdoDocument, config?: ProjectConfig): 
   if (owned) columns.add(owned);
   const tenant = tenantColumn(doc, config);
   if (tenant) columns.add(tenant);
+  // An issued reference is the server's from store onwards.
+  const issued = issuedReferenceColumn(doc);
+  if (issued) columns.add(issued);
   return columns;
+}
+
+/**
+ * The field member URLs address a row by (`routeKey`), or null when rows are
+ * addressed by their numeric id. The field is immutable after create: every
+ * backend leaves it out of the update payload and rules.
+ */
+export function routeKeyColumn(doc: UdoDocument): string | null {
+  return doc.routeKey ?? null;
+}
+
+/** The routeKey field when the server issues it (`format: "reference"`), else null. */
+export function issuedReferenceColumn(doc: UdoDocument): string | null {
+  const key = doc.routeKey;
+  return key !== undefined && doc.fields[key]?.format === 'reference' ? key : null;
+}
+
+/**
+ * How a resource's references are issued on store: `{scope}-{year}-{NNNN}`,
+ * the number max+1 over every row in the scope (soft-deleted rows included)
+ * under a lock taken inside the insert's transaction.
+ *
+ *  - tenant-scoped: the scope is the tenant. The lock is a row lock on the
+ *    tenant's own row (`SELECT {codeColumn} ... FOR UPDATE`), which also reads
+ *    the tenant code the reference starts with.
+ *  - otherwise: the scope is the whole table, locked as a table, and the
+ *    reference starts with the UDO's fixed `reference.prefix`.
+ */
+export interface ReferenceIssue {
+  /** The routeKey column the reference is stored in. */
+  column: string;
+  tenant: {
+    /** The resource's tenant key column, e.g. organisation_id. */
+    key: string;
+    /** The tenant table locked and read, e.g. organisations. */
+    table: string;
+    /** Its key column, e.g. id. */
+    keyColumn: string;
+    /** The column holding the tenant's code (project config tenant.codeColumn, default code). */
+    codeColumn: string;
+  } | null;
+  /** The fixed prefix of a resource that is not tenant-scoped. */
+  prefix: string | null;
+}
+
+export function referenceIssue(doc: UdoDocument, config?: ProjectConfig): ReferenceIssue | null {
+  const column = issuedReferenceColumn(doc);
+  if (!column) return null;
+  const tenant = tenantColumn(doc, config);
+  if (tenant) {
+    if (doc.reference) {
+      throw new Error(
+        `${doc.resource}: a tenant-scoped resource's references start with the tenant's code; ` +
+          `drop reference.prefix (it is for resources without a tenant).`,
+      );
+    }
+    const refs = doc.fields[tenant]?.references?.split('.');
+    const table = refs?.[0] || pluralize(tenant.replace(/_id$/, ''));
+    return {
+      column,
+      tenant: { key: tenant, table, keyColumn: refs?.[1] || 'id', codeColumn: config?.tenant?.codeColumn ?? 'code' },
+      prefix: null,
+    };
+  }
+  if (!doc.reference) {
+    throw new Error(
+      `${doc.resource}: '${column}' is an issued reference but the resource is not tenant-scoped, ` +
+        `so it needs a fixed prefix: add "reference": { "prefix": "..." }.`,
+    );
+  }
+  return { column, tenant: null, prefix: doc.reference.prefix };
 }
 
 /** Which write endpoints this resource offers. Default 'open' (full CRUD). */

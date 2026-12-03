@@ -123,6 +123,24 @@
       "enum": ["open", "readonly", "custom"],
       "default": "open"
     },
+    "routeKey": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$",
+      "description": "The field member URLs address a row by, instead of its numeric id (/api/{table}/{value}), so an id in the URL answers 404. Must name a declared unique, non-nullable string field; it is immutable after create (left out of every update). With format 'reference' on that field the server issues it on store as {tenant code or prefix}-{year}-{NNNN}. Omit to address rows by id. Recommended for every new resource: never put a database id in a URL."
+    },
+    "reference": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Issued-reference settings for a resource that is not tenant-scoped: its references start with this fixed prefix instead of a tenant code. Only with a routeKey field of format 'reference'; a tenant-scoped resource must not declare it.",
+      "properties": {
+        "prefix": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]*$",
+          "description": "Fixed lowercase prefix of every issued reference, letters and digits only, e.g. 'inv' gives inv-2026-0001."
+        }
+      },
+      "required": ["prefix"]
+    },
     "nav": {
       "type": "object",
       "description": "Optional sidebar entry. If omitted, the resource isn't auto-added to nav.",
@@ -215,7 +233,7 @@
         "currency", "percent",
         "richText", "markdown",
         "color", "ipAddress",
-        "uuid"
+        "uuid", "reference"
       ]
     },
 

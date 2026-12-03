@@ -24,6 +24,10 @@
     "factory": false,
     "tenant": "owner_id",
     "writes": "readonly",
+    "routeKey": "code",
+    "reference": {
+        "prefix": "evr"
+    },
     "nav": {
         "section": "Admin",
         "icon": "boxes",
@@ -58,6 +62,7 @@
         },
         "code": {
             "type": "string",
+            "format": "reference",
             "unique": true,
             "index": true,
             "default": "none",

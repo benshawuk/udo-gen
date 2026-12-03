@@ -265,6 +265,8 @@ pub struct Resource {
     factory: bool,
     tenant: Tenant,
     writes: Writes,
+    route_key: Option<String>,
+    reference_prefix: Option<String>,
     nav: Option<Nav>,
     blueprint: Blueprint,
     relations: Relations,
@@ -291,6 +293,8 @@ impl Resource {
             factory: true,
             tenant: Tenant::Inherit,
             writes: Writes::Open,
+            route_key: None,
+            reference_prefix: None,
             nav: None,
             blueprint: Blueprint::new(),
             relations: Relations::default(),
@@ -357,6 +361,22 @@ impl Resource {
 
     pub fn writes(mut self, writes: Writes) -> Self {
         self.writes = writes;
+        self
+    }
+
+    /// The field member URLs address a row by instead of its numeric id, e.g. `"reference"`. It
+    /// must be a unique, non-nullable string field, and is immutable after create. With
+    /// `.format("reference")` on that field the server issues it on store:
+    /// `{tenant code or prefix}-{year}-{NNNN}`.
+    pub fn route_key(mut self, field: &str) -> Self {
+        self.route_key = Some(field.to_string());
+        self
+    }
+
+    /// The fixed prefix of the issued references of a resource that is not tenant-scoped:
+    /// `"inv"` gives `inv-2026-0001`.
+    pub fn reference_prefix(mut self, prefix: &str) -> Self {
+        self.reference_prefix = Some(prefix.to_string());
         self
     }
 
@@ -449,6 +469,14 @@ impl Resource {
         }
         if self.writes != Writes::Open {
             doc.set("writes", Json::Str(self.writes.as_str().into()));
+        }
+        if let Some(k) = &self.route_key {
+            doc.set("routeKey", Json::Str(k.clone()));
+        }
+        if let Some(p) = &self.reference_prefix {
+            let mut r = Json::object();
+            r.set("prefix", Json::Str(p.clone()));
+            doc.set("reference", r);
         }
         if let Some(n) = &self.nav {
             doc.set("nav", n.to_json());

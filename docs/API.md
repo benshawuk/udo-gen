@@ -171,6 +171,16 @@ The object form of a UDO's `tenant` fact: a per-resource override.
 | `key` | `string` | no | Tenant key for this resource. Omit to inherit the project's tenant.key. |
 | `parentValidation` | `boolean` | no | Overrides the project's tenant.parentValidation for this resource. |
 
+## `UdoReference`
+
+The `reference` fact: how a non-tenant resource's issued references begin.
+A tenant-scoped resource takes its tenant's code instead and must not
+declare it.
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `prefix` | `string` | yes | Fixed lowercase prefix of every issued reference, e.g. 'inv' gives `inv-2026-0001`. |
+
 ## `UdoDocument`
 
 | Property | Type | Required | Description |
@@ -188,6 +198,8 @@ The object form of a UDO's `tenant` fact: a per-resource override.
 | `factory` | `'auto' \| false` | no | Whether to emit a Laravel factory. |
 | `tenant` | `string \| false \| UdoTenant` | no | Tenant key: the column tying every row to its tenant. Omit to inherit the project config's `tenant.key` (which applies whenever this resource declares a field of that name); `false` opts the resource out. The object form names the key and/or overrides the project's `parentValidation`. |
 | `writes` | `WritesPolicy` | no | Which write endpoints the generated resource offers. Default 'open'. |
+| `routeKey` | `string` | no | The field member URLs address a row by, instead of its numeric id: `/api/{table}/{routeKey value}`, so an id in the URL answers 404. It must name a declared `unique`, non-nullable string field, which is immutable after create. With `format: "reference"` on that field the server issues it on store as `{tenant code or prefix}-{year}-{NNNN}`. Omit to keep addressing rows by id. Recommended for every new resource. |
+| `reference` | `UdoReference` | no | Issued-reference settings for a resource that is not tenant-scoped. |
 | `nav` | `UdoNav` | no | Optional sidebar entry. If omitted, the resource isn't auto-added to nav. |
 | `fields` | `Record<string, UdoField>` | yes | Map of field name (snake_case) to field declaration. |
 | `relationships` | `Record<string, UdoRelationship>` | no | Non-belongsTo relationships. belongsTo is inferred from foreignId fields. |

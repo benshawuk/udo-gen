@@ -32,6 +32,12 @@ export interface TenantConfig {
    * 404 that enforcement produces, instead of a 422 from validation.
    */
   parentValidation?: boolean;
+  /**
+   * Column of the tenant table holding each tenant's short code, which an
+   * issued reference starts with (`scc` in `scc-2026-0042`). Default 'code'.
+   * Read, lowercased, under the row lock that serialises issuing.
+   */
+  codeColumn?: string;
 }
 
 /** Settings only the laravel-rust backend reads (docs/backends/laravel-rust.md). */

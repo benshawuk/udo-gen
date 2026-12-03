@@ -244,6 +244,36 @@ applies, which, as WIRE section 8.1 says, sees soft-deleted and other tenants' r
 `controller.ownedBy` scopes index to the user's rows (401 without a user), stamps the column on
 store and answers 404 for another user's row.
 
+## Route keys and issued references
+
+With `routeKey` (SPEC section 3.7, docs/WIRE.md sections 2.3 and 8.6) the
+model is `#[model(table = "...", route_key = "...")]`, so the framework's
+route model binding, and the `unique(..., ignore = route("param"))` rule on
+update, resolve the row by its key; the handlers look the row up by
+`request.route(PARAMETER)` on the key column through `visible()`, so a
+numeric id, or a key outside the tenant, owner or soft-delete scope, answers
+404. The `Update` input has no field for the key, and update re-reads the row
+by `record.id`.
+
+An issued reference (`format: "reference"`) is absent from both inputs; the
+`Store` input derives `Clone`, because `store` runs
+`laravel::db::transaction_with_attempts(5, ...)`, which may call its closure
+again. Inside it the generated `issue_reference(tx[, tenant])` runs per
+driver SQL on the transaction:
+
+- tenant-scoped: `SELECT {codeColumn} FROM {tenant table} WHERE {key} = ...
+  FOR UPDATE` locks the tenant's row and reads its code (project config
+  `tenant.codeColumn`, default `code`; `src/udo/hooks.rs` is not involved, so
+  an existing hooks file needs no change); then `SELECT MAX(...)` over the
+  tenant's rows, soft-deleted ones included;
+- otherwise: `LOCK TABLE ... IN SHARE ROW EXCLUSIVE MODE` on PostgreSQL, or
+  `SELECT MAX(...) ... FOR UPDATE` on MySQL and MariaDB, over the whole table.
+
+The create then sets the reference and the server-managed columns. The year
+is `laravel::now()`'s. The live check replays the route-key exchanges and
+fires 8 parallel stores for one tenant and for the table-locked resource, on
+both databases.
+
 ## `udo migrate`
 
 `laravelRustAdapter.migrate` writes forward-only migrations (the framework has no down step and

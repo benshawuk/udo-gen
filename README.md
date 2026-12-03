@@ -288,11 +288,20 @@ columns, constraints, or lifecycle; create pivot migrations in the app.
 
 Generated Zod schemas accept `YYYY-MM-DD` for `date` and an offset ISO instant
 for `dateTime` and `timestamp`. Generated response shapes expose `DayString`
-and `InstantString` template literal types. Laravel's ordinary `date` cast can
-serialize a day as an instant; use an app-level date cast or transformer that
-emits a bare day string for each date field. Verify the actual PHP response,
-including resource collection and detail responses, before relying on the
-frontend type. Datetime and timestamp casts should serialize as ISO instants.
+and `InstantString` template literal types. Every backend writes a `date`
+field as a bare day: the generated Laravel API Resource formats it with
+`?->toDateString()`, since Laravel's own `date` cast would hand it a Carbon
+that JSON-encodes as an instant (the day before, east of UTC). Datetime and
+timestamp casts serialize as ISO instants. A related object loaded through a
+relation keeps Laravel's own serialisation (docs/WIRE.md section 5.3).
+
+### Route keys
+
+Never put a database id in a URL. Declare `"routeKey": "reference"` on every
+new resource and give the field `format: "reference"` to have the server issue
+`{tenant code}-{year}-{NNNN}` on store (`scc-2026-0042`, printed
+`SCC-2026-0042`); member URLs, the URPC client and route binding then use it,
+and a numeric id answers 404. See docs/SPEC.md section 3.7.
 
 ---
 

@@ -44,7 +44,8 @@ the generated code relies on:
   (`order_items` becomes `/api/order-items`). This is the TS module's
   `endpoint`.
 - Member: `/api/{table-kebab}/{id}`. `{id}` is the row's integer primary key
-  in decimal. The route parameter is named after the singular of the last
+  in decimal, or, when the UDO declares a `routeKey`, that field's value
+  (section 2.3). The route parameter is named after the singular of the last
   segment with `-` turned into `_` (`order_item`); the name is not visible on
   the wire.
 - No trailing slash. Laravel answers `/api/projects/` exactly as
@@ -66,6 +67,27 @@ same partial-update semantics (section 8.2); the URPC client uses `PATCH`.
 
 A verb the path does not register answers `405` with a JSON `message`. A
 path that matches no route answers `404`.
+
+### 2.3 Route keys
+
+Never put a database id in a URL: an auto-increment id leaks volume across
+tenants, can be counted through and means nothing to a person (SPEC section
+3.7). A resource that declares `routeKey` is addressed by that field instead:
+`GET /api/matters/scc-2025-0007`, never `GET /api/matters/1`. Every new
+resource should declare one.
+
+- The member segment is the routeKey value, matched exactly against the
+  column. A numeric id there is just a value no row holds, so it answers 404
+  like any missing row; so does a value that only another tenant's,
+  another user's or a soft-deleted row holds.
+- Resource bodies still carry `id` (section 5.2): numeric ids stay internal,
+  in foreign keys, bodies and query keys, never in a path. List rows carry
+  the routeKey field like any other, so a client builds member URLs from it.
+- The routeKey field is immutable after create: update has no rule for it,
+  so a sent value is dropped (section 3.3) and the stored one is read back.
+- With `format: "reference"` the server issues it on store (section 8.6).
+
+Without `routeKey` everything in this document reads as before.
 
 ## 3. Requests
 
@@ -89,8 +111,9 @@ Both apply recursively inside arrays and objects.
 
 - Only keys that have a validation rule survive (`$request->validated()`).
   Unknown keys are dropped silently, never a 422.
-- Server-managed columns (the tenant key and the `ownedBy` column, section 9)
-  have no rule, so a client that sends one has it dropped silently.
+- Server-managed columns (the tenant key, the `ownedBy` column and an issued
+  reference, sections 8.6 and 9) have no rule, so a client that sends one has
+  it dropped silently. The routeKey field has no rule on update (section 2.3).
 - Hidden fields (`hidden: true`) are writable: they have rules like any other
   field. They are never read back (section 5).
 - Appends and relations are read-only and dropped on write.
@@ -111,7 +134,7 @@ key in a JSON body is honoured too; clients must not rely on that.
 | update | 200 | `{"data": {...}}`, the stored row re-read |
 | destroy | 200 | `{"message": "{R} deleted."}`, for example `{"message": "Project deleted."}` |
 | validation failure | 422 | `{"message": ..., "errors": {...}}` (section 8.5) |
-| missing row, soft-deleted row, another tenant's row, a row the caller does not own (`ownedBy`), a non-numeric id | 404 | `{"message": string}` |
+| missing row, soft-deleted row, another tenant's row, a row the caller does not own (`ownedBy`), a non-numeric id, a numeric id on a `routeKey` resource | 404 | `{"message": string}` |
 | verb not registered for the path | 405 | `{"message": string}` |
 | unauthenticated, when the project's route middleware requires auth | 401 | `{"message": "Unauthenticated."}` |
 
@@ -231,12 +254,13 @@ Details:
 A `date` is the string `YYYY-MM-DD`, with no time and no offset. The TS module
 types it `DayString` and validates it with `z.string().date()`.
 
-Divergence: the stock `laravel` adapter does not do this yet. Its transformer
-returns the `date`-cast Carbon, which JSON-encodes as an instant
-(`"2026-03-01T00:00:00.000000Z"`), and README "Dates on the wire" tells the
-project to add a day cast or transformer. The contract follows the TS module:
-new backends emit the bare day, and the Laravel adapter is the one to fix
-(see `TODO.md`).
+Every backend writes it so. The `laravel` adapter's Resource formats each
+`date` field with `?->toDateString()`: Laravel's `date` cast alone hands the
+Resource a Carbon that JSON-encodes as an instant
+(`"2026-03-01T00:00:00.000000Z"`), which a client east of UTC reads as the
+day before. A field with its own `cast` override is passed through as the
+cast gives it. Inside a related object a `date` column stays an instant
+(section 5.3).
 
 ### 6.3 Instants
 
@@ -477,6 +501,30 @@ numeric type rule, else the string wording. Messages for
   fields), it is followed by a space and `(and N more error)` for N = 1 or
   `(and N more errors)` for N > 1.
 
+### 8.6 Issued references
+
+When the routeKey field has `format: "reference"`, store issues its value and
+the client never sends it (a sent value is dropped, section 3.3):
+
+- `{scope}-{year}-{number}`, lowercase. `scope` is the tenant's code for a
+  tenant-scoped resource (the project config's `tenant.codeColumn`, default
+  `code`, of the tenant's row, lowercased) or the UDO's `reference.prefix`
+  otherwise. `year` is the four-digit year of issue in the application's
+  timezone, stamped once. `number` is zero-padded to four digits and grows
+  past 9999 (`scc-2026-0042`, `scc-2026-10000`).
+- `number` is one more than the highest number among the scope's references,
+  soft-deleted rows included, and never resets with the year. Other tenants'
+  numbers do not count.
+- Issuing takes a lock inside the insert's transaction: a row lock on the
+  tenant's row (`SELECT ... FOR UPDATE`) for a tenant-scoped resource, a
+  table lock otherwise. Parallel stores in one scope therefore issue unique,
+  consecutive numbers. A deadlock or lock timeout retries the transaction.
+- The store response carries the issued value; it never changes afterwards.
+- A tenant without a usable code (empty, or not letters and digits once
+  lowercased) cannot be issued a reference: store fails with a 500.
+- People read a reference uppercased (`SCC-2026-0042`); the wire and the URL
+  carry the lowercase form.
+
 ## 9. Tenancy and ownership
 
 ### 9.1 Tenant-scoped resources
@@ -569,6 +617,15 @@ resource:
   against a freshly seeded database. `body` must equal the response body
   as JSON values, keys in the same order; `bodyShape: "message"` means any
   JSON object with a string `message`.
+
+- `route-key/Matter.udo.json` and `route-key/Invoice.udo.json`: the route-key
+  resources (sections 2.3 and 8.6), a tenant-scoped, soft-deleting resource
+  with an issued `reference`, and one issued with the fixed prefix `inv`.
+  `scenario.json` seeds their rows (`matters`, `invoices`) and the
+  `organisations` with their codes (`SCC` for tenant 3, `abc` for tenant 4);
+  the exchanges named `route key: ...` and `issued prefix: ...` cover them.
+  They sit in a subdirectory so the Laravel golden output, which sweeps
+  `tests/fixtures/wire/*.udo.json`, does not include them.
 
 `tests/support/wire-reference.ts` is a reference encoder for the read side
 (`encodeResource`, `encodePage`, `encodeValidationError`, `encodeValue`), and
@@ -667,6 +724,25 @@ the fixture exchange that tests it, where there is one.
 - [ ] WIRE-26 With parent validation on, a parent key that exists only in
   another tenant fails with `The selected {attribute} is invalid.`
   (`store with bad values`: `client_id`).
+
+**Route keys**
+
+- [ ] WIRE-28 A `routeKey` resource is shown, updated and destroyed by its key
+  (`route key: show by reference`, `route key: destroy by reference`), and
+  index rows carry the key (`route key: index lists rows with their
+  reference`).
+- [ ] WIRE-29 A numeric id, another tenant's key and a soft-deleted row's key
+  answer 404 (`route key: a numeric id answers 404`, `route key: update by
+  numeric id answers 404`, `route key: another tenant's reference answers
+  404`, `route key: a soft-deleted reference answers 404`, `issued prefix: a
+  numeric id answers 404`).
+- [ ] WIRE-30 Store issues `{tenant code}-{year}-{NNNN}` as max+1 over the
+  tenant's rows, soft-deleted ones included, ignoring a sent value (`route
+  key: store issues the next reference`), and `{prefix}-{year}-{NNNN}` over
+  the table (`issued prefix: store numbers across the table`); an update
+  drops a sent key (`route key: update ignores a sent reference`).
+- [ ] WIRE-31 Parallel stores in one scope issue unique, consecutive numbers
+  (the live suites' concurrent-issue checks, on PostgreSQL and MariaDB).
 
 **Frontends**
 

@@ -83,6 +83,8 @@ message saying so, as PUDO does without `php`.
 | `factory` | `"auto"`, `false` | `"auto"` | `false` skips the factory |
 | `writes` | `"open"`, `"readonly"`, `"custom"` | `"open"` | Which write endpoints exist (section 3.5) |
 | `tenant` | string, `false` or `{ key?, parentValidation? }` | inherit project config | Tenant scoping (section 5.2) |
+| `routeKey` | field name | - (rows addressed by id) | The field member URLs address a row by (section 3.7). Recommended for every new resource |
+| `reference` | `{ prefix }` | - | Fixed prefix of issued references on a resource that is not tenant-scoped (section 3.7) |
 | `nav` | `{ section?, icon?, order? }` | - | Optional sidebar entry hint |
 | `views` | `{ form?, table?, card? }` | - | UI structure hints (section 3.6) |
 
@@ -187,6 +189,69 @@ factory, TS module and URPC client, and the controller and routes are yours.
   `defaultSort`, `pageSize` (1 to 200).
 - `card`: `title`, `subtitle`, `body`.
 
+### 3.7 Route keys and issued references
+
+Never put a database id in a URL. An auto-increment id leaks volume across
+tenants (`/cases/412` tells a new customer how busy the platform is), can be
+counted through, and means nothing to a person. Address a record by a public
+reference instead: lowercase, readable, unique across tenants, and never
+changing once issued. Declare `routeKey` on every new resource.
+
+`routeKey` names the field member URLs carry:
+`/api/{table-kebab}/{value}` instead of `/api/{table-kebab}/{id}`. It must
+name a declared field that is `unique`, of a string type (`string`, `text`,
+`mediumText`, `longText`), not `nullable` and not `hidden`; the parser rejects
+anything else. Every backend route-binds by it (Laravel `getRouteKeyName()`,
+Laravel Go `RouteKeyName()` and a lookup on the column, Laravel Rust
+`#[model(route_key = ...)]` and a lookup on the column), so a numeric id in
+the URL answers 404. The ownership, tenant and soft-delete 404 rules are
+unchanged. Numeric ids stay internal: they remain the primary key, foreign
+keys and the `id` of every resource body. The key is immutable after create:
+it is excluded from the update rules and payload on every backend and from
+the TS `Update` type, so a sent value is dropped unread. Never use a slug made
+from a title as the key: titles carry personal data.
+
+With `format: "reference"` on the routeKey field the server issues it on
+store, and a client never sends it: it is excluded from the create rules,
+`$fillable`, the factory and the TS `Create` type, and is read-only in the
+`Shape`. An issued reference is `{scope}-{year}-{number}`, lowercase, the
+number padded to four digits and growing past 9999 (`scc-2026-0042`,
+`scc-2027-10000`). People read it uppercased (`SCC-2026-0042`); the TS module
+exports `displayReference()` for that.
+
+- The scope of a tenant-scoped resource is its tenant, and the reference
+  starts with the tenant's code: the project config's `tenant.codeColumn`
+  (default `code`) of the tenant's row, lowercased. Issuing locks that row
+  (`SELECT ... FOR UPDATE`) inside the insert's transaction, which serialises
+  issuing per tenant and reads the code in the same statement.
+- A resource that is not tenant-scoped declares a fixed prefix,
+  `"reference": { "prefix": "inv" }` (lowercase letters and digits), and its
+  scope is the whole table, locked as a table: `LOCK TABLE ... IN SHARE ROW
+  EXCLUSIVE MODE` on PostgreSQL, a locking read of every row (`SELECT ...
+  FOR UPDATE`) on MySQL and MariaDB. A tenant-scoped resource must not
+  declare a prefix.
+- The number is one more than the highest number among the scope's
+  references, soft-deleted rows included, read after the lock. It never
+  resets with the year. The year is the year of issue, stamped once.
+- The insert and the issue share one transaction, retried on a deadlock or a
+  lock timeout (5 attempts), so the lock lasts until the numbered row commits.
+
+```jsonc
+{
+  "resource": "Matter",
+  "routeKey": "reference",
+  "fields": {
+    "organisation_id": { "type": "foreignId", "required": true, "references": "organisations.id" },
+    "reference": { "type": "string", "format": "reference", "unique": true, "max": 40 },
+    "title": { "type": "string", "required": true }
+  }
+}
+```
+
+A client-chosen key (no `format: "reference"`) is required or not as the
+field says, sent on create and fixed afterwards, for example a `handle` with
+`format: "slug"`.
+
 ## 4. Derivations
 
 These mappings are shared by the backend and frontend adapters so that both
@@ -241,6 +306,11 @@ never moved.
 - `parentValidation` (default `true`): parent keys on a tenant-scoped resource
   are validated through the parent model (`existsInTenant`) instead of a bare
   `exists:` rule. A UDO may override it with `tenant: { parentValidation }`.
+- `codeColumn` (default `code`): the column of the tenant table (the table
+  the tenant key references) holding each tenant's short code, which an
+  issued reference starts with (section 3.7). It is the developer's hook for
+  the code on every backend: a plain column, or a generated column computing
+  it.
 
 The tenant key and the `ownedBy` column are server-managed: readable in the
 `Shape`, excluded from the FormRequest, the fillable list (tenant key) and the
@@ -304,7 +374,14 @@ plan without writing.
 | routes | `routes/api.php` | patched, unless `controller: "custom"` |
 
 The model base carries `$table`, `$fillable`, `$hidden`, `$appends`, `$casts`,
-`SoftDeletes`, the tenant trait and every relationship method. The extension
+`SoftDeletes`, the tenant trait and every relationship method; with a
+`routeKey`, `getRouteKeyName()`; with an issued reference, a `creating`
+listener (registered after the traits boot, so the tenant trait has filled the
+tenant key) that issues it, and a `save()` that wraps a new row's insert in a
+transaction retried 5 times. A reference set before the insert (a seeder's) is
+kept. The Resource writes every `date` field as a bare `Y-m-d` day
+(`?->toDateString()`), so it never JSON-encodes as an instant; related objects
+keep Laravel's own serialisation (docs/WIRE.md section 5.3). The extension
 `extends {R}Base` and is where accessors, scopes and project traits live.
 
 ### 6.3 Frontend, shared by every target
@@ -320,7 +397,13 @@ The model base carries `$table`, `$fillable`, `$hidden`, `$appends`, `$casts`,
 The TS module exports `fields` (metadata), `createSchema`, `updateSchema`
 (`createSchema.partial()`), `Create`, `Update`, `Shape`, `DayString`,
 `InstantString`, `endpoint` (`/api/{table-kebab}`), `queryKey` and `labelKey`.
-Under a closed write policy the write schemas and types are omitted.
+Under a closed write policy the write schemas and types are omitted. With a
+`routeKey` it also exports `routeKey`, the key is `readonly` in `Shape`, and
+`updateSchema` omits it (`createSchema.omit({ key: true }).partial()`); an
+issued reference is absent from `createSchema` and adds `displayReference()`.
+The URPC client's `get`, `update` and `remove` then take the key value
+(`Shape[routeKey]`) and build the member URL from it, URL-encoded. Without a
+`routeKey` all of this output is byte-identical to before.
 
 ### 6.4 Frontend target `react` (default)
 

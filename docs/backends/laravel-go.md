@@ -268,6 +268,34 @@ Without `routes.middleware` the block is unwrapped and udo gen warns, as the
 PHP adapter does. A route already registered outside the block is left where
 it is.
 
+## Route keys and issued references
+
+With `routeKey` (SPEC section 3.7, docs/WIRE.md sections 2.3 and 8.6) the
+generated model declares `RouteKeyName()`, so `urls.Route` builds member
+URLs from the key, and `udoFind` and `udoShow` look the row up by
+`r.PathValue(param)` on that column through `udoQuery`, so a numeric id, or
+a key outside the tenant, owner or soft-delete scope, answers 404. The
+update form has no field for the key, and a `unique` rule on update ignores
+the row by its key (`.WhereGroup(... q.Where(key, "<>", key))`) instead of
+`.Ignore(id)`.
+
+An issued reference (`format: "reference"`) is absent from both forms.
+`udoStore` fills the row, then inserts it inside
+`db.TransactionWithAttempts(r, 5, ...)`, calling the generated
+`udoIssueReference(ctx[, tenant])` first:
+
+- tenant-scoped: `select {codeColumn} from {tenant table} where {key} = ?
+  for update` locks the tenant's row and reads its code (project config
+  `tenant.codeColumn`, default `code`; `udogen/hooks` is not involved, so an
+  existing `hooks.go` needs no change); then `select max(...)` over the
+  tenant's rows, soft-deleted ones included;
+- otherwise: `lock table ... in share row exclusive mode` on PostgreSQL, or
+  `select max(...) ... for update` on MySQL and MariaDB, over the whole table.
+
+The year is `date.Now(ctx)`'s, so a test's frozen clock applies. The live
+suite replays the route-key exchanges and fires 8 parallel stores at a served
+app for one tenant and for the table-locked resource, on both databases.
+
 ## `udo migrate` on Go
 
 Laravel Go migrations are forward-only functions registered in

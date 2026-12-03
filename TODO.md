@@ -53,10 +53,15 @@ Master task list. Near-term goal: open-source the repo on GitHub.
       `docs/authoring/rudo.md`.
 - [ ] Live-verify the Go and Rust backends on MySQL proper (only MariaDB was
       available); the MySQL rules are handled in code but not exercised.
-- [ ] Make the `laravel` adapter emit a `date` field as a bare `YYYY-MM-DD`
-      (`docs/WIRE.md` section 6.2). Its transformer passes the `date`-cast
-      Carbon through, which JSON-encodes as an instant, so it is the one
-      backend that misses the wire contract on dates today.
+- [x] Make the `laravel` adapter emit a `date` field as a bare `YYYY-MM-DD`
+      (`docs/WIRE.md` section 6.2): its Resource formats each `date` field
+      with `?->toDateString()`. Verified through the Resource on Laravel
+      13.35 against PostgreSQL and MariaDB.
+- [x] Public route keys (`routeKey`) and issued references
+      (`format: "reference"`) on all three backends, the TS module, URPC and
+      autoform (docs/SPEC.md section 3.7, docs/WIRE.md 2.3 and 8.6).
+- [ ] Route-key polish in the React list page (`resource-page-runtime`,
+      scaffold-once): show the route key instead of `id` in its first column.
 
 ## Generator / CLI
 

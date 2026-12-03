@@ -1,7 +1,7 @@
 {
   // The non-tenant route-key wire fixture: references are issued with a
   // fixed prefix, numbered across the whole table under a table lock.
-  "$schema": "../../../schema/udo-v1.schema.json",
+  "$schema": "../../../../schema/udo-v1.schema.json",
   "udoVersion": 1,
   "resource": "Invoice",
   "routeKey": "number",

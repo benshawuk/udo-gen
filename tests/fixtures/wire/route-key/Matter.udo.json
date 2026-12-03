@@ -3,7 +3,7 @@
   // tenant-scoped, soft-deleting resource addressed by an issued reference,
   // never by its id. Store issues {tenant code}-{year}-{NNNN}, the number
   // max+1 over the tenant's rows, soft-deleted ones included.
-  "$schema": "../../../schema/udo-v1.schema.json",
+  "$schema": "../../../../schema/udo-v1.schema.json",
   "udoVersion": 1,
   "resource": "Matter",
   "softDeletes": true,

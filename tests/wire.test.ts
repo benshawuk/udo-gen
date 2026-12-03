@@ -160,7 +160,7 @@ describe('wire fixtures', () => {
 
 describe('route-key wire fixtures', () => {
   const load = (name: string) => {
-    const result = parseUdoFile(join(dir, name));
+    const result = parseUdoFile(join(dir, 'route-key', name));
     if (!result.ok) throw new Error(result.errors.join('; '));
     return result.document;
   };

@@ -855,3 +855,66 @@ func boolOf(value any) (bool, bool) {
 
 	return false, false
 }
+
+// Date is Laravel's date rule as the contract needs it (docs/WIRE.md 8.1):
+// a string holding YYYY-MM-DD, a date and time with a space or a T, or an
+// RFC 3339 instant, whose day exists ("2026-02-30" fails).
+var Date validation.Rule = dateRule{}
+
+type dateRule struct{}
+
+func (dateRule) Validate(_ context.Context, f validation.Field) error {
+	if _, ok := instantOf(f.Value); ok {
+		return nil
+	}
+
+	return &validation.Failure{Rule: "date"}
+}
+
+var instantLayouts = []string{
+	time.RFC3339Nano,
+	"2006-01-02T15:04:05.999999999",
+	"2006-01-02 15:04:05.999999999",
+	time.DateOnly,
+}
+
+// instantOf reads a value the Date rule passes, in UTC; a time with no
+// offset is taken as UTC, the application's timezone.
+func instantOf(value any) (time.Time, bool) {
+	text, ok := value.(string)
+	if !ok {
+		return time.Time{}, false
+	}
+	for _, layout := range instantLayouts {
+		if t, err := time.Parse(layout, text); err == nil {
+			return t.UTC(), true
+		}
+	}
+
+	return time.Time{}, false
+}
+
+// ParseInstant reads a moment the Date rule passed, in UTC.
+func ParseInstant(value any) time.Time {
+	t, _ := instantOf(value)
+
+	return t
+}
+
+// ParseDay reads a calendar date the Date rule passed: the day it names.
+func ParseDay(value any) date.Date {
+	if text, ok := value.(string); ok && len(text) >= 10 {
+		if d, err := date.Parse(text[:10]); err == nil {
+			return d
+		}
+	}
+
+	return date.Of(ParseInstant(value))
+}
+
+// Text reads a string a rule passed.
+func Text(value any) string {
+	text, _ := value.(string)
+
+	return text
+}

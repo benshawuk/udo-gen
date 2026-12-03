@@ -277,6 +277,7 @@ function fieldRules(f: GoField, r: GoResource, update: boolean): RuleSet {
   if (field.type === 'time') add('date_format', 'rule.DateFormat("15:04:05").Message("The :attribute field must match the format H:i:s.")');
   if (field.type === 'json') add('array', 'udogen.Array');
   if (field.type === 'boolean') add('boolean', 'udogen.Boolean');
+  if (['date', 'dateTime', 'timestamp'].includes(field.type)) add('date', 'udogen.Date');
 
   switch (field.format) {
     case 'email':

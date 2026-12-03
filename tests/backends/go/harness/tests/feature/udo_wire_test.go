@@ -377,6 +377,20 @@ func TestWireChecklist(t *testing.T) {
 		}
 	})
 
+	t.Run("WIRE-21 the date rule takes a day or an instant, and a number fails its type rule", func(t *testing.T) {
+		seed(t, client.Context(), s)
+		status, body := send(t, client, s, "POST", "/api/projects", []byte(`{"name":"Dates","code":"a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d","budget":1,"starts_on":"2026-05-01T22:30:00Z","kickoff_at":"2026-05-02"}`))
+		data, _ := decode(t, body)["data"].(map[string]any)
+		if status != 201 || data["starts_on"] != "2026-05-01" || data["kickoff_at"] != "2026-05-02T00:00:00.000000Z" {
+			t.Fatalf("%d %s", status, body)
+		}
+		status, body = send(t, client, s, "POST", "/api/projects", []byte(`{"name":"Numbers","code":5,"budget":"x","starts_on":20260501,"daily_standup":915,"active":"true"}`))
+		want := `{"message":"The code field must be a valid UUID. (and 4 more errors)","errors":{"code":["The code field must be a valid UUID."],"budget":["The budget field must be a number."],"active":["The active field must be true or false."],"starts_on":["The starts on field must be a valid date."],"daily_standup":["The daily standup field must match the format H:i:s."]}}`
+		if status != 422 || sameJSON([]byte(want), []byte(body)) != nil {
+			t.Fatalf("%d %s", status, body)
+		}
+	})
+
 	t.Run("WIRE-19 a destroyed row then reads as missing", func(t *testing.T) {
 		seed(t, client.Context(), s)
 		if status, _ := send(t, client, s, "DELETE", "/api/projects/2", nil); status != 200 {

@@ -79,7 +79,9 @@ export function goType(field: UdoField): GoType {
   }
   switch (t) {
     case 'uuid':
-      return { ...text, typeRule: 'uuid' };
+      // Laravel's uuid rule is the type rule, so a number fails it as "must
+      // be a valid UUID", not as a string: the input stays untyped.
+      return { ...text, form: 'any', typeRule: 'uuid', toModel: (e) => `udogen.Text(${e})` };
     case 'binary':
       return {
         model: '[]byte',
@@ -131,10 +133,11 @@ export function goType(field: UdoField): GoType {
         encodePtr: runtime('DayPtr'),
         encodeArray: runtime('DayInstant'),
         encodeArrayPtr: runtime('DayInstantPtr'),
-        form: 'date.Date',
-        formImport: 'go.laravel.com/date',
+        // Untyped input, checked by udogen.Date: Laravel's date rule takes a
+        // day, a date and time or an instant, and fails a number as a date.
+        form: 'any',
         typeRule: 'date',
-        toModel: same,
+        toModel: (e) => `udogen.ParseDay(${e})`,
       };
     case 'dateTime':
     case 'timestamp':
@@ -143,20 +146,19 @@ export function goType(field: UdoField): GoType {
         modelImport: 'time',
         encode: runtime('Instant'),
         encodePtr: runtime('InstantPtr'),
-        form: 'time.Time',
-        formImport: 'time',
+        form: 'any',
         typeRule: 'date',
-        toModel: (e) => `${e}.UTC()`,
+        toModel: (e) => `udogen.ParseInstant(${e})`,
       };
     case 'time':
       return {
         model: 'udogen.TimeOfDay',
         encode: runtime('Clock'),
         encodePtr: runtime('ClockPtr'),
-        form: 'string',
+        form: 'any',
         typeRule: 'date_format',
         typeRuleReplace: ['format', 'H:i:s'],
-        toModel: (e) => `udogen.TimeOfDay(*${e})`,
+        toModel: (e) => `udogen.TimeOfDay(udogen.Text(${e}))`,
       };
     case 'json':
       return {

@@ -64,6 +64,7 @@ describe.skipIf(!LIVE)('laravel (PHP) route keys live (UDO_LIVE_PHP=1)', () => {
     for (const name of ['Matter', 'Invoice']) {
       run('npx', ['tsx', 'src/cli.ts', 'gen', `tests/fixtures/wire/route-key/${name}.udo.json`, '-o', app, '--no-react-page']);
     }
+    run('npx', ['tsx', 'src/cli.ts', 'gen', join(here, 'fixtures/Hearing.udo.json'), '-o', app, '--no-react-page']);
     run('createdb', ['-h', '127.0.0.1', pg]);
     run('mariadb', ['-h127.0.0.1', '-uudo_verify', '-e', `create database ${my}`], mariaEnv());
   }, 120_000);
@@ -81,6 +82,27 @@ describe.skipIf(!LIVE)('laravel (PHP) route keys live (UDO_LIVE_PHP=1)', () => {
       const issued = await parallel(driver, database, 8);
       expect(new Set(issued).size).toBe(8);
       expect(verify(driver, database, 'check', '8')).toMatch(/PASS.*\n.*PASS/);
+    }, 120_000);
+
+    it(`issues the next number inside a transaction that has already read, and after a lock wait, on ${label}`, () => {
+      verify(driver, database, 'setup');
+      const out = verify(driver, database, 'stale');
+      expect(out).not.toMatch(/FAIL/);
+      expect(out.match(/PASS/g)?.length).toBe(7);
+    }, 120_000);
+
+    it(`retries a deadlocked insert as an insert, and leaves a failed save unsaved, on ${label}`, () => {
+      verify(driver, database, 'setup');
+      const out = verify(driver, database, 'retry');
+      expect(out).not.toMatch(/FAIL/);
+      expect(out.match(/PASS/g)?.length).toBe(6);
+    }, 120_000);
+
+    it(`writes every date as a bare day in a non-UTC timezone, cast or not, related or not, on ${label}`, () => {
+      verify(driver, database, 'setup');
+      const out = verify(driver, database, 'days');
+      expect(out).not.toMatch(/FAIL/);
+      expect(out.match(/PASS/g)?.length).toBe(11);
     }, 120_000);
   }
 });

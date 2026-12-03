@@ -93,7 +93,7 @@ function baseZodExpression(field: UdoField): string {
   }
 
   if (field.type === 'decimal' || field.type === 'float' || field.type === 'double') {
-    // Decimals serialized as strings to preserve precision; numerics as numbers
+    // Decimals serialised as strings to preserve precision; numerics as numbers
     if (field.type === 'decimal') {
       return "z.string().regex(/^-?\\d+(\\.\\d+)?$/, 'Must be a decimal')";
     }

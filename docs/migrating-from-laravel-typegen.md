@@ -75,6 +75,13 @@ that already imports `@/udo/Project` keeps compiling.
    Leave each mode by removing the key and fixing what then fails; the type
    names never change, so nothing else has to move.
 
+   One assumption to check before switching: `created_at` and `updated_at`
+   are typed `InstantString`, never `null`, because the model stamps both on
+   every write. A row written outside the app (raw SQL, `DB::table()->insert()`,
+   an old import) may hold a null timestamp, which the API then sends as
+   `null` and the read schema rejects. Find such rows
+   (`whereNull('created_at')`) and backfill them before relying on the types.
+
 6. **Replace the typegen's check with `udo check`** in the app's scripts and
    CI. It regenerates everything in memory, writes nothing, and exits 1 with a
    diff when any regenerated file (frontend or backend) is stale, or when a

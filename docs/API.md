@@ -91,7 +91,7 @@ type WritesPolicy = 'open' | 'readonly' | 'custom';
 | `onDelete` | `'cascade' \| 'restrict' \| 'set null' \| 'no action'` | no | FK onDelete behavior. Only applies to foreignId. |
 | `displayField` | `string` | no | For foreignId: the related row's field shown in pickers and option labels. e.g. 'name'. |
 | `label` | `string` | no | Translation key override. If omitted, convention is '{resource}.fields.{field_name}'. |
-| `hidden` | `boolean` | no | Exclude from API serialization (Laravel $hidden) + the read Shape. Still writable. |
+| `hidden` | `boolean` | no | Exclude from API serialisation (Laravel $hidden) + the read Shape. Still writable. |
 | `cast` | `string` | no | Override the inferred Eloquent cast, e.g. 'hashed', 'encrypted', 'encrypted:array'. |
 | `belongsTo` | `string \| false` | no | foreignId only. The name of the belongsTo relation this key implies, for a key whose name does not give it (`created_by` -> 'creator'), or false for no relation at all. Default: the field name without `_id`, in camelCase; a foreignId not ending in `_id` implies none. |
 | `inResource` | `boolean` | no | false: the API resource leaves this column out, though it still appears where the row is serialised whole (a loaded relation, WIRE 5.3). Unlike `hidden`, it is not in Laravel's $hidden. Default true. |
@@ -252,6 +252,6 @@ One `appends` entry. Existing documents ({type, nullable}) stay valid.
 | `nav` | `UdoNav` | no | Optional sidebar entry. If omitted, the resource isn't auto-added to nav. |
 | `fields` | `Record<string, UdoField>` | yes | Map of field name (snake_case) to field declaration. |
 | `relationships` | `Record<string, UdoRelationship>` | no | Non-belongsTo relationships. belongsTo is inferred from foreignId fields. |
-| `appends` | `Record<string, UdoAppend>` | no | Computed accessor attributes appended to serialization (Laravel $appends). Accessor bodies live in the model extension; the declared read-only type flows to the API Resource and the frontend Shape. |
+| `appends` | `Record<string, UdoAppend>` | no | Computed accessor attributes appended to serialisation (Laravel $appends). Accessor bodies live in the model extension; the declared read-only type flows to the API Resource and the frontend Shape. |
 | `resourceFields` | `Record<string, UdoValue>` | no | Values the API resource adds that are neither columns nor accessors, in the order it sends them (after the appends). Each backend's generated resource gets them from a hook the developer writes. Not in the related form. |
 | `views` | `{ form?: UdoFormView; table?: UdoTableView; card?: UdoCardView; }` | no | Optional UI structure for form/table/card views. All optional with sensible defaults. |

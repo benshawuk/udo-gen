@@ -27,7 +27,7 @@ the recommended default unless Ben has ruled otherwise.
 | 08 | `udo gen <dir>` in foreign-key order | "went well" workaround | specced, needs ruling R8.1 | [08-batch-gen.md](08-batch-gen.md) |
 | 09 | Frontend defaults in `udo/config.json` | friction 6 (residual) | specced | [09-frontend-config-defaults.md](09-frontend-config-defaults.md) |
 | 10 | `created_at`/`updated_at` typed `InstantString` | friction 4 (residual) | absorbed by model-types; done in its chunk 1 | [10-timestamp-shape-types.md](10-timestamp-shape-types.md) |
-| - | Model types: relations, related form, resource fields, type-only descriptions, `udo check` | (Ben) | chunk 1 built (schema, authoring, TS generator, `udo check`, golden, contract helper) on the recommended defaults of R-MT.1 to R-MT.6; chunks 2 to 5 (per-backend resources and live contracts, acceptance) to come | [model-types.md](model-types.md) |
+| - | Model types: relations, related form, resource fields, type-only descriptions, `udo check` | (Ben) | built: all five chunks (schema, authoring, TS generator, `udo check`, golden; PHP, Go and Rust resources with live contracts; acceptance) on the recommended defaults of R-MT.1 to R-MT.6; pivot columns beyond the two keys are a follow-up | [model-types.md](model-types.md) |
 
 ## Already fixed (no spec)
 

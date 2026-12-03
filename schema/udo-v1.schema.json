@@ -196,7 +196,7 @@
     },
     "appends": {
       "type": "object",
-      "description": "Computed accessor attributes appended to serialization (Laravel $appends). The accessor bodies live in the model extension (App\\Models\\{Resource}); declare their read-only type here so it flows to the API Resource and the frontend Shape.",
+      "description": "Computed accessor attributes appended to serialisation (Laravel $appends). The accessor bodies live in the model extension (App\\Models\\{Resource}); declare their read-only type here so it flows to the API Resource and the frontend Shape.",
       "patternProperties": {
         "^[a-z][a-z0-9_]*$": {
           "type": "object",
@@ -327,7 +327,7 @@
         "hidden": {
           "type": "boolean",
           "default": false,
-          "description": "Exclude this attribute from API serialization (Laravel $hidden). Dropped from the generated read Shape, but still writable on create/update (e.g. password)."
+          "description": "Exclude this attribute from API serialisation (Laravel $hidden). Dropped from the generated read Shape, but still writable on create/update (e.g. password)."
         },
         "cast": {
           "type": "string",

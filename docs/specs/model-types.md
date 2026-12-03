@@ -1,6 +1,10 @@
 # Model types: udo-gen as the single source of frontend model types
 
-Status: chunk 1 built on the recommended defaults of R-MT.1 to R-MT.6; chunks 2 to 5 to come.
+Status: built. All five chunks (schema, authoring, TS generator, `udo check`
+and golden; the PHP, Go and Rust resources with their live contracts; and
+acceptance in a consuming app) are done on the recommended defaults of
+R-MT.1 to R-MT.6. Pivot columns beyond the two keys (with a pivot migration)
+are a follow-up, with spec 01.
 Written against `main` at `3a8ce75`. Absorbs spec 10 (timestamps as
 `InstantString`).
 
@@ -155,6 +159,13 @@ For a full UDO `R`:
 
 A type-only description has the same four types, with `Shape` describing
 what the app's own resource sends.
+
+`created_at` and `updated_at` are typed non-null (`InstantString`) although
+the columns are nullable on every backend: they assume every row is written
+through the model, which stamps both. A row inserted outside the app (raw
+SQL, `DB::table()->insert()`, an import) with a null timestamp is sent with
+`null`, which the type does not admit and the read schema rejects at run
+time. Seed such rows with their timestamps, or backfill them.
 
 ### 4.2 Relation value types
 
@@ -344,7 +355,20 @@ export interface UdoAppend {
 3. A resource named `Index`, `Urpc`, `WireTypes` or `ModelTypes` would share
    a file with a manifest on a case-insensitive disk: rejected. A resource
    named `{Other}Related` or `{Other}Relations` would collide in the combined
-   file: `udo check` reports it (it alone sees every name).
+   file: `udo check` reports it (it alone sees every name). A resource named
+   after a shared export of the combined file (`Loaded`, `DayString`,
+   `InstantString`, `NullAsOptional`) is rejected too.
+4. A relation key (implied or declared, after camelCasing) may not name a
+   public method of Eloquent's `Model` (`query`, `delete`, `save`, `fresh`,
+   `refresh`, `update`, `push`, `touch`, `load`, `getKey` and the rest of
+   `RESERVED_RELATION_NAMES`, compared case-insensitively): the relation
+   method would override it in the model base.
+5. The `routeKey` field must be sent by the resource: neither `hidden` nor
+   `inResource: false`.
+6. A `hashed` field must be `hidden`: the related form (`toArray()`) sends
+   every column that is not, so `inResource: false` would still leak the
+   hash. A visible `encrypted` field is allowed (a client may need the
+   plaintext) but `udo gen` and `udo validate` warn about it.
 
 ### 5.4 `resourceFields`
 

@@ -259,7 +259,13 @@ Details:
   (`"7"`).
 - A field's `cast` override (`hashed`, `encrypted`, ...) changes the stored
   value, not the wire type: a hashed value is read back as the hash string.
-  Such fields are normally `hidden`.
+  A `hashed` field must be `hidden` (validation refuses one that is not), and
+  a visible `encrypted` one draws a warning: only `hidden` keeps a value out
+  of the related form as well as the resource.
+- An appended value is encoded by its declared type exactly as a column of
+  that type is, in the resource and in the related form alike: a `date`
+  append as a bare day, an instant in UTC, a `decimal` append as text at two
+  places (its default scale), an enum as its value.
 - Strings: Laravel's `json_encode` escapes `/` as `\/` and non-ASCII
   characters as `\uXXXX`. The contract is about JSON values, not bytes; a
   backend may write them unescaped.
@@ -292,6 +298,11 @@ not a date cast keeps it, and the Resource passes a non-date value through.
 
 The `datetime` cast and the explicit `?->toISOString()` on the timestamps
 produce the same format.
+
+The generated frontend types `created_at` and `updated_at` as non-null
+instants: rows are assumed to be written through the model, which stamps
+both. A backend still sends `null` for a row written elsewhere with a null
+timestamp; the read schema rejects it (docs/specs/model-types.md section 4.1).
 
 ### 6.4 `json`
 

@@ -47,24 +47,41 @@ export function attribute(indent: string, name: string, args: string[]): string[
 }
 
 /**
- * A call statement `prefix(args)suffix` at `indent`. On one line when the arguments fit
- * `fn_call_width` and the line fits `max_width`; else one argument per line with a trailing comma.
+ * A call statement `prefix(args)suffix` at `indent`, as rustfmt lays it out:
+ * - on one line when it fits `max_width` and the arguments fit `fn_call_width` (a single
+ *   argument may be wider: rustfmt lets the last argument overflow);
+ * - else, when the arguments fit `fn_call_width`, all of them on one line of their own;
+ * - else one argument per line, each with a trailing comma.
  */
 export function call(indent: string, prefix: string, args: string[], suffix: string): string[] {
   const inline = args.join(', ');
   const line = `${indent}${prefix}(${inline})${suffix}`;
-  if (inline.length <= CALL_WIDTH && line.length <= MAX_WIDTH) return [line];
+  // Only a call, a method chain or a closure overflows; a literal does not.
+  const overflows = args.length === 1 && /[)}\]]$/.test(args[0]!);
+  if (line.length <= MAX_WIDTH && (inline.length <= CALL_WIDTH || overflows)) return [line];
+  if (inline.length <= CALL_WIDTH) return [`${indent}${prefix}(`, `${indent}    ${inline},`, `${indent})${suffix}`];
   return [`${indent}${prefix}(`, ...args.map((a) => `${indent}    ${a},`), `${indent})${suffix}`];
 }
 
 /**
- * A method chain statement `root.a().b();` at `indent`. On one line when it fits `chain_width`
- * and `max_width`; else rustfmt puts each call on its own line, keeping the first call beside a
- * root no wider than the indent unit (4).
+ * `lhs = rhs;` (or `let lhs = rhs;`) at `indent`, for a `rhs` that is one short chain or call:
+ * on one line when it fits, else rustfmt moves `rhs` to the next line, one indent deeper.
+ */
+export function assign(indent: string, lhs: string, rhs: string): string[] {
+  const line = `${indent}${lhs} = ${rhs};`;
+  if (line.length <= MAX_WIDTH) return [line];
+  return [`${indent}${lhs} =`, `${indent}    ${rhs};`];
+}
+
+/**
+ * A method chain statement `root.a().b();` at `indent`. On one line when it fits `max_width`
+ * and, with more than one call, `chain_width`; else rustfmt puts each call on its own line,
+ * keeping the first call beside a root no wider than the indent unit (4).
  */
 export function chain(indent: string, root: string, calls: string[], terminator = ';'): string[] {
   const inline = `${root}${calls.map((c) => `.${c}`).join('')}`;
-  if (inline.length <= CALL_WIDTH && indent.length + inline.length + terminator.length <= MAX_WIDTH) {
+  const fits = indent.length + inline.length + terminator.length <= MAX_WIDTH;
+  if (fits && (calls.length === 1 || inline.length <= CALL_WIDTH)) {
     return [`${indent}${inline}${terminator}`];
   }
   const rest = [...calls];
@@ -88,14 +105,31 @@ export function useBlock(paths: Iterable<string>): string[] {
     if (!byModule.has(module)) byModule.set(module, new Set());
     byModule.get(module)!.add(name);
   }
-  const lines = [...byModule.entries()].map(([module, names]) => {
+  const entries = [...byModule.entries()].map(([module, names]) => {
     const sorted = [...names].sort(compareNames);
-    return sorted.length === 1 ? `use ${module}::${sorted[0]};` : `use ${module}::{${sorted.join(', ')}};`;
+    return { module, names: sorted, line: sorted.length === 1 ? `use ${module}::${sorted[0]};` : `use ${module}::{${sorted.join(', ')}};` };
   });
-  const local = (l: string) => /^use (crate|super|self)::/.test(l);
-  const external = lines.filter((l) => !local(l)).sort(compareUse);
-  const internal = lines.filter(local).sort(compareUse);
+  const local = (e: { line: string }) => /^use (crate|super|self)::/.test(e.line);
+  const byLine = (a: { line: string }, b: { line: string }) => compareUse(a.line, b.line);
+  const lay = (e: (typeof entries)[number]) => (e.line.length <= MAX_WIDTH || e.names.length === 1 ? [e.line] : wrapUse(e.module, e.names));
+  const external = entries.filter((e) => !local(e)).sort(byLine).flatMap(lay);
+  const internal = entries.filter(local).sort(byLine).flatMap(lay);
   return [...external, ...(external.length > 0 && internal.length > 0 ? [''] : []), ...internal];
+}
+
+/** A `use` list too long for one line, as rustfmt packs it: as many names a line as fit. */
+function wrapUse(module: string, names: string[]): string[] {
+  const lines: string[] = [];
+  let line = '   ';
+  for (const name of names) {
+    if (line !== '   ' && line.length + 1 + name.length + 1 > MAX_WIDTH) {
+      lines.push(line);
+      line = '   ';
+    }
+    line = `${line} ${name},`;
+  }
+  lines.push(line);
+  return [`use ${module}::{`, ...lines, '};'];
 }
 
 function compareNames(a: string, b: string): number {
@@ -136,4 +170,44 @@ export function constraintName(full: string, max = 63): string {
 /** The framework's default index name: `{table}_{columns}_{suffix}`. */
 export function indexName(table: string, columns: string[], suffix: string): string {
   return `${table}_${columns.join('_')}_${suffix}`.toLowerCase().replace(/[-.]/g, '_');
+}
+
+/**
+ * `let name = |params| body;` at `indent`, `body` being `root.call(..)`. On one line when it
+ * fits; else rustfmt moves the body into a block, breaking it before `.call` if it is still too
+ * long.
+ */
+export function letClosure(indent: string, name: string, params: string, root: string, callText: string): string[] {
+  const body = `${root}.${callText}`;
+  const line = `${indent}let ${name} = |${params}| ${body};`;
+  if (line.length <= MAX_WIDTH) return [line];
+  const inner = `${indent}    ${body}`;
+  return [
+    `${indent}let ${name} = |${params}| {`,
+    ...(inner.length <= MAX_WIDTH ? [inner] : [`${indent}    ${root}`, `${indent}        .${callText}`]),
+    `${indent}};`,
+  ];
+}
+
+/**
+ * `let name = root.a().b;` at `indent`: on one line when it fits `chain_width` and `max_width`,
+ * else one call a line under the `let`, as rustfmt breaks a long chain.
+ */
+export function letChain(indent: string, name: string, root: string, calls: string[]): string[] {
+  const inline = `${root}${calls.map((c) => `.${c}`).join('')}`;
+  const line = `${indent}let ${name} = ${inline};`;
+  if (inline.length <= CALL_WIDTH && line.length <= MAX_WIDTH) return [line];
+  return [`${indent}let ${name} = ${root}`, ...calls.map((c, i) => `${indent}    .${c}${i === calls.length - 1 ? ';' : ''}`)];
+}
+
+/**
+ * `lhs = root.callText;` at `indent` (one call on a short root, e.g. `query.filter(..)`): on one
+ * line when it fits; else on the next line when it fits there; else rustfmt breaks the chain
+ * before the call.
+ */
+export function assignCall(indent: string, lhs: string, root: string, callText: string): string[] {
+  const rhs = `${root}.${callText}`;
+  if (`${indent}${lhs} = ${rhs};`.length <= MAX_WIDTH) return [`${indent}${lhs} = ${rhs};`];
+  if (`${indent}    ${rhs};`.length <= MAX_WIDTH) return [`${indent}${lhs} =`, `${indent}    ${rhs};`];
+  return [`${indent}${lhs} = ${root}`, `${indent}    .${callText};`];
 }

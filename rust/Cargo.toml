@@ -1,0 +1,14 @@
+[package]
+name = "rudo"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+description = "RUDO: author udo-gen UDO documents in Rust. Zero dependencies."
+license = "MIT"
+publish = false
+
+[dependencies]
+
+# Its own workspace root: installed under an app's node_modules, cargo would
+# otherwise search upward and trip over the app's Cargo.toml.
+[workspace]

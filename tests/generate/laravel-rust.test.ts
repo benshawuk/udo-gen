@@ -981,7 +981,7 @@ describe('laravel-rust: model types (resource fields, inResource, related form, 
     expect(model).toContain('impl From<Project> for RelatedForm {');
     expect(keysOf(model, '        ')).toEqual([
       'id', 'reference', 'company_id', 'owner_id', 'reviewed_by', 'name', 'status', 'starts_on', 'due_at', 'budget',
-      'settings', 'internal_note', 'created_at', 'updated_at', 'deleted_at', 'display_name',
+      'settings', 'internal_note', 'created_at', 'updated_at', 'deleted_at', 'display_name', 'renews_on', 'estimate',
     ]);
     expect(model).toContain('data.insert("display_name".into(), json!(record.display_name()));');
   });
@@ -991,7 +991,7 @@ describe('laravel-rust: model types (resource fields, inResource, related form, 
     expectTidy(resource);
     expect(keysOf(resource.slice(resource.indexOf('pub async fn resource')), '\\s+')).toEqual([
       'id', 'reference', 'company_id', 'owner_id', 'reviewed_by', 'name', 'status', 'starts_on', 'due_at', 'budget',
-      'settings', 'display_name', 'can_edit', 'next_review_on', 'watchers', 'created_at', 'updated_at',
+      'settings', 'display_name', 'renews_on', 'estimate', 'can_edit', 'next_review_on', 'watchers', 'created_at', 'updated_at',
       'company', 'owner', 'reviewer', 'tags',
     ]);
     expect(resource).not.toMatch(/internal_note|access_token|deleted_at/);

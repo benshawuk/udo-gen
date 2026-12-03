@@ -20,7 +20,11 @@
     "access_token": { "type": "string", "length": 64, "hidden": true },
     "internal_note": { "type": "text", "nullable": true, "inResource": false }
   },
-  "appends": { "display_name": { "type": "string" } },
+  "appends": {
+    "display_name": { "type": "string" },
+    "renews_on": { "type": "date" },
+    "estimate": { "type": "decimal", "nullable": true }
+  },
   "resourceFields": {
     "can_edit": { "type": "boolean" },
     "next_review_on": { "type": "date", "nullable": true },

@@ -24,6 +24,8 @@ func Project(r *gudo.Resource) {
 	t.Text("internal_note").Nullable().NotInResource()
 
 	r.Append("display_name", gudo.TypeString)
+	r.Append("renews_on", gudo.TypeDate)
+	r.Append("estimate", gudo.TypeDecimal).Nullable()
 
 	r.ResourceField("can_edit", gudo.TypeBoolean)
 	r.ResourceField("next_review_on", gudo.TypeDate).Nullable()

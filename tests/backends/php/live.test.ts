@@ -166,7 +166,7 @@ describe.skipIf(!LIVE)('laravel (PHP) model-types contract live (UDO_LIVE_PHP=1)
     expect(`${unfinished.stdout}${unfinished.stderr}`).toMatch(/abstract method/);
     const out = mtVerify('pgsql', mtPg, 'encoders');
     expect(out).not.toMatch(/FAIL/);
-    expect(out.match(/PASS/g)?.length).toBe(4);
+    expect(out.match(/PASS/g)?.length).toBe(8);
   }, 60_000);
 
   for (const [label, driver, database] of [
@@ -197,10 +197,10 @@ describe.skipIf(!LIVE)('laravel (PHP) model-types contract live (UDO_LIVE_PHP=1)
         'model GET /api/projects row 0',
         'model POST /api/projects',
         'model GET /api/companies/acme',
-        'model GET /api/users/1 (hand-written)',
-        'related User 1 toArray()',
-        'model GET /api/users/2 (hand-written)',
-        'related User 2 toArray()',
+        'model GET /api/me as Ada Example (hand-written)',
+        'related User Ada Example toArray()',
+        'model GET /api/me as Grace Example (hand-written)',
+        'related User Grace Example toArray()',
         expect.stringMatching(/^related Project prj-\d{4}-0001 toArray\(\)$/),
         expect.stringMatching(/ \.company$/),
         expect.stringMatching(/ \.owner$/),
@@ -215,6 +215,12 @@ describe.skipIf(!LIVE)('laravel (PHP) model-types contract live (UDO_LIVE_PHP=1)
         due_at: null,
         starts_on: '2026-03-01',
         budget: '1200.50',
+        // An empty object at depth reads back as PHP's json_decode gives it (WIRE 6.4).
+        settings: { layers: { empty: [] }, zoom: 3 },
+        // Appends encoded as the UDO types them, whatever the accessor returned.
+        display_name: expect.stringMatching(/^Bridge survey \(PRJ-\d{4}-0001\)$/),
+        renews_on: '2027-03-01',
+        estimate: '1500.63',
         can_edit: true,
         next_review_on: '2026-04-01',
         watchers: [
@@ -230,8 +236,16 @@ describe.skipIf(!LIVE)('laravel (PHP) model-types contract live (UDO_LIVE_PHP=1)
       ]);
       expect(show.owner).not.toHaveProperty('is_admin');
       expect(bodies[1]!.json).toMatchObject({ can_edit: false });
+      expect(bodies[2]!.json).toMatchObject({ renews_on: '2027-04-15', estimate: null });
       const related = company.projects[0] as Record<string, unknown>;
-      expect(related).toMatchObject({ internal_note: 'Only the server reads this.', deleted_at: null });
+      expect(related).toMatchObject({
+        internal_note: 'Only the server reads this.',
+        deleted_at: null,
+        renews_on: '2027-03-01',
+        estimate: '1500.63',
+        settings: { layers: { empty: [] }, zoom: 3 },
+      });
+      expect(bodies[8]!.json).toMatchObject({ renews_on: '2027-03-01', estimate: '1500.63' });
       expect(related).not.toHaveProperty('can_edit');
 
       const report = checkBodies(bodies, frontendDir, docs);
@@ -245,6 +259,8 @@ describe.skipIf(!LIVE)('laravel (PHP) model-types contract live (UDO_LIVE_PHP=1)
         { ...bodies[0]!, label: 'wrong: owner with a resource field', json: { ...show, owner: { ...(show.owner as object), is_admin: true } } },
         { ...bodies[0]!, label: 'wrong: internal_note in the resource', json: { ...show, internal_note: 'x' } },
         { ...bodies[0]!, label: 'wrong: a day as an instant', json: { ...show, next_review_on: '2026-03-31T13:00:00.000000Z' } },
+        { ...bodies[0]!, label: 'wrong: a date append as an instant', json: { ...show, renews_on: '2027-02-28T13:00:00.000000Z' } },
+        { ...bodies[0]!, label: 'wrong: a decimal append as a number', json: { ...show, estimate: 1500.63 } },
       ];
       const failed = checkBodies(wrong, frontendDir, docs).problems;
       for (const body of wrong) {

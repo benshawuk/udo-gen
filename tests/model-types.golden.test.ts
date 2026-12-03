@@ -158,7 +158,7 @@ const user = {
 export const p = {
   id: 1, reference: 'prj-2026-0001', company_id: 2, owner_id: 1, reviewed_by: null, name: 'Bridge',
   status: 'live', starts_on: '2026-03-01', due_at: null, budget: '1200.50', settings: { a: {} },
-  display_name: 'Bridge', can_edit: true, next_review_on: null,
+  display_name: 'Bridge', renews_on: '2027-03-01', estimate: '1500.63', can_edit: true, next_review_on: null,
   watchers: [{ id: 1, name: 'Ada', since_on: '2026-02-01' }],
   created_at: '2026-01-02T03:04:05.000000Z', updated_at: '2026-01-02T03:04:05.000000Z',
   owner: user, reviewer: null,
@@ -186,6 +186,10 @@ export const noInternal = (row: Project): string | null => row.internal_note;
 
 // @ts-expect-error - an instant is not a day
 export const wrongDay = { ...p, starts_on: '2026-03-01T00:00:00.000000Z' } satisfies Project;
+// @ts-expect-error - a date append is a day too, never an instant
+export const wrongAppendDay = { ...p, renews_on: '2027-02-28T23:00:00.000000Z' } satisfies Project;
+// @ts-expect-error - a decimal append is text, never a number
+export const wrongAppendDecimal = { ...p, estimate: 1500.63 } satisfies Project;
 // @ts-expect-error - a key the type requires is missing
 export const missing = { id: 1, name: 'Ada' } satisfies User;
 export const unknownKey = {
@@ -213,7 +217,7 @@ const OPTIONAL_FIXTURE = `${IMPORTS}
 // nullable: "optional": a nullable key may be left out, as laravel-typegen wrote it.
 export const p: Project = {
   id: 1, reference: 'prj-2026-0001', company_id: 2, owner_id: 1, name: 'Bridge', status: 'live',
-  starts_on: '2026-03-01', display_name: 'Bridge', can_edit: true, next_review_on: null,
+  starts_on: '2026-03-01', display_name: 'Bridge', renews_on: '2027-03-01', can_edit: true, next_review_on: null,
   watchers: [], created_at: '2026-01-02T03:04:05.000000Z', updated_at: '2026-01-02T03:04:05.000000Z',
 };
 export const reviewed: number | undefined = p.reviewed_by;
@@ -232,7 +236,7 @@ const someString: string = String(Date.now());
 export const p = {
   id: 1, reference: 'prj-2026-0001', company_id: 2, owner_id: 1, reviewed_by: null, name: 'Bridge',
   status: 'live', starts_on: someString, due_at: someString, budget: null, settings: null,
-  display_name: 'Bridge', can_edit: true, next_review_on: null, watchers: [],
+  display_name: 'Bridge', renews_on: someString, estimate: null, can_edit: true, next_review_on: null, watchers: [],
   created_at: someString, updated_at: someString,
 } satisfies Project;
 `;

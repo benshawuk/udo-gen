@@ -23,6 +23,8 @@ pub fn define() -> Resource {
             t.text("internal_note").nullable().not_in_resource();
         })
         .append("display_name", Type::String)
+        .append("renews_on", Type::Date)
+        .append_nullable("estimate", Type::Decimal)
         .resource_field("can_edit", Type::Boolean)
         .resource_field("next_review_on", Value::from(Type::Date).nullable())
         .resource_field(

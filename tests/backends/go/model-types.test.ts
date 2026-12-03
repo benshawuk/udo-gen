@@ -282,6 +282,11 @@ describe.skipIf(!LIVE)('laravel-go live: model types contract (UDO_LIVE_GO=1)', 
       expect(show).not.toHaveProperty('internal_note');
       expect(show).not.toHaveProperty('access_token');
       expect(show.display_name).toBe('Bridge survey (PRJ-2026-0001)');
+      // Appends encoded as the UDO types them: a date.Date as a bare day, a decimal as text at two places.
+      expect(show.renews_on, database.label).toBe('2027-03-01');
+      expect(show.estimate, database.label).toBe('1500.63');
+      // An empty object at depth reads back as PHP's json_decode gives it (WIRE 6.4).
+      expect(show.settings, database.label).toEqual({ layers: { empty: [] }, tags: [] });
       expect(show.tags.map((t: any) => t.pivot)).toEqual([
         { project_id: 1, tag_id: 1 },
         { project_id: 1, tag_id: 2 },
@@ -294,7 +299,10 @@ describe.skipIf(!LIVE)('laravel-go live: model types contract (UDO_LIVE_GO=1)', 
       expect(related.internal_note, database.label).toBe('Keep the survey notes short.');
       expect(related.deleted_at).toBeNull();
       expect(related).not.toHaveProperty('can_edit');
-      expect(Object.keys(related).at(-1)).toBe('display_name');
+      expect(Object.keys(related).slice(-3)).toEqual(['display_name', 'renews_on', 'estimate']);
+      expect(related).toMatchObject({ renews_on: '2027-03-01', estimate: '1500.63', settings: { layers: { empty: [] }, tags: [] } });
+      const stored = bodies.find((b) => b.label === 'POST /api/projects')!.json as Record<string, any>;
+      expect(stored).toMatchObject({ renews_on: '2027-05-04', estimate: '124.38' });
       expect(show.owner).toHaveProperty('last_seen_at');
       expect(show.owner).not.toHaveProperty('is_admin');
 
@@ -309,10 +317,14 @@ describe.skipIf(!LIVE)('laravel-go live: model types contract (UDO_LIVE_GO=1)', 
       json.internal_note = 'leaked';
       json.can_edit = 'yes';
       (json.watchers as Record<string, unknown>[])[0]!.since_on = '2026-02-01T00:00:00.000000Z';
+      json.renews_on = '2027-02-28T13:00:00.000000Z';
+      json.estimate = 1500.63;
       const caught = checkBodies([wrong], frontendDir, docs()).problems.join('\n');
       expect(caught).toMatch(/Zod: \(root\): Unrecognized key\(s\) in object: 'internal_note'/);
       expect(caught).toMatch(/Zod: can_edit: Expected boolean/);
       expect(caught).toMatch(/Zod: watchers\.0\.since_on/);
+      expect(caught).toMatch(/Zod: renews_on/);
+      expect(caught).toMatch(/Zod: estimate: Expected string/);
       expect(caught).toMatch(/TypeScript: /);
     }, 900_000);
   }

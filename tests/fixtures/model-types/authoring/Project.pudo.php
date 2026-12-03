@@ -17,7 +17,11 @@ class Project extends Resource
 
     protected ?array $reference = ['prefix' => 'prj'];
 
-    protected array $appends = ['display_name' => 'string'];
+    protected array $appends = [
+        'display_name' => 'string',
+        'renews_on' => 'date',
+        'estimate' => ['type' => 'decimal', 'nullable' => true],
+    ];
 
     protected array $resourceFields = [
         'can_edit' => 'boolean',

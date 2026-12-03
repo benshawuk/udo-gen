@@ -172,8 +172,11 @@ pub async fn field_watchers(_record: &Project, _request: &Request) -> laravel::R
 }
 `;
 
-/** The `display_name` append, written where a developer would write it. */
-const PROJECT_EXTENSION = `//! The Project model: the \`display_name\` append.
+/** The appends, written where a developer would write them. */
+const PROJECT_EXTENSION = `//! The Project model: the \`display_name\`, \`renews_on\` and \`estimate\` appends.
+
+use laravel::numeric::Decimal;
+use laravel::time::civil::Date;
 
 pub use super::generated::project::*;
 
@@ -181,6 +184,17 @@ impl Project {
     /// The name and the reference, as a heading shows them.
     pub fn display_name(&self) -> String {
         format!("{} ({})", self.name, self.reference.to_uppercase())
+    }
+
+    /// A year after the project starts.
+    pub fn renews_on(&self) -> Date {
+        self.starts_on.with().year(self.starts_on.year() + 1).build().expect("a year on is a valid day")
+    }
+
+    /// The budget with a quarter on top, left unrounded: the resource sends it at two places.
+    pub fn estimate(&self) -> Option<Decimal> {
+        let quarter_on: Decimal = "1.25".parse().expect("a decimal literal");
+        self.budget.clone().map(|budget| budget * quarter_on)
     }
 }
 `;
@@ -274,6 +288,12 @@ async function capture(port: number, year: number): Promise<{ bodies: ContractBo
   expect('a related project carries internal_note, deleted_at and its append, never resource fields',
     projects.length === 1 && related?.internal_note === 'Only the server reads this' && related?.deleted_at === null &&
       related?.display_name === `Bridge survey (PRJ-${year}-0001)` && !('can_edit' in related), company);
+  expect('appends go out as the UDO types them: a bare day and decimal text, in both forms',
+    show?.renews_on === '2027-03-01' && show?.estimate === '1500.63' && related?.renews_on === '2027-03-01' && related?.estimate === '1500.63' &&
+      (data(created) as Record<string, unknown> | undefined)?.renews_on === '2027-05-01' && (data(created) as Record<string, unknown> | undefined)?.estimate === null,
+    { show, related, created: data(created) });
+  expect('an empty object at depth reads back as PHP json_decode gives it (WIRE 6.4)',
+    JSON.stringify(show?.settings) === '{"layers":{"empty":[]}}' && JSON.stringify(related?.settings) === '{"layers":{"empty":[]}}', { show: show?.settings, related: related?.settings });
   expect('the store issues the next reference and answers its resource fields', (data(created) as Record<string, unknown> | undefined)?.reference === `prj-${year}-0003` &&
     (data(created) as Record<string, unknown> | undefined)?.next_review_on === null, data(created));
   return { bodies, steps };
@@ -368,17 +388,21 @@ export async function runModelTypesLive(options: { keep?: boolean; drivers?: Dri
       });
       steps.push({ name: `every negative control ran on ${driver}`, ok: report.skipped.length === 0, detail: report.skipped.join('\n') });
 
-      // A wrong body must fail: a tag without its pivot, and a resource field on a related user.
+      // A wrong body must fail: a tag without its pivot, a resource field on a related user, a date
+      // append as an instant and a decimal append as a number.
       const show = structuredClone(bodies[0]!);
-      const json = show.json as { tags: { pivot?: unknown }[]; owner: Record<string, unknown> };
+      const json = show.json as { tags: { pivot?: unknown }[]; owner: Record<string, unknown>; renews_on: unknown; estimate: unknown };
       delete json.tags[0]!.pivot;
       json.owner.is_admin = true;
+      json.renews_on = '2027-02-28T13:00:00.000000Z';
+      json.estimate = 1500.63;
       const wrong = checkBodies([{ ...show, label: `${show.label} [corrupted]` }], frontendDir, docs);
       const caught = (what: string) => wrong.problems.some((p) => p.includes('corrupted') && p.includes(what));
+      const all = ['pivot', 'is_admin', 'renews_on', 'estimate'].every(caught);
       steps.push({
-        name: `a body with a tag missing its pivot and a resource field on a related user fails on ${driver}`,
-        ok: caught('pivot') && caught('is_admin'),
-        detail: caught('pivot') && caught('is_admin') ? '' : wrong.problems.join('\n') || 'no problems reported',
+        name: `a body with a tag missing its pivot, a resource field on a related user and mistyped appends fails on ${driver}`,
+        ok: all,
+        detail: all ? '' : wrong.problems.join('\n') || 'no problems reported',
       });
       server.kill();
       port += 1;

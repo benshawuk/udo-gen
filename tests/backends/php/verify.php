@@ -363,8 +363,8 @@ if ($mode === 'contract') {
 
     // the app's own user endpoint, and the rows' own toArray() (the related form)
     foreach ([$ada, $grace] as $u) {
-        $emit("GET /api/users/{$u->id} (hand-written)", 'User', 'model', $wire(new App\Http\Resources\UserResource($u->fresh()), $user($ada, '/api/me')));
-        $emit("User {$u->id} toArray()", 'User', 'related', json_decode(json_encode($u->fresh()->toArray())));
+        $emit("GET /api/me as {$u->name} (hand-written)", 'User', 'model', $wire(new App\Http\Resources\UserResource($u->fresh()), $user($u, '/api/me')));
+        $emit("User {$u->name} toArray()", 'User', 'related', json_decode(json_encode($u->fresh()->toArray())));
     }
     $emit("Project $ref toArray()", 'Project', 'related', json_decode(json_encode($shown->fresh()->toArray())));
     exit(0);
@@ -373,14 +373,20 @@ if ($mode === 'contract') {
 if ($mode === 'encoders') {
     // The base's rebuild() on its own: what a careless hook would hand it.
     $rebuild = Closure::bind(fn (mixed $v, array $spec, string $path) => static::rebuild($v, $spec, $path), null, App\Http\Resources\Generated\ProjectResourceBase::class);
-    $watchers = ['list', false, ['object', false, ['id' => ['value', false], 'name' => ['value', false], 'since_on' => ['day', false]]]];
+    $watchers = ['list', false, ['object', false, ['id' => ['int', false], 'name' => ['string', false], 'since_on' => ['day', false]]]];
     $day = new DateTimeImmutable('2026-02-01 00:00', new DateTimeZone('Australia/Sydney'));
     $out = $rebuild(new ArrayIterator([(object) ['since_on' => $day, 'name' => 'n', 'id' => 1, 'extra' => true]]), $watchers, 'watchers');
     ok($out === [['id' => 1, 'name' => 'n', 'since_on' => '2026-02-01']], 'a Traversable of objects is rebuilt in declared key order, days bare, undeclared keys dropped: ' . json_encode($out));
+    $nullable = ['list', false, ['object', false, ['id' => ['int', false], 'note' => ['string', true]]]];
+    $out = $rebuild([collect(['id' => 2, 'note' => null])], $nullable, 'watchers');
+    ok($out === [['id' => 2, 'note' => null]], 'a Collection with a null the UDO allows is rebuilt, the null kept: ' . json_encode($out));
     foreach ([
         'a missing declared key' => [[['id' => 1, 'name' => 'n']], 'watchers[0].since_on is missing'],
         'a null the UDO does not allow' => [[['id' => 1, 'name' => null, 'since_on' => $day]], 'watchers[0].name is null'],
         'a list that is not one' => ['nope', 'watchers must be a list'],
+        'a missing key of an ArrayAccess' => [[new ArrayObject(['id' => 1, 'name' => 'n'])], 'watchers[0].since_on is missing'],
+        'a missing key of a Collection' => [[collect(['id' => 1, 'name' => 'n'])], 'watchers[0].since_on is missing'],
+        'an integer sent as a string' => [[['id' => '1', 'name' => 'n', 'since_on' => $day]], 'watchers[0].id must be an integer'],
     ] as $what => [$value, $message]) {
         try {
             $rebuild($value, $watchers, 'watchers');

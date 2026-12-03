@@ -460,6 +460,8 @@ export type Shape = {
   budget: string | null;
   settings: unknown;
   display_name: string;
+  renews_on: DayString;
+  estimate: string | null;
   can_edit: boolean;
   next_review_on: DayString | null;
   watchers: { id: number; name: string; since_on: DayString }[];
@@ -489,6 +491,8 @@ export type Related = {
   updated_at: InstantString;
   deleted_at: InstantString | null;
   display_name: string;
+  renews_on: DayString;
+  estimate: string | null;
 };
 
 /** Each relation a Project body can carry, under its key, as it arrives when loaded. */
@@ -517,6 +521,8 @@ export const readSchema = z.object({
   budget: z.string().regex(/^-?\d+(\.\d+)?$/, 'Must be a decimal').nullable(),
   settings: z.unknown(),
   display_name: z.string(),
+  renews_on: z.string().date(),
+  estimate: z.string().regex(/^-?\d+(\.\d+)?$/, 'Must be a decimal').nullable(),
   can_edit: z.boolean(),
   next_review_on: z.string().date().nullable(),
   watchers: z.array(z.object({ id: z.number().int(), name: z.string(), since_on: z.string().date() })),
@@ -542,6 +548,8 @@ export const relatedSchema = z.object({
   updated_at: z.string().datetime({ offset: true }),
   deleted_at: z.string().datetime({ offset: true }).nullable(),
   display_name: z.string(),
+  renews_on: z.string().date(),
+  estimate: z.string().regex(/^-?\d+(\.\d+)?$/, 'Must be a decimal').nullable(),
 });
 
 /** API endpoint for this resource. */

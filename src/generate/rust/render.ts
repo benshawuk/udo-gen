@@ -16,6 +16,22 @@ function render(template: string, data: Record<string, unknown>): string {
   return out.replace(/\n{3,}/g, '\n\n').replace(/\n*$/, '\n');
 }
 
+/** Words of `text` in lines of at most `width` characters. */
+function wrap(text: string, width: number): string[] {
+  const lines: string[] = [];
+  let line = '';
+  for (const word of text.split(' ')) {
+    if (line !== '' && line.length + 1 + word.length > width) {
+      lines.push(line);
+      line = word;
+    } else {
+      line = line === '' ? word : `${line} ${word}`;
+    }
+  }
+  if (line !== '') lines.push(line);
+  return lines;
+}
+
 /** A file copied verbatim from templates/rust. */
 export function staticFile(name: string): string {
   return readFileSync(resolve(rustTemplateDir, name), 'utf8');
@@ -81,8 +97,8 @@ export function renderModel(doc: RustResource['doc'], config?: ProjectConfig): s
 
   const fields = columnLines(r);
   const relations = r.relations.flatMap((rel) => [`    ${rel.attribute}`, `    pub ${rel.field}: ${rel.wrapper},`]);
-  const skipped = r.skippedRelations.map(
-    (s) => `///\n/// The \`${s.name}\` relation is not generated: ${s.reason}.`,
+  const skipped = r.skippedRelations.map((s) =>
+    ['///', ...wrap(`The \`${s.name}\` relation is not generated: ${s.reason}.`, 100).map((l) => `/// ${l}`)].join('\n'),
   );
   const tenant = r.tenant
     ? call('        ', 'query.filter', [`${r.resource}::${r.columns.find((c) => c.name === r.tenant)!.ident}.eq(tenant)`], '')

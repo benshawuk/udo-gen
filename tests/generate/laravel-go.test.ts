@@ -175,7 +175,7 @@ describe('laravel-go backend: the wire fixture (docs/WIRE.md)', () => {
     expect(model).toMatch(/Seats +\*int64 +`json:"seats" db:"seats,default"`/);
     expect(model).toMatch(/SecretToken +\*string +`json:"-" db:"secret_token"`/);
     expect(model).toMatch(/Client +\*Client +`json:"client,omitzero" model:"belongs_to,foreign_key=client_id"`/);
-    expect(model).toContain('func (Project) TableName() string { return "projects" }');
+    expect(model).toContain('func (Project) TableName() string {\n\treturn "projects"\n}');
     expect(model).toContain('o.Raw("starts_on", udogen.DayInstant(m.StartsOn))');
     expect(model).toContain('organisation: no Go model Organisation under models/.');
   });
@@ -448,23 +448,21 @@ describe('laravel-go backend: database names and MySQL rules', () => {
     ).rejects.toThrow(/longer than 64/);
   });
 
-  it('guards a literal default on TEXT and JSON for MySQL and warns about utf8mb4 key length', async () => {
+  it('always emits a TEXT default, which Laravel Go writes as an expression default on MySQL (finding 4)', async () => {
     const root = skeleton();
-    const plan = await gen(
-      {
-        udoVersion: 1,
-        resource: 'Page',
-        fields: {
-          body: { type: 'text', default: 'empty' },
-          slug: { type: 'string', length: 1000, unique: true },
-        },
-      },
-      root,
-    );
+    const plan = await gen({ udoVersion: 1, resource: 'Page', fields: { body: { type: 'text', default: 'empty' } } }, root);
     const migration = plan.find((a) => a.artifact === 'go-migration' && a.kind === 'WRITE')!;
-    expect(migration.contents).toContain('bodyColumn := table.Text("body")');
-    expect(migration.contents).toContain('if db.From(ctx).Dialect() != db.MySQL {\n\t\t\tbodyColumn.Default("empty")');
-    expect(migration.warning).toMatch(/4000 bytes on MySQL\/MariaDB with utf8mb4/);
+    expect(migration.contents).toContain('table.Text("body").Default("empty")');
+    expect(migration.contents).not.toContain('Dialect()');
+  });
+
+  it('refuses an index wider than InnoDB allows (finding 14)', async () => {
+    await expect(
+      gen({ udoVersion: 1, resource: 'Page', fields: { slug: { type: 'string', length: 1000, unique: true } } }, skeleton()),
+    ).rejects.toThrow(/needs 4000 bytes on MySQL\/MariaDB with utf8mb4.*3072-byte limit/);
+    await expect(
+      gen({ udoVersion: 1, resource: 'Page', fields: { body: { type: 'text' } }, indexes: [{ columns: ['body'] }] }, skeleton()),
+    ).rejects.toThrow(/a TEXT, JSON or binary key/);
   });
 
   it('copies the runtime unchanged into every app', async () => {
@@ -491,5 +489,69 @@ describe('laravel-go backend: review fixes', () => {
     const registry = 'package migrations\n\nimport "go.laravel.com/db"\n\n// All lists them { in order.\nvar All = []db.Migration{\n\t// a { b\n\t{Name: "x}", Run: x},\n}\n\nfunc after() {}\n';
     const patched = patchRegistry(registry, [{ name: 'y', func: 'y' }]).contents;
     expect(patched).toContain('\t{Name: "x}", Run: x},\n\t{Name: "y", Run: y},\n}\n\nfunc after() {}');
+  });
+});
+
+describe('laravel-go backend: review fixes, models, forms and migrations', () => {
+  it('types the timestamps as pointers and encodes a NULL one as null (finding 1)', async () => {
+    const root = skeleton();
+    await gen(load(wireUdo), root, WIRE_CONFIG);
+    const model = read(root, 'models/project_udo.go');
+    expect(model).toMatch(/CreatedAt +\*time\.Time +`json:"created_at" db:"created_at"`/);
+    expect(model).toContain('o.Raw("created_at", udogen.InstantPtr(m.CreatedAt))');
+    expect(read(root, 'handlers/projects/resource_udo.go')).toContain('o.Raw("updated_at", udogen.InstantPtr(m.UpdatedAt))');
+  });
+
+  it('writes TableName over three lines, so a long table name stays gofmt-clean (finding 15)', async () => {
+    const root = skeleton();
+    const table = 'an_exceptionally_long_table_name_for_checking_how_gofmt_lays_out_the_method';
+    await gen({ udoVersion: 1, resource: 'Long', table, fields: { name: { type: 'string' } } }, root);
+    expect(read(root, 'models/long_udo.go')).toContain(`func (Long) TableName() string {\n\treturn "${table}"\n}`);
+  });
+
+  it('runs unique on a uuid column only once the uuid rule passes (finding 8)', async () => {
+    const root = skeleton();
+    await gen(load(join(corpusDir, 'Person.udo.json')), root);
+    const forms = read(root, 'handlers/people/forms_udo.go');
+    expect(forms).toContain('rule.Field(&f.Ssn, rule.UUID, udogen.WhenUUID(rule.Unique("people", "ssn"))),');
+    expect(forms).toContain('udogen.WhenUUID(rule.Unique("people", "ssn").Ignore(id))');
+  });
+
+  it('moves the foreign key with a renamed foreignId, so a later drop finds it (finding 9)', async () => {
+    const before: UdoDocument = {
+      udoVersion: 1,
+      resource: 'Widget',
+      fields: { owner_id: { type: 'foreignId', nullable: true, references: 'users.id', onDelete: 'set null' } },
+    };
+    const after: UdoDocument = {
+      ...before,
+      fields: { maker_id: { type: 'foreignId', nullable: true, references: 'users.id', onDelete: 'set null', renamedFrom: 'owner_id' } },
+    };
+    const root = skeleton();
+    const plan = await planMigration(after, before, diffUdo(before, after), { out: root, now: NOW, backend: 'laravel-go', config: {} });
+    const rename = plan.find((a) => a.path.includes('rename_owner_id_to_maker_id'))!.contents!;
+    expect(rename).toContain(
+      '\t\ttable.DropForeign("widgets_owner_id_foreign")\n\t\ttable.RenameColumn("owner_id", "maker_id")\n\t\ttable.Foreign("maker_id").References("users").NullOnDelete()\n',
+    );
+    const { maker_id: _, ...rest } = after.fields;
+    const dropped: UdoDocument = { ...after, fields: rest };
+    const drop = await planMigration(dropped, after, diffUdo(after, dropped), { out: root, now: NOW, backend: 'laravel-go', config: {} });
+    expect(drop.find((a) => a.path.includes('drop_maker_id'))!.contents).toContain('table.DropForeign("widgets_maker_id_foreign")');
+  });
+
+  it('stamps a new migration after the newest existing one, and a referenced table before its dependants (finding 13)', async () => {
+    const root = skeleton();
+    const child: UdoDocument = { udoVersion: 1, resource: 'Child', fields: { parent_id: { type: 'foreignId', references: 'parents.id' } } };
+    const parent: UdoDocument = { udoVersion: 1, resource: 'Parent', fields: { name: { type: 'string' } } };
+    const other: UdoDocument = { udoVersion: 1, resource: 'Other', fields: { name: { type: 'string' } } };
+    await gen(child, root);
+    await gen(parent, root);
+    await gen(other, root);
+    const files = readdirSync(join(root, 'database/migrations')).filter((f) => f.startsWith('2026')).sort();
+    expect(files).toEqual([
+      '2026_12_03_101459_create_parents_table.go',
+      '2026_12_03_101500_create_children_table.go',
+      '2026_12_03_101501_create_others_table.go',
+    ]);
   });
 });

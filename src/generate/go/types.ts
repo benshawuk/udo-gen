@@ -241,11 +241,6 @@ export function columnCall(name: string, field: UdoField): string {
   }
 }
 
-/** Column types MySQL refuses a literal DEFAULT on. */
-export function noLiteralDefaultOnMySQL(field: UdoField): boolean {
-  return ['text', 'mediumText', 'longText', 'json', 'binary'].includes(field.type);
-}
-
 /** A UDO default as a Go literal. */
 export function goLiteral(value: string | number | boolean): string {
   if (typeof value === 'string') return JSON.stringify(value);

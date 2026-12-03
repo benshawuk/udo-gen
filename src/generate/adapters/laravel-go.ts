@@ -18,11 +18,12 @@ import {
   createFunc,
   existingCreateMigration,
   MIGRATIONS_DIR,
-  migrationStamp,
+  createMigrationStamp,
   patchRegistry,
   planChangeMigrations,
   readIfExists,
   renderCreateMigration,
+  stampClock,
 } from '../go/migration.js';
 import { DEFAULT_API_ROUTES, patchRoutes } from '../go/routes.js';
 
@@ -116,7 +117,7 @@ export const laravelGoAdapter: Adapter = {
           ];
         }
         const path =
-          existing ?? join(ctx.root, MIGRATIONS_DIR, `${migrationStamp(ctx.now)}_create_${table}_table.go`);
+          existing ?? join(ctx.root, MIGRATIONS_DIR, `${createMigrationStamp(ctx.root, table, ctx.now)}_create_${table}_table.go`);
         const rendered = renderCreateMigration(ctx.doc, goModule(ctx.root));
         const changed = writeIfNeeded(path, rendered.contents);
         const snapPath = snapshotPath(ctx.root, ctx.doc.resource);
@@ -195,7 +196,7 @@ export const laravelGoAdapter: Adapter = {
   // each registered in migrations.All.
   migrate(ctx, _snapshot, diff, { writeIfNeeded }): PlannedAction[] {
     const module = goModule(ctx.root);
-    const planned = planChangeMigrations(ctx.doc, diff, ctx.now, module);
+    const planned = planChangeMigrations(ctx.doc, diff, stampClock(ctx.root, ctx.now), module);
     const actions: PlannedAction[] = planned.map((m) => {
       const path = join(ctx.root, MIGRATIONS_DIR, `${m.name}.go`);
       const changed = writeIfNeeded(path, m.contents);

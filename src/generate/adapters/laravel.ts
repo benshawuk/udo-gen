@@ -47,6 +47,19 @@ function existingMigrationForTable(migrationsDir: string, tableName: string): st
   return match ? join(migrationsDir, match) : null;
 }
 
+/**
+ * Whether the developer's `{R}Resource.php` is the extension of the
+ * generated base (it says `extends {R}ResourceBase`), whatever the UDO
+ * declares now. Only an auto transformer has a base.
+ */
+function extendsResourceBase(ctx: ArtifactContext): boolean {
+  if ((ctx.doc.transformer ?? 'auto') !== 'auto') return false;
+  const path = resourcePath(ctx);
+  if (!existsSync(path)) return false;
+  const contents = readFileSync(path, 'utf8');
+  return !isGeneratedResource(contents, r(ctx)) && new RegExp(`\\bextends\\s+(?:\\\\?[\\w\\\\]+\\\\)?${r(ctx)}ResourceBase\\b`).test(contents);
+}
+
 const resourcePath = (ctx: ArtifactContext) => join(ctx.root, 'app/Http/Resources', `${r(ctx)}Resource.php`);
 
 const controllerCustom = (ctx: ArtifactContext) =>
@@ -134,12 +147,13 @@ export const laravelAdapter: Adapter = {
       optOut: (ctx) => {
         if ((ctx.doc.transformer ?? 'auto') === 'custom') return 'transformer: "custom" in UDO';
         // The UDO dropped its resource fields, but the file is the
-        // developer's extension now: never overwrite it.
+        // developer's extension now: never overwrite it. Its base is still
+        // regenerated (transformer-base), so the resource never goes stale.
         const path = resourcePath(ctx);
         if (existsSync(path) && !isGeneratedResource(readFileSync(path, 'utf8'), r(ctx))) {
           return (
-            `${r(ctx)}Resource.php is yours (it extends ${r(ctx)}ResourceBase) and the UDO declares no resource fields now: ` +
-            `delete it and app/Http/Resources/Generated/${r(ctx)}ResourceBase.php to go back to the regenerated resource.`
+            `${r(ctx)}Resource.php is yours (it extends ${r(ctx)}ResourceBase, which is still regenerated) and the UDO declares no resource fields now: ` +
+            `delete it and app/Http/Resources/Generated/${r(ctx)}ResourceBase.php to go back to the single regenerated resource.`
           );
         }
         return null;
@@ -150,9 +164,20 @@ export const laravelAdapter: Adapter = {
       // hook per field (docs/specs/model-types.md section 8.1).
       name: 'transformer-base',
       mode: 'regenerate',
-      enabled: (ctx) => hasResourceFieldHooks(ctx.doc),
+      // Also while the developer's extension still extends the base after the
+      // UDO dropped every resource field: it is rendered with no hooks, so the
+      // resource keeps sending exactly what the types say, and `udo check`
+      // keeps comparing it.
+      enabled: (ctx) => hasResourceFieldHooks(ctx.doc) || extendsResourceBase(ctx),
       path: (ctx) => join(ctx.root, 'app/Http/Resources/Generated', `${r(ctx)}ResourceBase.php`),
       render: (ctx) => renderResourceBase(ctx.doc),
+      warning: (ctx) => {
+        if (hasResourceFieldHooks(ctx.doc)) return undefined;
+        const surplus = extensionHookGaps(ctx.doc, readFileSync(resourcePath(ctx), 'utf8')).surplus;
+        return surplus.length > 0
+          ? `${r(ctx)}: app/Http/Resources/${r(ctx)}Resource.php defines ${surplus.map((m) => `${m}()`).join(', ')}, which no resource field calls any more.`
+          : undefined;
+      },
     },
     {
       // The developer's half, scaffold-once. A file that is still the

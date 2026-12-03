@@ -962,9 +962,16 @@ document produces nothing.
   `belongsTo` and passes the foreign key whenever Laravel would not infer it
   (`$this->belongsTo(\App\Models\User::class, 'reviewed_by')`).
   `belongsTo: false` writes no method. The model's `$appends` keeps every
-  append, `inResource` or not.
+  append, `inResource` or not. An append typed `date`, `dateTime`,
+  `timestamp`, `decimal` or an enum is encoded by type in the related form
+  too: the base overrides `mutateAttributeForArray()` for those keys, reads
+  the accessor as Eloquent does (a missing one still throws) and sends a day
+  as `Y-m-d`, an instant in UTC, a decimal as text at two places and an enum
+  as its value, whatever the accessor returned.
 - **Resource without resource fields**: as today, minus `inResource: false`
-  keys, with relation keys from `belongsTo`.
+  keys, with relation keys from `belongsTo`. Appends go through the same
+  encoders as resource fields (`day()`, `instant()`, `enumValue()`, and
+  `decimal()` for a decimal).
 - **Resource with resource fields** (and `transformer: "auto"`): a
   base/extension pair, as the model and controller already have:
   - `app/Http/Resources/Generated/{R}ResourceBase.php` (regenerated):
@@ -989,6 +996,11 @@ document produces nothing.
     signatures, found by scanning the extension for `function field`.
     A field removed: the extension's surplus method is harmless; `udo gen`
     warns that it is no longer called.
+  - Every field removed: while `{R}Resource.php` is the developer's and
+    still `extends {R}ResourceBase`, the base keeps being regenerated (with
+    no hooks), so the resource keeps sending what the types say and `udo
+    check` keeps comparing it; `udo gen` warns about the surplus hooks.
+    Deleting both files returns to the single regenerated resource.
   - Return types: `bool`, `int`, `float`, `string` (string types, `uuid`,
     `time`, `decimal`), `\DateTimeInterface` (`date`, `dateTime`,
     `timestamp`), `string|int|\BackedEnum` for an enum, `array` for a list or
@@ -997,9 +1009,12 @@ document produces nothing.
     instant through a new `instant()` helper (UTC `toISOString()` format,
     WIRE 6.3), a `\BackedEnum` to its value. Lists and objects are rebuilt
     from their declaration, at any depth: object keys in declared order,
-    undeclared keys dropped, a missing declared key a `\LogicException`, and
-    the same encoders applied inside. That keeps the body exactly as the
-    types say.
+    undeclared keys dropped, a missing declared key a `\LogicException`
+    (from an array, an `ArrayAccess` or an object alike), and the same
+    encoders applied inside, with every scalar leaf checked against its
+    declared type (`integer`, `float`, `boolean`, string types) and a
+    mismatch a `\LogicException`. That keeps the body exactly as the types
+    say.
 
 ### 8.2 `laravel-go`
 

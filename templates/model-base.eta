@@ -214,7 +214,58 @@ abstract class <%= it.resource %>Base extends Model
 
         return (int) $rows->value('last_number');
     }
-<% } %><% it.relations.forEach(function (r) { %>
+<% } %><% if (it.typedAppends.length > 0) { %>
+    /**
+     * The appended values toArray() writes (the related form, udo-gen
+     * docs/WIRE.md section 5.3), each encoded as the UDO types it, so a date
+     * accessor's Carbon goes out as a bare day rather than an instant. The
+     * accessor itself is read as Eloquent reads it; a missing one still fails.
+     *
+     * @param  string  $key
+     * @param  mixed  $value
+     * @return mixed
+     */
+    protected function mutateAttributeForArray($key, $value)
+    {
+        return match ($key) {
+<% it.typedAppends.forEach(function (a) { %>            '<%= a.key %>' => self::<%= a.helper %>($this->udoAppended($key, $value)),
+<% }) %>            default => parent::mutateAttributeForArray($key, $value),
+        };
+    }
+
+    /** An appended value as its accessor returns it, before any serialisation. */
+    private function udoAppended(string $key, mixed $value): mixed
+    {
+        return $this->hasAttributeMutator($key)
+            ? $this->mutateAttributeMarkedAttribute($key, $value)
+            : $this->mutateAttribute($key, $value);
+    }
+<% const helpers = new Set(it.typedAppends.map(function (a) { return a.helper; })); %><% if (helpers.has('udoDay')) { %>
+    /** A day-only value as a bare `Y-m-d`; anything that is not a date passes through. */
+    private static function udoDay(mixed $value): mixed
+    {
+        return $value instanceof \DateTimeInterface ? $value->format('Y-m-d') : $value;
+    }
+<% } %><% if (helpers.has('udoInstant')) { %>
+    /** An instant in UTC, `2026-03-01T09:30:00.000000Z`; anything that is not a date passes through. */
+    private static function udoInstant(mixed $value): mixed
+    {
+        if (! $value instanceof \DateTimeInterface) {
+            return $value;
+        }
+
+        return \DateTimeImmutable::createFromInterface($value)
+            ->setTimezone(new \DateTimeZone('UTC'))
+            ->format('Y-m-d\TH:i:s.u\Z');
+    }
+<% } %><% if (helpers.has('udoEnumValue')) { %>
+    /** An enum as its value: a backed enum case gives its backing value. */
+    private static function udoEnumValue(mixed $value): mixed
+    {
+        return $value instanceof \BackedEnum ? $value->value : $value;
+    }
+<% } %><% if (helpers.has('udoDecimal')) { %>
+<%~ include('partials/decimal-helper', { name: 'udoDecimal' }) %><% } %><% } %><% it.relations.forEach(function (r) { %>
     public function <%= r.name %>(): <%= r.returnType %>
     {
         <%= r.body %>

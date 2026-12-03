@@ -60,6 +60,42 @@ describe('inResource: false and belongsTo in the plain resource', () => {
     expect(base).not.toMatch(/protected \$hidden = \[[^\]]*'body'/);
   });
 
+  it('encodes appends by their declared type in the resource and in toArray()', async () => {
+    const typed: UdoDocument = {
+      udoVersion: 1,
+      resource: 'Widget',
+      fields: { name: { type: 'string' } },
+      appends: {
+        label: { type: 'string' },
+        due_on: { type: 'date' },
+        seen_at: { type: 'timestamp', nullable: true },
+        level: { type: 'string', values: ['low', 'high'] },
+        total: { type: 'decimal', nullable: true, inResource: false },
+      },
+    };
+    const resource = await renderTransformer(typed);
+    expect(resource).toContain("'label' => $this->label,");
+    expect(resource).toContain("'due_on' => self::day($this->due_on),");
+    expect(resource).toContain("'seen_at' => self::instant($this->seen_at),");
+    expect(resource).toContain("'level' => self::enumValue($this->level),");
+    expect(resource).not.toContain("'total'");
+    expect(resource).not.toContain('function decimal(');
+    const base = await renderModelBase(typed);
+    expect(base).toContain('protected function mutateAttributeForArray($key, $value)');
+    for (const line of [
+      "'due_on' => self::udoDay($this->udoAppended($key, $value)),",
+      "'seen_at' => self::udoInstant($this->udoAppended($key, $value)),",
+      "'level' => self::udoEnumValue($this->udoAppended($key, $value)),",
+      "'total' => self::udoDecimal($this->udoAppended($key, $value)),",
+      'default => parent::mutateAttributeForArray($key, $value),',
+    ]) {
+      expect(base).toContain(line);
+    }
+    expect(base).not.toContain("'label' => self::");
+    // A model with only string appends keeps Eloquent's own toArray().
+    expect(await renderModelBase(plain)).not.toContain('mutateAttributeForArray');
+  });
+
   it('keys relations by their belongsTo names and drops belongsTo: false', async () => {
     const ctx = buildTransformerContext(plain);
     expect(ctx.relations).toEqual([
@@ -101,6 +137,8 @@ describe('resource fields: the base and the extension', () => {
       'budget',
       'settings',
       'display_name',
+      'renews_on',
+      'estimate',
       'can_edit',
       'next_review_on',
       'watchers',
@@ -124,7 +162,7 @@ describe('resource fields: the base and the extension', () => {
     expect(out).toContain("'next_review_on' => self::day($this->fieldNextReviewOn($request)),");
     expect(out).toContain(
       "'watchers' => self::rebuild($this->fieldWatchers($request), ['list', false, ['object', false, " +
-        "['id' => ['value', false], 'name' => ['value', false], 'since_on' => ['day', false]]]], 'watchers'),",
+        "['id' => ['int', false], 'name' => ['string', false], 'since_on' => ['day', false]]]], 'watchers'),",
     );
     expect(out).toContain('abstract protected function fieldCanEdit(Request $request): bool;');
     expect(out).toContain('abstract protected function fieldNextReviewOn(Request $request): ?\\DateTimeInterface;');
@@ -335,6 +373,27 @@ describe('the laravel adapter: the resource pair and the takeover rule', () => {
     expect(action(actions, 'transformer')?.kind).toBe('SKIP-OPTED-OUT');
     expect(action(actions, 'transformer')?.reason).toContain('declares no resource fields now');
     expect(readFileSync(resourceFile(out), 'utf8')).toBe(written);
+  });
+
+  it('keeps regenerating the base while the extension extends it, so the resource never goes stale', async () => {
+    const out = fresh();
+    await gen(out, project);
+    const basePath = join(out, 'app/Http/Resources/Generated/ProjectResourceBase.php');
+    const { resourceFields: _, ...without } = project;
+    // The UDO drops its resource fields and gains a column.
+    const grown = { ...without, fields: { ...without.fields, priority: { type: 'integer' as const, nullable: true } } };
+    const actions = await gen(out, grown);
+    const base = action(actions, 'transformer-base');
+    expect(base?.kind).toBe('WRITE');
+    expect(base?.warning).toContain('defines fieldCanEdit(), fieldNextReviewOn(), fieldWatchers(), which no resource field calls any more');
+    const rendered = readFileSync(basePath, 'utf8');
+    expect(rendered).toContain("'priority' => $this->priority,");
+    expect(rendered).not.toContain('fieldCanEdit');
+    expect(rendered).not.toContain('abstract protected function');
+    // It stays regenerated: a second run is unchanged, and a hand edit is rewritten.
+    expect(action(await gen(out, grown), 'transformer-base')?.kind).toBe('SKIP-UNCHANGED');
+    writeFileSync(basePath, rendered.replace("'priority' => $this->priority,\n", ''));
+    expect(action(await gen(out, grown), 'transformer-base')?.kind).toBe('WRITE');
   });
 
   it('writes neither half for a custom transformer', async () => {

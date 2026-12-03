@@ -1,7 +1,7 @@
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Eta } from 'eta';
-import type { UdoDocument, UdoValue } from '../types.js';
+import type { UdoAppend, UdoDocument, UdoValue } from '../types.js';
 import { inResourceForm, modelRelations } from '../utils/doc.js';
 import { snakeToPascal } from '../utils/naming.js';
 
@@ -42,12 +42,18 @@ export interface TransformerContext {
   dayKeys: string[];
   /** Appends the resource sends (not `inResource: false`), in declaration order. */
   appendKeys: string[];
+  /**
+   * The same appends with their value expressions, each passed through the
+   * encoder its declared type needs (docs/WIRE.md section 6): a day as a bare
+   * `Y-m-d`, an instant in UTC, an enum as its value, a decimal as text.
+   */
+  appendRows: { key: string; expression: string }[];
   /** Resource fields, after the appends and before the timestamps. Empty for the plain resource. */
   resourceFields: ResourceFieldRow[];
   timestamps: boolean;
   relations: RelationRow[];
   /** Which encoding helpers the class needs. */
-  helpers: { day: boolean; instant: boolean; enumValue: boolean; rebuild: boolean };
+  helpers: { day: boolean; instant: boolean; enumValue: boolean; decimal: boolean; rebuild: boolean };
 }
 
 /**
@@ -78,6 +84,35 @@ export function resourceFieldMethod(name: string): string {
 }
 
 type Encoding = 'day' | 'instant' | 'enum' | 'value';
+
+/** How an appended value is encoded: as a scalar resource field is, and a decimal as text at two places. */
+export type AppendEncoding = Encoding | 'decimal';
+
+export function appendEncoding(append: UdoAppend): AppendEncoding {
+  if (append.values && append.values.length > 0) return 'enum';
+  if (append.type === 'decimal') return 'decimal';
+  return scalarEncoding(append as UdoValue);
+}
+
+/** The PHP helper each append encoding calls, or null for a value sent as it is. */
+const APPEND_HELPER: Record<AppendEncoding, 'day' | 'instant' | 'enumValue' | 'decimal' | null> = {
+  day: 'day',
+  instant: 'instant',
+  enum: 'enumValue',
+  decimal: 'decimal',
+  value: null,
+};
+
+function appendRows(doc: UdoDocument, helpers: TransformerContext['helpers']): TransformerContext['appendRows'] {
+  return Object.entries(doc.appends ?? {})
+    .filter(([, append]) => append.inResource !== false)
+    .map(([key, append]) => {
+      const helper = APPEND_HELPER[appendEncoding(append)];
+      if (helper === null) return { key, expression: `$this->${key}` };
+      helpers[helper] = true;
+      return { key, expression: `self::${helper}($this->${key})` };
+    });
+}
 
 function scalarEncoding(value: UdoValue): Encoding {
   if (value.type === 'list' || value.type === 'object') throw new Error('not a scalar');
@@ -114,6 +149,21 @@ export function phpReturnType(value: UdoValue): string {
 }
 
 /**
+ * A scalar leaf's kind in a `rebuild()` declaration: its encoder (`day`,
+ * `instant`, `enum`), or the PHP type it must already have (`int`, `float`,
+ * `bool`, `string`), or `value` (json: anything).
+ */
+function leafKind(value: UdoValue): string {
+  const encoding = scalarEncoding(value);
+  if (encoding !== 'value') return encoding;
+  if (value.type === 'json') return 'value';
+  if (INT_TYPES.has(value.type)) return 'int';
+  if (value.type === 'float' || value.type === 'double') return 'float';
+  if (value.type === 'boolean') return 'bool';
+  return 'string';
+}
+
+/**
  * A value's declaration as the PHP array `rebuild()` walks: its encoding,
  * whether it may be null, and the item (`of`) or the keys (`fields`) in
  * declared order.
@@ -125,7 +175,7 @@ function specLiteral(value: UdoValue): string {
     const fields = Object.entries(value.fields).map(([k, v]) => `'${k}' => ${specLiteral(v)}`);
     return `['object', ${nullable}, [${fields.join(', ')}]]`;
   }
-  return `['${scalarEncoding(value)}', ${nullable}]`;
+  return `['${leafKind(value)}', ${nullable}]`;
 }
 
 function walk(value: UdoValue, seen: Set<Encoding>): void {
@@ -170,7 +220,8 @@ function resourceFieldRows(doc: UdoDocument, helpers: TransformerContext['helper
 export function buildTransformerContext(doc: UdoDocument): TransformerContext {
   const sent = Object.entries(doc.fields).filter(([, field]) => inResourceForm(field));
   const dayKeys = sent.filter(([, field]) => field.type === 'date').map(([name]) => name);
-  const helpers = { day: dayKeys.length > 0, instant: false, enumValue: false, rebuild: false };
+  const helpers = { day: dayKeys.length > 0, instant: false, enumValue: false, decimal: false, rebuild: false };
+  const appended = appendRows(doc, helpers);
   const resourceFields = resourceFieldRows(doc, helpers);
   return {
     resource: doc.resource,
@@ -179,11 +230,10 @@ export function buildTransformerContext(doc: UdoDocument): TransformerContext {
     // so are `inResource: false` ones, which toArray() still writes.
     fieldKeys: sent.map(([name]) => name),
     dayKeys,
-    // Computed accessors are serialized read-only attributes; the model's
+    // Computed accessors are serialised read-only attributes; the model's
     // $appends keeps every one for the related form.
-    appendKeys: Object.entries(doc.appends ?? {})
-      .filter(([, append]) => append.inResource !== false)
-      .map(([name]) => name),
+    appendKeys: appended.map((a) => a.key),
+    appendRows: appended,
     resourceFields,
     timestamps: doc.timestamps ?? true,
     relations: relationsFor(doc),

@@ -29,13 +29,15 @@
     {
         return $value instanceof \BackedEnum ? $value->value : $value;
     }
-<% } %><% if (it.helpers.rebuild) { %>
+<% } %><% if (it.helpers.decimal) { %>
+<%~ include('./decimal-helper', { name: 'decimal' }) %><% } %><% if (it.helpers.rebuild) { %>
     /**
      * A list or object resource field rebuilt from its UDO declaration, at any
      * depth, so the body is exactly what the frontend types say: object keys
      * in declared order, undeclared keys dropped, days and instants encoded as
      * at the top level, enums as their values. A declared key that is missing,
-     * or null where the UDO does not allow it, is a mistake in the hook.
+     * null where the UDO does not allow it, or a scalar of another type than
+     * the UDO declares (`"1"` for an integer) is a mistake in the hook.
      *
      * @param  array{0: string, 1: bool, 2?: mixed}  $spec  [encoding, nullable, item or fields]
      */
@@ -76,14 +78,29 @@
                 return self::instant($value);
             case 'enum':
                 return self::enumValue($value);
+            case 'int':
+                return is_int($value) ? $value : throw new \LogicException("<%= it.resource %>Resource: {$path} must be an integer.");
+            case 'float':
+                return is_int($value) || is_float($value) ? $value : throw new \LogicException("<%= it.resource %>Resource: {$path} must be a number.");
+            case 'bool':
+                return is_bool($value) ? $value : throw new \LogicException("<%= it.resource %>Resource: {$path} must be true or false.");
+            case 'string':
+                return is_string($value) ? $value : throw new \LogicException("<%= it.resource %>Resource: {$path} must be a string.");
             default:
                 return $value;
         }
     }
 
-    /** One declared key of an object value: from an array, an ArrayAccess or a plain object. */
+    /**
+     * One declared key of an object value: from an array, an Arrayable (a
+     * Collection, a Fluent: read as its array, so a null value is told from a
+     * missing key), any other ArrayAccess, or a plain object.
+     */
     private static function member(mixed $object, string $key, string $path): mixed
     {
+        if ($object instanceof \Illuminate\Contracts\Support\Arrayable) {
+            $object = $object->toArray();
+        }
         if (is_array($object)) {
             if (! array_key_exists($key, $object)) {
                 throw new \LogicException("<%= it.resource %>Resource: {$path} is missing.");
@@ -92,7 +109,11 @@
             return $object[$key];
         }
         if ($object instanceof \ArrayAccess) {
-            return $object[$key] ?? null;
+            if (! $object->offsetExists($key)) {
+                throw new \LogicException("<%= it.resource %>Resource: {$path} is missing.");
+            }
+
+            return $object[$key];
         }
         if (is_object($object)) {
             if (! property_exists($object, $key) && ! isset($object->{$key})) {

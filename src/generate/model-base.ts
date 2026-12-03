@@ -4,6 +4,7 @@ import { Eta } from 'eta';
 import type { ProjectConfig } from '../config.js';
 import type { UdoDocument, UdoField, UdoRelationship } from '../types.js';
 import { deriveBelongsTo, pascalToSnake, snakeToCamel, defaultTable } from '../utils/naming.js';
+import { appendEncoding } from './resource-transformer.js';
 import { dayCast, referenceIssue, routeKeyColumn, tenantColumn, tenantTrait, type ReferenceIssue } from '../utils/doc.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -144,6 +145,12 @@ export interface ModelBaseContext {
   fillable: string[];
   hidden: string[];
   appends: string[];
+  /**
+   * Appends whose declared type needs an encoder in the related form
+   * (Eloquent's toArray()), with the helper: a `date` append as a bare day, an
+   * instant in UTC, an enum as its value, a decimal as text (docs/WIRE.md 6).
+   */
+  typedAppends: { key: string; helper: 'udoDay' | 'udoInstant' | 'udoEnumValue' | 'udoDecimal' }[];
   casts: CastRow[];
   relations: RelationMethod[];
   uniqueRelationImports: string[];
@@ -182,6 +189,11 @@ export function buildModelBaseContext(
   }
 
   const appends = Object.keys(doc.appends ?? {});
+  const helperOf = { day: 'udoDay', instant: 'udoInstant', enum: 'udoEnumValue', decimal: 'udoDecimal', value: null } as const;
+  const typedAppends = Object.entries(doc.appends ?? {}).flatMap(([key, append]) => {
+    const helper = helperOf[appendEncoding(append)];
+    return helper === null ? [] : [{ key, helper }];
+  });
 
   const relations = buildRelationMethods(doc);
   const uniqueRelationImports = Array.from(new Set(relations.map((r) => r.returnType))).sort();
@@ -195,6 +207,7 @@ export function buildModelBaseContext(
     fillable,
     hidden,
     appends,
+    typedAppends,
     casts,
     relations,
     uniqueRelationImports,

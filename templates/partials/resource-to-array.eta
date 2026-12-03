@@ -6,7 +6,7 @@
         return [
             'id' => $this->id,
 <% it.fieldKeys.forEach(function (k) { %>            '<%= k %>' => <%= it.dayKeys.includes(k) ? `self::day($this->${k})` : `$this->${k}` %>,
-<% }) %><% it.appendKeys.forEach(function (a) { %>            '<%= a %>' => $this-><%= a %>,
+<% }) %><% it.appendRows.forEach(function (a) { %>            '<%= a.key %>' => <%= a.expression %>,
 <% }) %><% it.resourceFields.forEach(function (f) { %>            '<%= f.key %>' => <%= f.expression %>,
 <% }) %><% if (it.timestamps) { %>            'created_at' => $this->created_at?->toISOString(),
             'updated_at' => $this->updated_at?->toISOString(),

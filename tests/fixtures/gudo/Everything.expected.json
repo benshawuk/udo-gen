@@ -1,0 +1,204 @@
+{
+    "udoVersion": 1,
+    "resource": "Everything",
+    "table": "everythings",
+    "timestamps": false,
+    "softDeletes": true,
+    "controller": {
+        "mode": "auto",
+        "eagerLoad": [
+            "owner"
+        ],
+        "scopes": [
+            "live"
+        ],
+        "search": [
+            "title"
+        ],
+        "defaultSort": "-title",
+        "pageSize": 10,
+        "ownedBy": "owner_id"
+    },
+    "transformer": "custom",
+    "request": "custom",
+    "factory": false,
+    "tenant": "owner_id",
+    "writes": "readonly",
+    "nav": {
+        "section": "Admin",
+        "icon": "boxes",
+        "order": 5
+    },
+    "fields": {
+        "title": {
+            "type": "string",
+            "required": true,
+            "max": 120,
+            "min": 2,
+            "label": "x.fields.title",
+            "validation": {
+                "backend": [
+                    "unique:everythings,title"
+                ],
+                "frontend": [
+                    "startsWith:a"
+                ],
+                "skip": {
+                    "backend": [
+                        "min"
+                    ],
+                    "frontend": [
+                        "max"
+                    ]
+                }
+            },
+            "ui": {
+                "widget": "textarea",
+                "help": "x.help",
+                "placeholder": "x.ph",
+                "format": "currency:USD"
+            }
+        },
+        "code": {
+            "type": "string",
+            "unique": true,
+            "index": true,
+            "default": "none",
+            "length": 8,
+            "renamedFrom": "old_code"
+        },
+        "slug_thing": {
+            "type": "string",
+            "format": "slug",
+            "nullable": true
+        },
+        "secret": {
+            "type": "string",
+            "hidden": true,
+            "cast": "encrypted"
+        },
+        "status": {
+            "type": "string",
+            "values": [
+                "draft",
+                "live"
+            ]
+        },
+        "level": {
+            "type": "integer",
+            "default": null,
+            "values": [
+                1,
+                2,
+                3
+            ]
+        },
+        "ratio": {
+            "type": "double",
+            "default": 1.25,
+            "max": 99.75,
+            "min": 0.5
+        },
+        "active": {
+            "type": "boolean",
+            "default": false
+        },
+        "price": {
+            "type": "decimal",
+            "precision": 10,
+            "scale": 2
+        },
+        "owner_id": {
+            "type": "foreignId",
+            "references": "users.id",
+            "onDelete": "cascade",
+            "displayField": "name"
+        }
+    },
+    "relationships": {
+        "profile": {
+            "type": "hasOne",
+            "model": "Profile"
+        },
+        "items": {
+            "type": "hasMany",
+            "model": "Item",
+            "foreignKey": "everything_id",
+            "localKey": "id"
+        },
+        "tags": {
+            "type": "belongsToMany",
+            "model": "Tag",
+            "pivot": "everything_tag"
+        },
+        "comments": {
+            "type": "morphMany",
+            "model": "Comment",
+            "morphName": "commentable"
+        },
+        "subject": {
+            "type": "morphTo",
+            "model": "Everything",
+            "morphName": "subjectable"
+        }
+    },
+    "appends": {
+        "is_ready": {
+            "type": "boolean"
+        },
+        "display_name": {
+            "type": "string",
+            "nullable": true
+        }
+    },
+    "indexes": [
+        {
+            "columns": [
+                "title",
+                "code"
+            ],
+            "unique": true,
+            "name": "everything_title_code"
+        },
+        {
+            "columns": [
+                "status",
+                "level"
+            ]
+        }
+    ],
+    "views": {
+        "form": {
+            "fields": [
+                "title",
+                "code"
+            ],
+            "layout": "two-column"
+        },
+        "table": {
+            "columns": [
+                "title",
+                {
+                    "field": "status",
+                    "label": "x.status",
+                    "sortable": true,
+                    "align": "right",
+                    "badge": true,
+                    "format": "badge"
+                }
+            ],
+            "search": [
+                "title"
+            ],
+            "defaultSort": "-title",
+            "pageSize": 10
+        },
+        "card": {
+            "title": "title",
+            "subtitle": "owner.name",
+            "body": [
+                "code"
+            ]
+        }
+    }
+}

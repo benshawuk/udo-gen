@@ -5,6 +5,7 @@ use crate::blueprint::Blueprint;
 use crate::field::{strings, Type};
 use crate::json::{Json, Number};
 use crate::relations::Relations;
+use crate::value::{Append, Value};
 use crate::views::Views;
 
 /// Generated controller knobs. `Controller::auto()` with knobs emits the
@@ -256,6 +257,7 @@ impl Nav {
 #[derive(Clone, Debug)]
 pub struct Resource {
     name: Option<String>,
+    type_only: bool,
     table: Option<String>,
     timestamps: bool,
     soft_deletes: bool,
@@ -270,7 +272,8 @@ pub struct Resource {
     nav: Option<Nav>,
     blueprint: Blueprint,
     relations: Relations,
-    appends: Vec<(String, Type, bool)>,
+    appends: Vec<(String, Append)>,
+    resource_fields: Vec<(String, Value)>,
     views: Views,
 }
 
@@ -284,6 +287,7 @@ impl Resource {
     pub fn new() -> Self {
         Resource {
             name: None,
+            type_only: false,
             table: None,
             timestamps: true,
             soft_deletes: false,
@@ -299,6 +303,7 @@ impl Resource {
             blueprint: Blueprint::new(),
             relations: Relations::default(),
             appends: Vec::new(),
+            resource_fields: Vec::new(),
             views: Views::default(),
         }
     }
@@ -307,6 +312,13 @@ impl Resource {
     /// (`Product.rudo.rs` is `Product`).
     pub fn resource(mut self, name: &str) -> Self {
         self.name = Some(name.into());
+        self
+    }
+
+    /// A type-only description: a model udo-gen does not generate (a framework package or the
+    /// app owns its table, model and endpoints). It yields the frontend types and nothing else.
+    pub fn type_only(mut self) -> Self {
+        self.type_only = true;
         self
     }
 
@@ -388,21 +400,55 @@ impl Resource {
     /// A computed accessor appended to serialisation, with its type.
     #[track_caller]
     pub fn append(self, name: &str, ty: Type) -> Self {
-        self.add_append(name, ty, false)
+        self.append_with(name, Append::new(ty))
     }
 
     /// As [`Resource::append`], typed nullable.
     #[track_caller]
     pub fn append_nullable(self, name: &str, ty: Type) -> Self {
-        self.add_append(name, ty, true)
+        self.append_with(name, Append::new(ty).nullable())
     }
 
+    /// As [`Resource::append`], an enum: the accessor always returns one of `values`.
     #[track_caller]
-    fn add_append(mut self, name: &str, ty: Type, nullable: bool) -> Self {
-        if self.appends.iter().any(|(n, _, _)| n == name) {
+    pub fn append_values<I, V>(self, name: &str, ty: Type, values: I) -> Self
+    where
+        I: IntoIterator<Item = V>,
+        V: Into<crate::field::EnumValue>,
+    {
+        self.append_with(name, Append::new(ty).values(values))
+    }
+
+    /// As [`Resource::append`], left out of the API resource (still in a loaded relation).
+    #[track_caller]
+    pub fn append_not_in_resource(self, name: &str, ty: Type) -> Self {
+        self.append_with(name, Append::new(ty).not_in_resource())
+    }
+
+    /// A computed accessor with any mix of facets:
+    /// `.append_with("tier", Append::new(Type::String).values(["a", "b"]).nullable())`.
+    #[track_caller]
+    pub fn append_with(mut self, name: &str, append: Append) -> Self {
+        if self.appends.iter().any(|(n, _)| n == name) {
             panic!("Append '{}' is declared twice.", name);
         }
-        self.appends.push((name.into(), ty, nullable));
+        self.appends.push((name.into(), append));
+        self
+    }
+
+    /// A value the API resource adds that is neither a column nor an accessor (`can_edit` for
+    /// the signed-in user, a count), in the order it is sent, after the appends. The generated
+    /// resource gets it from a hook you write; it never appears in a loaded relation.
+    #[track_caller]
+    pub fn resource_field(mut self, name: &str, value: impl Into<Value>) -> Self {
+        if self.resource_fields.iter().any(|(n, _)| n == name) {
+            panic!("Resource field '{}' is declared twice.", name);
+        }
+        let value = value.into();
+        if let Err(message) = value.check() {
+            panic!("Resource field '{}': {}", name, message);
+        }
+        self.resource_fields.push((name.into(), value));
         self
     }
 
@@ -431,6 +477,9 @@ impl Resource {
         let mut doc = Json::object();
         doc.set("udoVersion", Json::Num(Number::Int(1)));
         doc.set("resource", Json::Str(name.into()));
+        if self.type_only {
+            doc.set("typeOnly", Json::Bool(true));
+        }
         if let Some(t) = &self.table {
             doc.set("table", Json::Str(t.clone()));
         }
@@ -490,15 +539,17 @@ impl Resource {
         }
         if !self.appends.is_empty() {
             let mut appends = Json::object();
-            for (n, ty, nullable) in &self.appends {
-                let mut a = Json::object();
-                a.set("type", Json::Str(ty.as_str().into()));
-                if *nullable {
-                    a.set("nullable", Json::Bool(true));
-                }
-                appends.set(n, a);
+            for (n, a) in &self.appends {
+                appends.set(n, a.to_json());
             }
             doc.set("appends", appends);
+        }
+        if !self.resource_fields.is_empty() {
+            let mut fields = Json::object();
+            for (n, v) in &self.resource_fields {
+                fields.set(n, v.to_json());
+            }
+            doc.set("resourceFields", fields);
         }
         if let Some(i) = self.blueprint.indexes_json() {
             doc.set("indexes", i);

@@ -1,6 +1,7 @@
 import pluralize from 'pluralize';
 import type { ProjectConfig } from '../config.js';
-import type { UdoDocument, UdoField, WritesPolicy } from '../types.js';
+import type { UdoDocument, UdoField, UdoRelationship, WritesPolicy } from '../types.js';
+import { deriveBelongsTo, snakeToCamel } from './naming.js';
 
 /**
  * The controller's ownedBy column, or null when ownership scoping is off.
@@ -199,4 +200,63 @@ export function dayCast(field: UdoField): string | null {
 /** Whether any field of the UDO takes the `UdoDay` cast. */
 export function usesDayCast(doc: UdoDocument): boolean {
   return Object.values(doc.fields).some((field) => dayCast(field) !== null);
+}
+
+/** Whether the UDO is a type-only description (`typeOnly: true`): frontend types and nothing else. */
+export function isTypeOnly(doc: UdoDocument): boolean {
+  return doc.typeOnly === true;
+}
+
+/** The kind of a relation a row can carry: the implied belongsTo or a declared one. */
+export type RelationKind = 'belongsTo' | UdoRelationship['type'];
+
+/** One relation of a model, as every generator names and resolves it. */
+export interface ModelRelation {
+  /** The key it is sent under in a resource body, and the relation method name (camelCase). */
+  key: string;
+  kind: RelationKind;
+  /**
+   * The models it can hold. One for every kind except morphTo, which lists
+   * its `models` (empty when it declares none: the frontend types it unknown).
+   */
+  targets: string[];
+  /** The foreign key column of an implied belongsTo. */
+  foreignKey?: string;
+  /** The declaring field (implied belongsTo) or relationship name, as written in the UDO. */
+  declaredAs: string;
+}
+
+/**
+ * The relation a foreignId implies, honouring its `belongsTo` facet: renamed
+ * by a string, dropped by false, else the key without `_id` in camelCase. The
+ * target is the model `references` names (`users.id` gives `User`), else the
+ * key without `_id`; `belongsTo` never changes it.
+ */
+export function impliedBelongsTo(name: string, field: UdoField): { relationName: string; model: string } | null {
+  if (field.type !== 'foreignId') return null;
+  return deriveBelongsTo(name, field.references, field.belongsTo);
+}
+
+/**
+ * Every relation of a model, in WIRE 5.2 order: implied belongsTo in field
+ * order, then declared relationships in declaration order. Shared by every
+ * generator, so a relation has one name and one target everywhere.
+ */
+export function modelRelations(doc: UdoDocument): ModelRelation[] {
+  const out: ModelRelation[] = [];
+  for (const [name, field] of Object.entries(doc.fields)) {
+    const implied = impliedBelongsTo(name, field);
+    if (!implied) continue;
+    out.push({ key: implied.relationName, kind: 'belongsTo', targets: [implied.model], foreignKey: name, declaredAs: name });
+  }
+  for (const [name, rel] of Object.entries(doc.relationships ?? {})) {
+    const targets = rel.type === 'morphTo' ? [...(rel.models ?? [])] : [rel.model];
+    out.push({ key: snakeToCamel(name), kind: rel.type, targets, declaredAs: name });
+  }
+  return out;
+}
+
+/** Whether a field is sent by the API resource: not hidden and not `inResource: false`. */
+export function inResourceForm(field: { hidden?: boolean; inResource?: boolean }): boolean {
+  return field.hidden !== true && field.inResource !== false;
 }

@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import Ajv2020, { type ErrorObject } from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
 import type { UdoDocument } from '../types.js';
+import { modelRelations } from '../utils/doc.js';
 
 /**
  * What every authoring format returns, and the one validation step they all
@@ -74,19 +75,27 @@ function formatAjvError(err: ErrorObject): string {
 export function validateDocument(absolute: string, document: unknown): ParseResult {
   const validate = getValidator();
   if (!validate(document)) {
+    const all = validate.errors ?? [];
+    // The type-only exclusions are an if/then/not, whose own messages ("must
+    // NOT be valid") say nothing useful: name each property instead.
+    const typeOnly = typeOnlyProblems(document);
     return {
       ok: false,
       filePath: absolute,
       stage: 'schema',
-      errors: (validate.errors ?? [])
-        .filter((error) => error.keyword !== 'oneOf' || !(validate.errors ?? []).some(
-          (detail) => detail !== error && detail.instancePath.startsWith(error.instancePath),
-        ))
-        .map(formatAjvError),
+      errors: [
+        ...all
+          .filter((error) => error.keyword !== 'not' && error.keyword !== 'if')
+          .filter((error) => error.keyword !== 'oneOf' || !all.some(
+            (detail) => detail !== error && detail.instancePath.startsWith(error.instancePath),
+          ))
+          .map(formatAjvError),
+        ...typeOnly,
+      ],
     };
   }
 
-  const semantic = routeKeyProblems(document as UdoDocument);
+  const semantic = [...routeKeyProblems(document as UdoDocument), ...modelTypeProblems(document as UdoDocument)];
   if (semantic.length > 0) {
     return { ok: false, filePath: absolute, stage: 'schema', errors: semantic };
   }
@@ -146,6 +155,90 @@ export function routeKeyProblems(doc: UdoDocument): string[] {
   }
   if (doc.reference !== undefined && (key === undefined || doc.fields[key]?.format !== 'reference')) {
     problems.push(`/reference: needs a routeKey field with format: 'reference'`);
+  }
+  return problems;
+}
+
+/** The properties a type-only description may not declare: each only drives a backend or scaffold artifact. */
+export const TYPE_ONLY_EXCLUDED = [
+  'controller',
+  'transformer',
+  'request',
+  'factory',
+  'writes',
+  'routeKey',
+  'reference',
+  'tenant',
+  'indexes',
+  'views',
+  'nav',
+] as const;
+
+function typeOnlyProblems(document: unknown): string[] {
+  if (typeof document !== 'object' || document === null) return [];
+  const doc = document as Record<string, unknown>;
+  if (doc.typeOnly !== true) return [];
+  return TYPE_ONLY_EXCLUDED.filter((key) => key in doc).map(
+    (key) => `/${key}: a type-only description generates no backend or scaffold artifact, so it may not declare ${key}`,
+  );
+}
+
+/**
+ * Resource names that would share a file with a manifest in the udo
+ * directory on a case-insensitive disk (`Index.ts` and `index.ts`).
+ */
+export const RESERVED_RESOURCE_NAMES = ['Index', 'Urpc', 'WireTypes', 'ModelTypes'] as const;
+
+/**
+ * What the schema cannot say about the model-type facets: `belongsTo` only on
+ * a foreignId, `models` only on a morphTo, and one key, one value (field,
+ * append, resource field and relation keys, and the keys the row always
+ * carries, all differ). Collisions across resources (`{Other}Related`) need
+ * every name, so `udo check` reports those.
+ */
+export function modelTypeProblems(doc: UdoDocument): string[] {
+  const problems: string[] = [];
+  if ((RESERVED_RESOURCE_NAMES as readonly string[]).includes(doc.resource)) {
+    problems.push(
+      `/resource: '${doc.resource}' would share a file with a generated manifest in the udo directory; choose another name`,
+    );
+  }
+  for (const [name, field] of Object.entries(doc.fields)) {
+    if (field.belongsTo !== undefined && field.type !== 'foreignId') {
+      problems.push(`/fields/${name}/belongsTo: only a foreignId implies a belongsTo relation`);
+    }
+  }
+  for (const [name, rel] of Object.entries(doc.relationships ?? {})) {
+    if (rel.models !== undefined && rel.type !== 'morphTo') {
+      problems.push(`/relationships/${name}/models: only a morphTo can list its possible parents`);
+    }
+  }
+
+  const owners = new Map<string, string>();
+  const claim = (key: string, owner: string) => {
+    const previous = owners.get(key);
+    if (previous !== undefined) {
+      problems.push(`${owner}: the key '${key}' is already ${previous}; every key of a row must be different`);
+      return;
+    }
+    owners.set(key, owner);
+  };
+  claim('id', 'the row id');
+  if (doc.timestamps !== false) {
+    claim('created_at', 'a timestamp');
+    claim('updated_at', 'a timestamp');
+  }
+  if (doc.softDeletes === true) claim('deleted_at', 'the soft-delete timestamp');
+  for (const name of Object.keys(doc.fields)) claim(name, `/fields/${name}`);
+  for (const name of Object.keys(doc.appends ?? {})) claim(name, `/appends/${name}`);
+  for (const name of Object.keys(doc.resourceFields ?? {})) claim(name, `/resourceFields/${name}`);
+  for (const rel of modelRelations(doc)) {
+    claim(
+      rel.key,
+      rel.kind === 'belongsTo' && doc.fields[rel.declaredAs]
+        ? `/fields/${rel.declaredAs} (its belongsTo relation '${rel.key}')`
+        : `/relationships/${rel.declaredAs}`,
+    );
   }
   return problems;
 }

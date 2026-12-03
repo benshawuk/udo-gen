@@ -1,0 +1,19 @@
+{
+  "$schema": "../../../schema/udo-v1.schema.json",
+  "udoVersion": 1,
+  "resource": "User",
+  "typeOnly": true,
+  "fields": {
+    "name": { "type": "string" },
+    "email": { "type": "string", "nullable": true },
+    "email_verified_at": { "type": "timestamp", "nullable": true },
+    "password": { "type": "string", "hidden": true },
+    "last_seen_at": { "type": "timestamp", "nullable": true, "inResource": false }
+  },
+  "appends": { "avatar_url": { "type": "string", "nullable": true } },
+  "resourceFields": {
+    "is_admin": { "type": "boolean" },
+    "roles": { "type": "list", "of": { "type": "string" } },
+    "plan": { "type": "string", "values": ["free", "team"], "nullable": true }
+  }
+}

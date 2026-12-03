@@ -240,7 +240,9 @@ describe('GUDO ↔ schema parity', () => {
       for (const prop of props) expect(seen.has(prop), `${where}.${prop} not expressible from GUDO`).toBe(true);
     };
 
-    covers(docs, Object.keys(schema.properties).filter((p) => p !== '$schema'), 'document');
+    // typeOnly cannot sit beside backend facts; the type-only User twin
+    // (tests/authoring/model-types.test.ts) covers it.
+    covers(docs, Object.keys(schema.properties).filter((p) => p !== '$schema' && p !== 'typeOnly'), 'document');
     const fields = docs.flatMap((d) => Object.values(d.fields));
     covers(fields, Object.keys(schema.$defs.field.properties), 'field');
     const field = schema.$defs.field.properties;

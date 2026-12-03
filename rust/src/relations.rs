@@ -12,6 +12,7 @@ pub struct Relation {
     local_key: Option<String>,
     pivot: Option<String>,
     morph_name: Option<String>,
+    models: Option<Vec<String>>,
 }
 
 impl Relation {
@@ -39,6 +40,21 @@ impl Relation {
         self
     }
 
+    /// morphTo only: every model that can be the parent, for the frontend type.
+    #[track_caller]
+    pub fn models<I, S>(&mut self, models: I) -> &mut Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        let models: Vec<String> = models.into_iter().map(Into::into).collect();
+        if models.is_empty() {
+            panic!("models: name at least one model.");
+        }
+        self.models = Some(models);
+        self
+    }
+
     fn to_json(&self) -> Json {
         let mut out = Json::object();
         out.set("type", Json::Str(self.kind.into()));
@@ -52,6 +68,9 @@ impl Relation {
             if let Some(v) = v {
                 out.set(key, Json::Str(v.clone()));
             }
+        }
+        if let Some(models) = &self.models {
+            out.set("models", Json::strings(models));
         }
         out
     }
@@ -79,6 +98,7 @@ impl Relations {
                 local_key: None,
                 pivot: None,
                 morph_name: None,
+                models: None,
             },
         ));
         &mut self.relations.last_mut().expect("just pushed").1

@@ -101,7 +101,9 @@ describe('RUDO <-> schema parity', () => {
   withCargo('the maximal fixture covers every schema property', { timeout: TIMEOUT }, () => {
     const doc = parsed(join(fixturesDir, 'Everything.rudo.rs')) as Record<string, any>;
 
-    for (const prop of Object.keys(schema.properties).filter((p) => p !== '$schema')) {
+    // typeOnly cannot sit beside backend facts; the type-only User twin
+    // (tests/authoring/model-types.test.ts) covers it.
+    for (const prop of Object.keys(schema.properties).filter((p) => p !== '$schema' && p !== 'typeOnly')) {
       expect(doc, `document property '${prop}' missing from RUDO output`).toHaveProperty(prop);
     }
     const seen = (items: object) => new Set(Object.values(items).flatMap((o) => Object.keys(o)));

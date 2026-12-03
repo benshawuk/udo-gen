@@ -93,6 +93,8 @@ type WritesPolicy = 'open' | 'readonly' | 'custom';
 | `label` | `string` | no | Translation key override. If omitted, convention is '{resource}.fields.{field_name}'. |
 | `hidden` | `boolean` | no | Exclude from API serialization (Laravel $hidden) + the read Shape. Still writable. |
 | `cast` | `string` | no | Override the inferred Eloquent cast, e.g. 'hashed', 'encrypted', 'encrypted:array'. |
+| `belongsTo` | `string \| false` | no | foreignId only. The name of the belongsTo relation this key implies, for a key whose name does not give it (`created_by` -> 'creator'), or false for no relation at all. Default: the field name without `_id`, in camelCase; a foreignId not ending in `_id` implies none. |
+| `inResource` | `boolean` | no | false: the API resource leaves this column out, though it still appears where the row is serialised whole (a loaded relation, WIRE 5.3). Unlike `hidden`, it is not in Laravel's $hidden. Default true. |
 | `renamedFrom` | `string` | no | The field's previous name. `udo migrate` emits a renameColumn instead of a drop plus add when the snapshot still has the old name and not the new one. Harmless to leave in place once the rename has been migrated. |
 | `validation` | `{ backend?: string[]; frontend?: string[]; skip?: { backend?: string[]; frontend?: string[] }; }` | no | Escape hatches for FE/BE validation divergence. Use only when semantic facets aren't enough. |
 | `ui` | `{ widget?: string; help?: string; placeholder?: string; format?: string; }` | no | Per-field UI hints. All optional; widget defaults are inferred from type+format. |
@@ -107,6 +109,7 @@ type WritesPolicy = 'open' | 'readonly' | 'custom';
 | `localKey` | `string` | no | Local key override. Defaults to 'id'. |
 | `pivot` | `string` | no | For belongsToMany: pivot table name. |
 | `morphName` | `string` | no | For morphMany/morphTo: the morph name (e.g. 'commentable'). |
+| `models` | `string[]` | no | morphTo only: every model that can be the parent, for the frontend type. |
 
 ## `UdoIndex`
 
@@ -181,6 +184,51 @@ declare it.
 | --- | --- | --- | --- |
 | `prefix` | `string` | yes | Fixed lowercase prefix of every issued reference, e.g. 'inv' gives `inv-2026-0001`. |
 
+## `UdoValue`
+
+The type of a value the API sends that is not a column: a resource field,
+or any part of one. Canonical form is always the object; the authoring
+formats accept shorthands and normalise to this.
+
+```ts
+type UdoValue = UdoScalarValue | UdoListValue | UdoObjectValue;
+```
+
+## `UdoScalarValue`
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `type` | `Exclude<PrimitiveType, 'foreignId'>` | yes | Any primitive type but foreignId, which is a column, never a computed value. |
+| `nullable` | `boolean` | no | The value may be null as well. Default false. |
+| `values` | `(string \| number)[]` | no | An enum: the value is always one of these. |
+
+## `UdoListValue`
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `type` | `'list'` | yes |  |
+| `of` | `UdoValue` | yes | The type of every item. |
+| `nullable` | `boolean` | no | The list may be null as well (an empty list is not null). Default false. |
+
+## `UdoObjectValue`
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `type` | `'object'` | yes |  |
+| `fields` | `Record<string, UdoValue>` | yes | Keys in the order they are sent. At least one. |
+| `nullable` | `boolean` | no | The object may be null as well. Default false. |
+
+## `UdoAppend`
+
+One `appends` entry. Existing documents ({type, nullable}) stay valid.
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `type` | `PrimitiveType` | yes | The type the accessor returns. |
+| `nullable` | `boolean` | no | The accessor may return null. Default false. |
+| `values` | `(string \| number)[]` | no | An enum: the accessor always returns one of these. |
+| `inResource` | `boolean` | no | false: the resource leaves it out; it still appears in the related form. Default true. |
+
 ## `UdoDocument`
 
 | Property | Type | Required | Description |
@@ -188,6 +236,7 @@ declare it.
 | `$schema` | `string` | no | Reference to this schema. Enables editor autocomplete and validation. |
 | `udoVersion` | `1` | yes | UDO schema version. Required so generators can branch on schema evolution. |
 | `resource` | `string` | yes | PascalCase resource name. e.g. 'Product', 'VerificationCode'. Drives class names, file names, and translation keys. |
+| `typeOnly` | `boolean` | no | A type-only description: a model udo-gen does not generate (a framework package or the app owns its table, model and endpoints). Yields the frontend types and nothing else. Default false. |
 | `table` | `string` | no | DB table name. If omitted, defaults to snake_case_plural of the resource. |
 | `softDeletes` | `boolean` | no | Adds Laravel SoftDeletes trait + deleted_at column. |
 | `timestamps` | `boolean` | no | Adds created_at and updated_at columns. Default true. |
@@ -203,5 +252,6 @@ declare it.
 | `nav` | `UdoNav` | no | Optional sidebar entry. If omitted, the resource isn't auto-added to nav. |
 | `fields` | `Record<string, UdoField>` | yes | Map of field name (snake_case) to field declaration. |
 | `relationships` | `Record<string, UdoRelationship>` | no | Non-belongsTo relationships. belongsTo is inferred from foreignId fields. |
-| `appends` | `Record<string, { type: PrimitiveType; nullable?: boolean }>` | no | Computed accessor attributes appended to serialization (Laravel $appends). Accessor bodies live in the model extension; the declared read-only type flows to the API Resource and the frontend Shape. |
+| `appends` | `Record<string, UdoAppend>` | no | Computed accessor attributes appended to serialization (Laravel $appends). Accessor bodies live in the model extension; the declared read-only type flows to the API Resource and the frontend Shape. |
+| `resourceFields` | `Record<string, UdoValue>` | no | Values the API resource adds that are neither columns nor accessors, in the order it sends them (after the appends). Each backend's generated resource gets them from a hook the developer writes. Not in the related form. |
 | `views` | `{ form?: UdoFormView; table?: UdoTableView; card?: UdoCardView; }` | no | Optional UI structure for form/table/card views. All optional with sensible defaults. |

@@ -6,6 +6,27 @@
   "type": "object",
   "required": ["udoVersion", "resource", "fields"],
   "additionalProperties": false,
+  "if": {
+    "properties": { "typeOnly": { "const": true } },
+    "required": ["typeOnly"]
+  },
+  "then": {
+    "not": {
+      "anyOf": [
+        { "required": ["controller"] },
+        { "required": ["transformer"] },
+        { "required": ["request"] },
+        { "required": ["factory"] },
+        { "required": ["writes"] },
+        { "required": ["routeKey"] },
+        { "required": ["reference"] },
+        { "required": ["tenant"] },
+        { "required": ["indexes"] },
+        { "required": ["views"] },
+        { "required": ["nav"] }
+      ]
+    }
+  },
   "properties": {
     "$schema": {
       "type": "string",
@@ -19,6 +40,11 @@
       "type": "string",
       "pattern": "^[A-Z][A-Za-z0-9]*$",
       "description": "PascalCase resource name. e.g. 'Product', 'VerificationCode'. Drives class names, file names, and translation keys."
+    },
+    "typeOnly": {
+      "type": "boolean",
+      "default": false,
+      "description": "A type-only description: a model udo-gen does not generate (a framework package or the app owns its table, model and endpoints). Yields the frontend types and nothing else: no migration, model, request, resource, controller, factory, route, URPC client or snapshot, on any backend. It may not declare controller, transformer, request, factory, writes, routeKey, reference, tenant, indexes, views or nav."
     },
     "table": {
       "type": "string",
@@ -178,9 +204,28 @@
           "additionalProperties": false,
           "properties": {
             "type": { "$ref": "#/$defs/primitiveType" },
-            "nullable": { "type": "boolean", "default": false }
+            "nullable": { "type": "boolean", "default": false },
+            "values": {
+              "type": "array",
+              "minItems": 1,
+              "items": { "type": ["string", "number"] },
+              "description": "An enum: the accessor always returns one of these."
+            },
+            "inResource": {
+              "type": "boolean",
+              "default": true,
+              "description": "false: the API resource leaves this append out; it still appears where the row is serialised whole (a loaded relation)."
+            }
           }
         }
+      },
+      "additionalProperties": false
+    },
+    "resourceFields": {
+      "type": "object",
+      "description": "Values the API resource adds that are neither columns nor accessors (can_edit for the signed-in user, a count of other rows), in the order it sends them, after the appends. Each backend's generated resource gets them from a hook the developer writes. Never in the related form.",
+      "patternProperties": {
+        "^[a-z][a-z0-9_]*$": { "$ref": "#/$defs/value" }
       },
       "additionalProperties": false
     },
@@ -288,6 +333,18 @@
           "type": "string",
           "description": "Override the inferred Eloquent cast, e.g. 'hashed', 'encrypted', 'encrypted:array'. Takes precedence over the type-derived cast."
         },
+        "belongsTo": {
+          "description": "foreignId only. The name of the belongsTo relation this key implies, for a key whose name does not give it (created_by -> 'creator'), or false for no relation at all. Default: the field name without _id, in camelCase; a foreignId not ending in _id implies none.",
+          "oneOf": [
+            { "type": "string", "pattern": "^[a-z][A-Za-z0-9]*$" },
+            { "const": false }
+          ]
+        },
+        "inResource": {
+          "type": "boolean",
+          "default": true,
+          "description": "false: the API resource leaves this column out, though it still appears where the row is serialised whole (a loaded relation). Unlike hidden, it is not in Laravel's $hidden."
+        },
         "renamedFrom": {
           "type": "string",
           "pattern": "^[a-z][a-z0-9_]*$",
@@ -365,8 +422,73 @@
         "morphName": {
           "type": "string",
           "description": "For morphMany/morphTo: the morph name (e.g. 'commentable')."
+        },
+        "models": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "pattern": "^[A-Z][A-Za-z0-9]*$" },
+          "description": "morphTo only: every model that can be the parent, for the frontend type."
         }
       }
+    },
+
+    "value": {
+      "description": "The type of a value the API sends that is not a column: a scalar (a primitive type other than foreignId, optionally an enum), a list of values, or an object of named values.",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["type"],
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "string", "text", "longText", "mediumText",
+                "integer", "bigInteger", "tinyInteger",
+                "unsignedInteger", "unsignedTinyInteger",
+                "smallInteger", "unsignedSmallInteger", "unsignedBigInteger",
+                "decimal", "float", "double", "boolean",
+                "date", "dateTime", "timestamp", "time",
+                "json", "uuid", "binary"
+              ]
+            },
+            "nullable": { "type": "boolean", "default": false },
+            "values": {
+              "type": "array",
+              "minItems": 1,
+              "items": { "type": ["string", "number"] },
+              "description": "An enum: the value is always one of these."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["type", "of"],
+          "additionalProperties": false,
+          "properties": {
+            "type": { "const": "list" },
+            "of": { "$ref": "#/$defs/value" },
+            "nullable": { "type": "boolean", "default": false }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["type", "fields"],
+          "additionalProperties": false,
+          "properties": {
+            "type": { "const": "object" },
+            "fields": {
+              "type": "object",
+              "minProperties": 1,
+              "description": "Keys in the order they are sent.",
+              "patternProperties": {
+                "^[a-z][a-z0-9_]*$": { "$ref": "#/$defs/value" }
+              },
+              "additionalProperties": false
+            },
+            "nullable": { "type": "boolean", "default": false }
+          }
+        }
+      ]
     },
 
     "formView": {

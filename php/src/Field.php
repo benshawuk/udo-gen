@@ -38,6 +38,8 @@ class Field
     private ?string $displayFormat = null;
     private bool $hidden = false;
     private ?string $cast = null;
+    private string|false|null $belongsTo = null;
+    private bool $inResource = true;
     private ?string $renamedFrom = null;
 
     public function __construct(string $type)
@@ -243,6 +245,28 @@ class Field
     }
 
     /**
+     * foreignId only. Names the belongsTo relation this key implies, for a key
+     * whose name does not give it ('reviewed_by' -> 'reviewer'), or false for
+     * no relation at all. Default: the key without _id, in camelCase.
+     */
+    public function belongsTo(string|false $name): static
+    {
+        $this->belongsTo = $name;
+        return $this;
+    }
+
+    /**
+     * false: the API resource leaves this column out, though it still appears
+     * where the row is serialised whole (a loaded relation). Unlike hidden(),
+     * it is not in Laravel's $hidden.
+     */
+    public function inResource(bool $in = true): static
+    {
+        $this->inResource = $in;
+        return $this;
+    }
+
+    /**
      * The field's previous name. `udo migrate` emits a renameColumn instead of
      * a drop plus add. Harmless to leave in place after the rename is migrated.
      */
@@ -274,6 +298,8 @@ class Field
         if ($this->label !== null) $out['label'] = $this->label;
         if ($this->hidden) $out['hidden'] = true;
         if ($this->cast !== null) $out['cast'] = $this->cast;
+        if ($this->belongsTo !== null) $out['belongsTo'] = $this->belongsTo;
+        if (!$this->inResource) $out['inResource'] = false;
         if ($this->renamedFrom !== null) $out['renamedFrom'] = $this->renamedFrom;
 
         $validation = [];

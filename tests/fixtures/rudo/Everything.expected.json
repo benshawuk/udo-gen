@@ -72,7 +72,8 @@
         "slug_thing": {
             "type": "string",
             "format": "slug",
-            "nullable": true
+            "nullable": true,
+            "inResource": false
         },
         "secret": {
             "type": "string",
@@ -95,7 +96,8 @@
             "type": "foreignId",
             "references": "users.id",
             "onDelete": "cascade",
-            "displayField": "name"
+            "displayField": "name",
+            "belongsTo": "holder"
         }
     },
     "relationships": {
@@ -118,7 +120,11 @@
         "subject": {
             "type": "morphTo",
             "model": "Everything",
-            "morphName": "subjectable"
+            "morphName": "subjectable",
+            "models": [
+                "Everything",
+                "Item"
+            ]
         }
     },
     "appends": {
@@ -128,6 +134,42 @@
         "display_name": {
             "type": "string",
             "nullable": true
+        },
+        "tier": {
+            "type": "string",
+            "values": [
+                "a",
+                "b"
+            ],
+            "inResource": false
+        }
+    },
+    "resourceFields": {
+        "can_edit": {
+            "type": "boolean"
+        },
+        "scores": {
+            "type": "list",
+            "of": {
+                "type": "object",
+                "fields": {
+                    "label": {
+                        "type": "string"
+                    },
+                    "value": {
+                        "type": "decimal",
+                        "nullable": true
+                    }
+                }
+            },
+            "nullable": true
+        },
+        "grade": {
+            "type": "integer",
+            "values": [
+                1,
+                2
+            ]
         }
     },
     "indexes": [

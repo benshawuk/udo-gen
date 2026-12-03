@@ -1,0 +1,13 @@
+{
+  "$schema": "../../../schema/udo-v1.schema.json",
+  "udoVersion": 1,
+  "resource": "Tag",
+  "tenant": false,
+  "fields": {
+    "name": { "type": "string", "required": true, "unique": true, "max": 50 },
+    "colour": { "type": "string", "values": ["red", "green", "blue"], "nullable": true }
+  },
+  "relationships": {
+    "projects": { "type": "belongsToMany", "model": "Project", "pivot": "project_tag" }
+  }
+}

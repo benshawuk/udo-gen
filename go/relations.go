@@ -20,6 +20,7 @@ type Relation struct {
 	localKey   string
 	pivot      string
 	morphName  string
+	models     []string
 }
 
 // add is called directly by every exported method, so the user's call site is
@@ -68,6 +69,16 @@ func (rel *Relation) Pivot(table string) *Relation { rel.pivot = table; return r
 // MorphName is the morph name of a morphMany or morphTo, e.g. "commentable".
 func (rel *Relation) MorphName(name string) *Relation { rel.morphName = name; return rel }
 
+// Models lists every model that can be the parent of a morphTo, for the
+// frontend type.
+func (rel *Relation) Models(names ...string) *Relation {
+	if len(names) == 0 {
+		failAt(1, "Models: name at least one model.")
+	}
+	rel.models = append([]string(nil), names...)
+	return rel
+}
+
 func (r *Relations) toObject() *object {
 	o := newObject()
 	for _, name := range r.names {
@@ -86,6 +97,9 @@ func (r *Relations) toObject() *object {
 		}
 		if rel.morphName != "" {
 			ro.set("morphName", rel.morphName)
+		}
+		if rel.models != nil {
+			ro.set("models", rel.models)
 		}
 		o.set(name, ro)
 	}

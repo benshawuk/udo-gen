@@ -25,6 +25,15 @@ class Everything extends Resource
     protected array $appends = [
         'is_ready' => 'boolean',
         'display_name' => ['type' => 'string', 'nullable' => true],
+        'tier' => ['type' => 'string', 'values' => ['a', 'b'], 'inResource' => false],
+    ];
+    protected array $resourceFields = [
+        'can_edit' => 'boolean',
+        'scores' => ['type' => 'list', 'of' => ['type' => 'object', 'fields' => [
+            'label' => 'string',
+            'value' => ['type' => 'decimal', 'nullable' => true],
+        ]], 'nullable' => true],
+        'grade' => ['type' => 'integer', 'values' => [1, 2]],
     ];
 
     public function fields(Blueprint $table): void
@@ -34,14 +43,14 @@ class Everything extends Resource
             ->rules(backend: ['unique:everythings,title'], frontend: ['startsWith:a'])
             ->skipRules(backend: ['min'], frontend: ['max']);
         $table->string('code', 8)->format('reference')->unique()->index()->default('none')->renamedFrom('old_code');
-        $table->string('slug_thing')->format('slug')->nullable();
+        $table->string('slug_thing')->format('slug')->nullable()->inResource(false);
         $table->string('secret')->hidden()->cast('encrypted');
         $table->enum('status', ['draft', 'live']);
         $table->integer('level')->values([1, 2, 3])->default(null);
         $table->double('ratio')->min(0.5)->max(99.75)->default(1.25);
         $table->boolean('active')->default(false);
         $table->decimal('price', 10, 2);
-        $table->foreignId('owner_id')->references('users.id')->cascadeOnDelete()->displayField('name');
+        $table->foreignId('owner_id')->references('users.id')->cascadeOnDelete()->displayField('name')->belongsTo('holder');
 
         $table->unique(['title', 'code'], 'everything_title_code');
         $table->index(['status', 'level']);
@@ -53,7 +62,7 @@ class Everything extends Resource
         $relations->hasMany('items', 'Item')->foreignKey('everything_id')->localKey('id');
         $relations->belongsToMany('tags', 'Tag')->pivot('everything_tag');
         $relations->morphMany('comments', 'Comment', 'commentable');
-        $relations->morphTo('subject', 'Everything', morphName: 'subjectable');
+        $relations->morphTo('subject', 'Everything', morphName: 'subjectable')->models('Everything', 'Item');
     }
 
     public function views(Views $views): void

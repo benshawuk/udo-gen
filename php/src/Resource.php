@@ -28,6 +28,15 @@ abstract class Resource
     /** PascalCase resource name. Defaults to the class short name. */
     protected ?string $resource = null;
 
+    /**
+     * A type-only description: a model udo-gen does not generate (a framework
+     * package or the app owns its table, model and endpoints). It yields the
+     * frontend types and nothing else, so controller, transformer, request,
+     * factory, writes, routeKey, reference, tenant, indexes, views and nav
+     * stay at their defaults.
+     */
+    protected bool $typeOnly = false;
+
     /** DB table name. Defaults to snake_case plural of the resource. */
     protected ?string $table = null;
 
@@ -88,7 +97,8 @@ abstract class Resource
      * accessor bodies live in your model extension; declare the read-only type
      * here so it flows to the API Resource and the frontend Shape.
      *
-     * String shorthand for the type, or an array for nullable:
+     * String shorthand for the type, or an array for nullable, an enum
+     * ('values') or one the resource leaves out ('inResource' => false):
      *
      *   protected array $appends = [
      *       'has_password' => 'boolean',
@@ -96,6 +106,20 @@ abstract class Resource
      *   ];
      */
     protected array $appends = [];
+
+    /**
+     * Values the API resource adds that are neither columns nor accessors, in
+     * the order it sends them. A value is a type string, or an array in
+     * canonical form whose 'of' (a list) and 'fields' (an object) entries may
+     * themselves be type strings:
+     *
+     *   protected array $resourceFields = [
+     *       'can_edit' => 'boolean',
+     *       'roles' => ['type' => 'list', 'of' => 'string'],
+     *       'plan' => ['type' => 'string', 'values' => ['free', 'team'], 'nullable' => true],
+     *   ];
+     */
+    protected array $resourceFields = [];
 
     /** Declare every column, plus composite indexes. */
     abstract public function fields(Blueprint $table): void;
@@ -132,6 +156,8 @@ abstract class Resource
             'udoVersion' => 1,
             'resource' => $this->resourceName(),
         ];
+
+        if ($this->typeOnly) $doc['typeOnly'] = true;
 
         if ($this->table !== null) $doc['table'] = $this->table;
         if (!$this->timestamps) $doc['timestamps'] = false;
@@ -178,6 +204,14 @@ abstract class Resource
             $doc['appends'] = $appends;
         }
 
+        if ($this->resourceFields !== []) {
+            $resourceFields = [];
+            foreach ($this->resourceFields as $name => $spec) {
+                $resourceFields[$name] = self::value($spec, "Resource field '{$name}'");
+            }
+            $doc['resourceFields'] = $resourceFields;
+        }
+
         $indexes = $blueprint->indexesToArray();
         if ($indexes !== []) $doc['indexes'] = $indexes;
 
@@ -193,6 +227,39 @@ abstract class Resource
             $this->toDocument(),
             JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR,
         );
+    }
+
+    /**
+     * A value type in canonical form: a type string becomes ['type' => ...],
+     * and the 'of' and 'fields' entries of a list or object are normalised
+     * in turn, at any depth.
+     */
+    private static function value(mixed $spec, string $where): array
+    {
+        if (is_string($spec)) {
+            return ['type' => $spec];
+        }
+        if (!is_array($spec) || !isset($spec['type']) || !is_string($spec['type'])) {
+            throw new \LogicException(
+                "{$where} must be a type string or an array with a 'type', e.g. ['type' => 'list', 'of' => 'string'].",
+            );
+        }
+        if ($spec['type'] === 'list') {
+            if (!array_key_exists('of', $spec)) {
+                throw new \LogicException("{$where} is a list, so it needs 'of', the type of each item.");
+            }
+            $spec['of'] = self::value($spec['of'], "{$where} (its 'of')");
+        } elseif ($spec['type'] === 'object') {
+            if (!isset($spec['fields']) || !is_array($spec['fields']) || $spec['fields'] === []) {
+                throw new \LogicException("{$where} is an object, so it needs 'fields', at least one.");
+            }
+            $fields = [];
+            foreach ($spec['fields'] as $key => $value) {
+                $fields[$key] = self::value($value, "{$where} (its field '{$key}')");
+            }
+            $spec['fields'] = $fields;
+        }
+        return $spec;
     }
 
     private function resourceName(): string

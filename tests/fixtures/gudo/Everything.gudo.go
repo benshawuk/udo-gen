@@ -21,6 +21,13 @@ func Everything(r *gudo.Resource) {
 	r.Nav().Section("Admin").Icon("boxes").Order(5)
 	r.Append("is_ready", gudo.TypeBoolean)
 	r.Append("display_name", gudo.TypeString).Nullable()
+	r.Append("tier", gudo.TypeString).Values("a", "b").NotInResource()
+	r.ResourceField("can_edit", gudo.TypeBoolean)
+	r.ResourceField("scores", gudo.ListOf(gudo.ObjectOf(func(o *gudo.ValueFields) {
+		o.Field("label", gudo.TypeString)
+		o.Field("value", gudo.TypeDecimal).Nullable()
+	}))).Nullable()
+	r.ResourceField("grade", gudo.TypeInteger).Values(1, 2)
 
 	t := r.Fields()
 	t.String("title").Required().Min(2).Max(120).Label("x.fields.title").
@@ -28,14 +35,14 @@ func Everything(r *gudo.Resource) {
 		BackendRules("unique:everythings,title").FrontendRules("startsWith:a").
 		SkipBackendRules("min").SkipFrontendRules("max")
 	t.String("code", 8).Format("reference").Unique().Index().Default("none").RenamedFrom("old_code")
-	t.String("slug_thing").Format("slug").Nullable()
+	t.String("slug_thing").Format("slug").Nullable().NotInResource()
 	t.String("secret").Hidden().Cast("encrypted")
 	t.Enum("status", "draft", "live")
 	t.Integer("level").Values(1, 2, 3).Default(nil)
 	t.Double("ratio").Min(0.5).Max(99.75).Default(1.25)
 	t.Boolean("active").Default(false)
 	t.Decimal("price", 10, 2)
-	t.ForeignID("owner_id").References("users.id").CascadeOnDelete().DisplayField("name")
+	t.ForeignID("owner_id").References("users.id").CascadeOnDelete().DisplayField("name").BelongsTo("holder")
 
 	t.Unique("title", "code").Name("everything_title_code")
 	t.Index("status", "level")
@@ -45,7 +52,7 @@ func Everything(r *gudo.Resource) {
 	rel.HasMany("items", "Item").ForeignKey("everything_id").LocalKey("id")
 	rel.BelongsToMany("tags", "Tag").Pivot("everything_tag")
 	rel.MorphMany("comments", "Comment").MorphName("commentable")
-	rel.MorphTo("subject", "Everything").MorphName("subjectable")
+	rel.MorphTo("subject", "Everything").MorphName("subjectable").Models("Everything", "Item")
 
 	v := r.Views()
 	v.Form().Fields("title", "code").Layout(gudo.TwoColumn)

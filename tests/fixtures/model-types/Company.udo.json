@@ -1,0 +1,16 @@
+{
+  "$schema": "../../../schema/udo-v1.schema.json",
+  "udoVersion": 1,
+  "resource": "Company",
+  "tenant": false,
+  "routeKey": "code",
+  "fields": {
+    "code": { "type": "string", "required": true, "unique": true, "max": 20 },
+    "name": { "type": "string", "required": true, "max": 200 },
+    "founded_on": { "type": "date", "nullable": true }
+  },
+  "relationships": {
+    "projects": { "type": "hasMany", "model": "Project" }
+  },
+  "controller": { "mode": "auto", "eagerLoad": ["projects"] }
+}

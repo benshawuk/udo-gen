@@ -87,20 +87,20 @@ impl OnDelete {
 
 /// A scalar default value: string, number, boolean or null.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Value {
+pub enum Scalar {
     Null,
     Bool(bool),
     Num(Number),
     Str(String),
 }
 
-impl Value {
+impl Scalar {
     fn to_json(&self) -> Json {
         match self {
-            Value::Null => Json::Null,
-            Value::Bool(b) => Json::Bool(*b),
-            Value::Num(n) => Json::Num(*n),
-            Value::Str(s) => Json::Str(s.clone()),
+            Scalar::Null => Json::Null,
+            Scalar::Bool(b) => Json::Bool(*b),
+            Scalar::Num(n) => Json::Num(*n),
+            Scalar::Str(s) => Json::Str(s.clone()),
         }
     }
 }
@@ -114,8 +114,8 @@ pub enum EnumValue {
 
 macro_rules! scalar_from {
     ($($t:ty),*) => {$(
-        impl From<$t> for Value {
-            fn from(n: $t) -> Self { Value::Num(n.into()) }
+        impl From<$t> for Scalar {
+            fn from(n: $t) -> Self { Scalar::Num(n.into()) }
         }
         impl From<$t> for EnumValue {
             fn from(n: $t) -> Self { EnumValue::Num(n.into()) }
@@ -124,19 +124,19 @@ macro_rules! scalar_from {
 }
 scalar_from!(i8, i16, i32, i64, u8, u16, u32, u64, isize, usize, f32, f64);
 
-impl From<bool> for Value {
+impl From<bool> for Scalar {
     fn from(b: bool) -> Self {
-        Value::Bool(b)
+        Scalar::Bool(b)
     }
 }
-impl From<&str> for Value {
+impl From<&str> for Scalar {
     fn from(s: &str) -> Self {
-        Value::Str(s.to_string())
+        Scalar::Str(s.to_string())
     }
 }
-impl From<String> for Value {
+impl From<String> for Scalar {
     fn from(s: String) -> Self {
-        Value::Str(s)
+        Scalar::Str(s)
     }
 }
 impl From<&str> for EnumValue {
@@ -148,6 +148,19 @@ impl From<String> for EnumValue {
     fn from(s: String) -> Self {
         EnumValue::Str(s)
     }
+}
+
+/// An enum's values as JSON.
+pub(crate) fn enum_json(values: &[EnumValue]) -> Json {
+    Json::Arr(
+        values
+            .iter()
+            .map(|v| match v {
+                EnumValue::Num(n) => Json::Num(*n),
+                EnumValue::Str(s) => Json::Str(s.clone()),
+            })
+            .collect(),
+    )
 }
 
 pub(crate) fn strings<I, S>(items: I) -> Vec<String>
@@ -169,7 +182,7 @@ pub struct Field {
     nullable: bool,
     unique: bool,
     index: bool,
-    default: Option<Value>,
+    default: Option<Scalar>,
     max: Option<Number>,
     min: Option<Number>,
     length: Option<i64>,
@@ -182,6 +195,8 @@ pub struct Field {
     label: Option<String>,
     hidden: bool,
     cast: Option<String>,
+    belongs_to: Option<Option<String>>,
+    not_in_resource: bool,
     renamed_from: Option<String>,
     backend_rules: Vec<String>,
     frontend_rules: Vec<String>,
@@ -215,6 +230,8 @@ impl Field {
             label: None,
             hidden: false,
             cast: None,
+            belongs_to: None,
+            not_in_resource: false,
             renamed_from: None,
             backend_rules: Vec::new(),
             frontend_rules: Vec::new(),
@@ -256,14 +273,14 @@ impl Field {
     }
 
     /// Default value: `.default("draft")`, `.default(0)`, `.default(false)`.
-    pub fn default(&mut self, value: impl Into<Value>) -> &mut Self {
+    pub fn default(&mut self, value: impl Into<Scalar>) -> &mut Self {
         self.default = Some(value.into());
         self
     }
 
     /// An explicit `"default": null`.
     pub fn default_null(&mut self) -> &mut Self {
-        self.default = Some(Value::Null);
+        self.default = Some(Scalar::Null);
         self
     }
 
@@ -353,6 +370,26 @@ impl Field {
     /// Override the inferred Eloquent cast, e.g. `"hashed"`.
     pub fn cast(&mut self, cast: &str) -> &mut Self {
         self.cast = Some(cast.into());
+        self
+    }
+
+    /// foreignId only: names the belongsTo relation this key implies, for a key whose name does not
+    /// give it (`reviewed_by` -> `"reviewer"`). The default is the key without `_id`, in camelCase.
+    pub fn belongs_to(&mut self, name: &str) -> &mut Self {
+        self.belongs_to = Some(Some(name.into()));
+        self
+    }
+
+    /// foreignId only: the key implies no relation at all (`"belongsTo": false`).
+    pub fn no_belongs_to(&mut self) -> &mut Self {
+        self.belongs_to = Some(None);
+        self
+    }
+
+    /// Left out of the API resource, though it still appears where the row is serialised whole (a
+    /// loaded relation). Unlike `hidden`, it is not in Laravel's `$hidden`.
+    pub fn not_in_resource(&mut self) -> &mut Self {
+        self.not_in_resource = true;
         self
     }
 
@@ -480,6 +517,14 @@ impl Field {
         opt_str(&mut out, "label", &self.label);
         flag(&mut out, "hidden", self.hidden);
         opt_str(&mut out, "cast", &self.cast);
+        match &self.belongs_to {
+            Some(Some(name)) => out.set("belongsTo", Json::Str(name.clone())),
+            Some(None) => out.set("belongsTo", Json::Bool(false)),
+            None => {}
+        }
+        if self.not_in_resource {
+            out.set("inResource", Json::Bool(false));
+        }
         opt_str(&mut out, "renamedFrom", &self.renamed_from);
 
         let mut validation = Json::object();

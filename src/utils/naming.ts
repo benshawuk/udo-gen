@@ -65,16 +65,23 @@ export function defaultTable(resource: string): string {
 /**
  * Given a field name like 'category_id' and references like 'categories.id',
  * derive the relationship name ('category') and related model PascalCase name ('Category').
+ *
+ * `belongsTo` is the field's own `belongsTo` facet: a name renames the
+ * relation (never the target), so a key whose name does not give it
+ * (`reviewed_by`) can still imply one; false means no relation at all. Left
+ * out, only a key ending in `_id` implies a relation.
  */
-export function deriveBelongsTo(fieldName: string, references?: string): {
+export function deriveBelongsTo(fieldName: string, references?: string, belongsTo?: string | false): {
   relationName: string;
   model: string;
 } | null {
-  if (!fieldName.endsWith('_id')) return null;
+  if (belongsTo === false) return null;
+  const endsWithId = fieldName.endsWith('_id');
+  if (!endsWithId && belongsTo === undefined) return null;
   // 'category_id' -> 'category', 'storage_connection_id' -> 'storageConnection'
   // (camelCase, consistent with declared hasMany/belongsToMany relation names)
-  const base = fieldName.slice(0, -3);
-  const relationName = snakeToCamel(base);
+  const base = endsWithId ? fieldName.slice(0, -3) : fieldName;
+  const relationName = belongsTo ?? snakeToCamel(base);
 
   let model: string;
   if (references) {

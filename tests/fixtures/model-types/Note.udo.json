@@ -1,0 +1,15 @@
+{
+  "$schema": "../../../schema/udo-v1.schema.json",
+  "udoVersion": 1,
+  "resource": "Note",
+  "tenant": false,
+  "fields": {
+    "body": { "type": "text", "required": true },
+    "notable_type": { "type": "string", "required": true, "max": 120 },
+    "notable_id": { "type": "unsignedBigInteger", "required": true },
+    "pinned": { "type": "boolean", "default": false }
+  },
+  "relationships": {
+    "notable": { "type": "morphTo", "model": "Project", "morphName": "notable", "models": ["Project"] }
+  }
+}

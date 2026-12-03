@@ -9,6 +9,8 @@ class Relation
     private ?string $localKey = null;
     private ?string $pivot = null;
     private ?string $morphName = null;
+    /** @var list<string>|null */
+    private ?array $models = null;
 
     public function __construct(
         private string $type,
@@ -44,6 +46,13 @@ class Relation
         return $this;
     }
 
+    /** For morphTo: every model that can be the parent, for the frontend type. */
+    public function models(string ...$models): static
+    {
+        $this->models = array_values($models);
+        return $this;
+    }
+
     public function toArray(): array
     {
         $out = ['type' => $this->type, 'model' => $this->model];
@@ -51,6 +60,7 @@ class Relation
         if ($this->localKey !== null) $out['localKey'] = $this->localKey;
         if ($this->pivot !== null) $out['pivot'] = $this->pivot;
         if ($this->morphName !== null) $out['morphName'] = $this->morphName;
+        if ($this->models !== null) $out['models'] = $this->models;
         return $out;
     }
 }

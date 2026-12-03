@@ -68,6 +68,8 @@ type Field struct {
 	label        string
 	hidden       bool
 	cast         string
+	belongsTo    any
+	notInRes     bool
 	renamedFrom  string
 	backend      []string
 	frontend     []string
@@ -170,6 +172,19 @@ func (f *Field) Hidden() *Field { f.hidden = true; return f }
 // Cast overrides the inferred Eloquent cast, e.g. "hashed", "encrypted".
 func (f *Field) Cast(cast string) *Field { f.cast = cast; return f }
 
+// BelongsTo names the belongsTo relation a foreignId implies, for a key whose
+// name does not give it ("reviewed_by" -> "reviewer"). The default is the key
+// without _id, in camelCase.
+func (f *Field) BelongsTo(name string) *Field { f.belongsTo = name; return f }
+
+// NoBelongsTo declares a foreignId that implies no relation at all.
+func (f *Field) NoBelongsTo() *Field { f.belongsTo = false; return f }
+
+// NotInResource leaves the column out of the API resource. It still appears
+// where the row is serialised whole (a loaded relation); unlike Hidden, it is
+// not in Laravel's $hidden.
+func (f *Field) NotInResource() *Field { f.notInRes = true; return f }
+
 // RenamedFrom records the field's previous name, so `udo migrate` emits a
 // renameColumn instead of a drop plus an add.
 func (f *Field) RenamedFrom(previousName string) *Field { f.renamedFrom = previousName; return f }
@@ -267,6 +282,12 @@ func (f *Field) toObject() *object {
 	}
 	if f.cast != "" {
 		o.set("cast", f.cast)
+	}
+	if f.belongsTo != nil {
+		o.set("belongsTo", f.belongsTo)
+	}
+	if f.notInRes {
+		o.set("inResource", false)
 	}
 	if f.renamedFrom != "" {
 		o.set("renamedFrom", f.renamedFrom)

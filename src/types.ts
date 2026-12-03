@@ -79,6 +79,19 @@ export interface UdoField {
   /** Override the inferred Eloquent cast, e.g. 'hashed', 'encrypted', 'encrypted:array'. */
   cast?: string;
   /**
+   * foreignId only. The name of the belongsTo relation this key implies, for
+   * a key whose name does not give it (`created_by` -> 'creator'), or false
+   * for no relation at all. Default: the field name without `_id`, in
+   * camelCase; a foreignId not ending in `_id` implies none.
+   */
+  belongsTo?: string | false;
+  /**
+   * false: the API resource leaves this column out, though it still appears
+   * where the row is serialised whole (a loaded relation, WIRE 5.3). Unlike
+   * `hidden`, it is not in Laravel's $hidden. Default true.
+   */
+  inResource?: boolean;
+  /**
    * The field's previous name. `udo migrate` emits a renameColumn instead of a
    * drop plus add when the snapshot still has the old name and not the new
    * one. Harmless to leave in place once the rename has been migrated.
@@ -104,6 +117,8 @@ export interface UdoRelationship {
   localKey?: string;
   pivot?: string;
   morphName?: string;
+  /** morphTo only: every model that can be the parent, for the frontend type. */
+  models?: string[];
 }
 
 export interface UdoIndex {
@@ -165,10 +180,60 @@ export interface UdoReference {
   prefix: string;
 }
 
+/**
+ * The type of a value the API sends that is not a column: a resource field,
+ * or any part of one. Canonical form is always the object; the authoring
+ * formats accept shorthands and normalise to this.
+ */
+export type UdoValue = UdoScalarValue | UdoListValue | UdoObjectValue;
+
+export interface UdoScalarValue {
+  /** Any primitive type but foreignId, which is a column, never a computed value. */
+  type: Exclude<PrimitiveType, 'foreignId'>;
+  /** The value may be null as well. Default false. */
+  nullable?: boolean;
+  /** An enum: the value is always one of these. */
+  values?: (string | number)[];
+}
+
+export interface UdoListValue {
+  type: 'list';
+  /** The type of every item. */
+  of: UdoValue;
+  /** The list may be null as well (an empty list is not null). Default false. */
+  nullable?: boolean;
+}
+
+export interface UdoObjectValue {
+  type: 'object';
+  /** Keys in the order they are sent. At least one. */
+  fields: Record<string, UdoValue>;
+  /** The object may be null as well. Default false. */
+  nullable?: boolean;
+}
+
+/** One `appends` entry. Existing documents ({type, nullable}) stay valid. */
+export interface UdoAppend {
+  /** The type the accessor returns. */
+  type: PrimitiveType;
+  /** The accessor may return null. Default false. */
+  nullable?: boolean;
+  /** An enum: the accessor always returns one of these. */
+  values?: (string | number)[];
+  /** false: the resource leaves it out; it still appears in the related form. Default true. */
+  inResource?: boolean;
+}
+
 export interface UdoDocument {
   $schema?: string;
   udoVersion: 1;
   resource: string;
+  /**
+   * A type-only description: a model udo-gen does not generate (a framework
+   * package or the app owns its table, model and endpoints). Yields the
+   * frontend types and nothing else. Default false.
+   */
+  typeOnly?: boolean;
   table?: string;
   softDeletes?: boolean;
   timestamps?: boolean;
@@ -205,7 +270,14 @@ export interface UdoDocument {
    * Accessor bodies live in the model extension; the declared read-only type
    * flows to the API Resource and the frontend Shape.
    */
-  appends?: Record<string, { type: PrimitiveType; nullable?: boolean }>;
+  appends?: Record<string, UdoAppend>;
+  /**
+   * Values the API resource adds that are neither columns nor accessors,
+   * in the order it sends them (after the appends). Each backend's generated
+   * resource gets them from a hook the developer writes. Not in the related
+   * form.
+   */
+  resourceFields?: Record<string, UdoValue>;
   views?: {
     form?: UdoFormView;
     table?: UdoTableView;

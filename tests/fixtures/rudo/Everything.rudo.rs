@@ -20,17 +20,28 @@ pub fn define() -> Resource {
         .nav(Nav::new().section("Admin").icon("boxes").order(5))
         .append("is_ready", Type::Boolean)
         .append_nullable("display_name", Type::String)
+        .append_with("tier", Append::new(Type::String).values(["a", "b"]).not_in_resource())
+        .resource_field("can_edit", Type::Boolean)
+        .resource_field(
+            "scores",
+            Value::list(Value::object(|o| {
+                o.field("label", Type::String);
+                o.field("value", Value::from(Type::Decimal).nullable());
+            }))
+            .nullable(),
+        )
+        .resource_field("grade", Value::from(Type::Integer).values([1, 2]))
         .fields(|t| {
             t.string("title").required().min(2).max(120).label("x.fields.title")
                 .widget("textarea").help("x.help").placeholder("x.ph").display_format("currency:USD")
                 .backend_rules(["unique:everythings,title"]).frontend_rules(["startsWith:a"])
                 .skip_frontend(["max"]);
             t.string("code").length(8).format("reference").unique().index().default("none").renamed_from("old_code");
-            t.string("slug_thing").format("slug").nullable();
+            t.string("slug_thing").format("slug").nullable().not_in_resource();
             t.string("secret").hidden().cast("encrypted");
             t.enumeration("status", ["draft", "live"]);
             t.decimal("price").precision(10).scale(2);
-            t.foreign_id("owner_id").references("users.id").cascade_on_delete().display_field("name");
+            t.foreign_id("owner_id").references("users.id").cascade_on_delete().display_field("name").belongs_to("holder");
 
             t.unique(["title", "code"]).name("everything_title_code");
         })
@@ -38,7 +49,7 @@ pub fn define() -> Resource {
             r.has_many("items", "Item").foreign_key("everything_id").local_key("id");
             r.belongs_to_many("tags", "Tag").pivot("everything_tag");
             r.morph_many("comments", "Comment").morph_name("commentable");
-            r.morph_to("subject", "Everything").morph_name("subjectable");
+            r.morph_to("subject", "Everything").morph_name("subjectable").models(["Everything", "Item"]);
         })
         .views(|v| {
             v.form().fields(["title", "code"]).layout(Layout::TwoColumn);

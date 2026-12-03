@@ -303,6 +303,11 @@ class Everything extends Resource
     protected array $appends = [
         'is_ready' => 'boolean',
         'display_name' => ['type' => 'string', 'nullable' => true],
+        'tier' => ['type' => 'string', 'values' => ['a', 'b'], 'inResource' => false],
+    ];
+    protected array $resourceFields = [
+        'can_edit' => 'boolean',
+        'scores' => ['type' => 'list', 'of' => ['type' => 'object', 'fields' => ['label' => 'string']]],
     ];
 
     public function fields(Blueprint $table): void
@@ -312,11 +317,11 @@ class Everything extends Resource
             ->rules(backend: ['unique:everythings,title'], frontend: ['startsWith:a'])
             ->skipRules(frontend: ['max']);
         $table->string('code', 8)->format('reference')->unique()->index()->default('none')->renamedFrom('old_code');
-        $table->string('slug_thing')->format('slug')->nullable();
+        $table->string('slug_thing')->format('slug')->nullable()->inResource(false);
         $table->string('secret')->hidden()->cast('encrypted');
         $table->enum('status', ['draft', 'live']);
         $table->decimal('price', 10, 2);
-        $table->foreignId('owner_id')->references('users.id')->cascadeOnDelete()->displayField('name');
+        $table->foreignId('owner_id')->references('users.id')->cascadeOnDelete()->displayField('name')->belongsTo('holder');
 
         $table->unique(['title', 'code'], 'everything_title_code');
     }
@@ -326,7 +331,7 @@ class Everything extends Resource
         $relations->hasMany('items', 'Item')->foreignKey('everything_id')->localKey('id');
         $relations->belongsToMany('tags', 'Tag')->pivot('everything_tag');
         $relations->morphMany('comments', 'Comment', 'commentable');
-        $relations->morphTo('subject', 'Everything', morphName: 'subjectable');
+        $relations->morphTo('subject', 'Everything', morphName: 'subjectable')->models('Everything');
     }
 
     public function views(Views $views): void
@@ -357,7 +362,9 @@ class Everything extends Resource
 
     // Document level - every schema property must be expressible ($schema is
     // JSON-editor-only, so it is exempt).
-    const docProps = Object.keys(schema.properties).filter((p) => p !== '$schema');
+    // typeOnly cannot sit beside the backend facts this document declares;
+    // the type-only User twin (tests/authoring/model-types.test.ts) covers it.
+    const docProps = Object.keys(schema.properties).filter((p) => p !== '$schema' && p !== 'typeOnly');
     for (const prop of docProps) {
       expect(doc, `document property '${prop}' missing from PUDO output`).toHaveProperty(prop);
     }
@@ -404,13 +411,23 @@ class Everything extends Resource
     }
 
     // Spot-check the two serialization-control additions round-trip correctly.
-    expect(doc.relationships.subject).toEqual({ type: 'morphTo', model: 'Everything', morphName: 'subjectable' });
+    expect(doc.relationships.subject).toEqual({
+      type: 'morphTo',
+      model: 'Everything',
+      morphName: 'subjectable',
+      models: ['Everything'],
+    });
     expect(doc.tenant).toBe('owner_id');
     expect(doc.writes).toBe('readonly');
     expect(doc.fields.secret).toMatchObject({ hidden: true, cast: 'encrypted' });
     expect(doc.appends).toEqual({
       is_ready: { type: 'boolean' },
       display_name: { type: 'string', nullable: true },
+      tier: { type: 'string', values: ['a', 'b'], inResource: false },
+    });
+    expect(doc.resourceFields).toEqual({
+      can_edit: { type: 'boolean' },
+      scores: { type: 'list', of: { type: 'object', fields: { label: { type: 'string' } } } },
     });
   });
 

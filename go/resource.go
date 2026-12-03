@@ -20,6 +20,7 @@ import (
 // document, exactly as PUDO does.
 type Resource struct {
 	name          string
+	typeOnly      bool
 	table         string
 	noTimestamps  bool
 	softDeletes   bool
@@ -35,6 +36,8 @@ type Resource struct {
 	nav           *NavConfig
 	appendNames   []string
 	appends       map[string]*Appended
+	fieldNames    []string
+	resFields     map[string]*ResourceField
 	fields        *Blueprint
 	relations     *Relations
 	views         *Views
@@ -46,6 +49,7 @@ func New(name string) *Resource {
 	return &Resource{
 		name:      name,
 		appends:   map[string]*Appended{},
+		resFields: map[string]*ResourceField{},
 		fields:    newBlueprint(),
 		relations: newRelations(),
 		views:     &Views{},
@@ -68,6 +72,11 @@ const (
 
 // Name overrides the resource name, which otherwise comes from the file name.
 func (r *Resource) Name(name string) *Resource { r.name = name; return r }
+
+// TypeOnly marks a type-only description: a model udo-gen does not generate
+// (a framework package or the app owns its table, model and endpoints). It
+// yields the frontend types and nothing else.
+func (r *Resource) TypeOnly() *Resource { r.typeOnly = true; return r }
 
 // Table sets the DB table name, which otherwise is the snake_case plural of
 // the resource.
@@ -166,12 +175,51 @@ func (n *NavConfig) Order(order int) *NavConfig { n.order = &order; return n }
 
 // Appended is a computed accessor appended to serialisation.
 type Appended struct {
-	typ      Type
-	nullable bool
+	typ           Type
+	nullable      bool
+	values        []any
+	notInResource bool
 }
 
 // Nullable marks the appended attribute as nullable.
 func (a *Appended) Nullable() *Appended { a.nullable = true; return a }
+
+// Values makes the appended attribute an enum: the accessor always returns
+// one of these, strings or numbers.
+func (a *Appended) Values(values ...any) *Appended {
+	out := make([]any, 0, len(values))
+	for _, value := range values {
+		v, err := scalar(value, false, false)
+		if err != nil {
+			failAt(1, "Values: %v", err)
+		}
+		out = append(out, v)
+	}
+	if len(out) == 0 {
+		failAt(1, "Values: an enum needs at least one value.")
+	}
+	a.values = out
+	return a
+}
+
+// NotInResource leaves the appended attribute out of the API resource. It
+// still appears where the row is serialised whole (a loaded relation).
+func (a *Appended) NotInResource() *Appended { a.notInResource = true; return a }
+
+// ResourceField declares a value the API resource adds that is neither a
+// column nor an accessor (can_edit for the signed-in user, a count), in the
+// order it is sent, after the appends. The generated resource gets it from a
+// hook you write. It never appears in a loaded relation.
+func (r *Resource) ResourceField(name string, v Value) *ResourceField {
+	if _, ok := r.resFields[name]; ok {
+		failAt(1, "Resource field '%s' is declared twice.", name)
+	}
+	checkValue(1, v)
+	f := &ResourceField{decl: valueDecl{v: v}}
+	r.fieldNames = append(r.fieldNames, name)
+	r.resFields[name] = f
+	return f
+}
 
 // Append declares a computed accessor (Laravel $appends) with its read-only
 // type. The accessor body lives in the model extension.
@@ -198,6 +246,9 @@ func (r *Resource) document() *object {
 	doc := newObject()
 	doc.set("udoVersion", 1)
 	doc.set("resource", r.name)
+	if r.typeOnly {
+		doc.set("typeOnly", true)
+	}
 	if r.table != "" {
 		doc.set("table", r.table)
 	}
@@ -276,9 +327,22 @@ func (r *Resource) document() *object {
 			if a.nullable {
 				ao.set("nullable", true)
 			}
+			if a.values != nil {
+				ao.set("values", a.values)
+			}
+			if a.notInResource {
+				ao.set("inResource", false)
+			}
 			o.set(name, ao)
 		}
 		doc.set("appends", o)
+	}
+	if len(r.fieldNames) > 0 {
+		o := newObject()
+		for _, name := range r.fieldNames {
+			o.set(name, r.resFields[name].decl.toObject())
+		}
+		doc.set("resourceFields", o)
 	}
 	if len(r.fields.indexes) > 0 {
 		doc.set("indexes", r.fields.indexesArray())

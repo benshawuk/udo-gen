@@ -35,6 +35,10 @@ const schemaProps: Record<string, Record<string, { description?: string }> | und
   UdoNav: schema.properties.nav.properties,
   UdoReference: schema.properties.reference.properties,
   UdoTenant: schema.properties.tenant.oneOf.find((o: { type?: string }) => o.type === 'object')?.properties,
+  UdoAppend: schema.properties.appends.patternProperties['^[a-z][a-z0-9_]*$'].properties,
+  UdoScalarValue: schema.$defs.value.oneOf[0].properties,
+  UdoListValue: schema.$defs.value.oneOf[1].properties,
+  UdoObjectValue: schema.$defs.value.oneOf[2].properties,
 };
 
 const source = ts.createSourceFile(

@@ -30,19 +30,21 @@ mod field;
 pub mod json;
 mod relations;
 mod resource;
+mod value;
 mod views;
 
 pub use blueprint::{Blueprint, Index};
-pub use field::{EnumValue, Field, OnDelete, Type, Value};
+pub use field::{EnumValue, Field, OnDelete, Scalar, Type};
 pub use relations::{Relation, Relations};
 pub use resource::{Controller, Nav, Resource, Tenant, TenantOptions, Writes};
+pub use value::{Append, Value, ValueFields};
 pub use views::{col, Align, CardView, Column, FormView, Layout, TableView, Views};
 
 /// Everything a RUDO file needs: `use rudo::prelude::*;`.
 pub mod prelude {
     pub use crate::{
-        col, Align, Blueprint, Controller, Layout, Nav, OnDelete, Relations, Resource, Tenant, Type,
-        Views, Writes,
+        col, Align, Append, Blueprint, Controller, Layout, Nav, OnDelete, Relations, Resource, Tenant, Type,
+        Value, Views, Writes,
     };
 }
 

@@ -474,3 +474,22 @@ describe('laravel-go backend: database names and MySQL rules', () => {
     expect(runtime).toBe(read(repo, 'templates/go/runtime.go.eta'));
   });
 });
+
+describe('laravel-go backend: review fixes', () => {
+  const widget: UdoDocument = { udoVersion: 1, resource: 'Widget', fields: { name: { type: 'string' } } };
+
+  it('inserts the routes block into a one-line func API, not the next function (finding 11)', () => {
+    const oneLine = DEFAULT_API_ROUTES.replace('{\n}\n', '{}\n\n// next is not API.\nfunc next() {\n\t_ = "}"\n}\n');
+    const result = patchRoutes(oneLine, widget, {}, 'app');
+    const api = result.contents.slice(result.contents.indexOf('func API'), result.contents.indexOf('func next'));
+    expect(api).toContain('>>> udo-gen:routes');
+    expect(result.contents.slice(result.contents.indexOf('func next'))).not.toContain('udo-gen');
+    expect(patchRoutes(result.contents, widget, {}, 'app').changed).toBe(false);
+  });
+
+  it('patches migrations.go with a brace inside a comment or string (finding 12)', () => {
+    const registry = 'package migrations\n\nimport "go.laravel.com/db"\n\n// All lists them { in order.\nvar All = []db.Migration{\n\t// a { b\n\t{Name: "x}", Run: x},\n}\n\nfunc after() {}\n';
+    const patched = patchRegistry(registry, [{ name: 'y', func: 'y' }]).contents;
+    expect(patched).toContain('\t{Name: "x}", Run: x},\n\t{Name: "y", Run: y},\n}\n\nfunc after() {}');
+  });
+});

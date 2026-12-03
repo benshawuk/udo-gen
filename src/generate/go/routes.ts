@@ -1,6 +1,7 @@
 import type { ProjectConfig } from '../../config.js';
 import type { UdoDocument } from '../../types.js';
 import { alignKeyValues, goString, handlerPackage, routeParam, routePath } from './names.js';
+import { funcBody } from './source.js';
 
 /**
  * The routes/api.go patch: one sentinel-delimited block at the end of
@@ -270,12 +271,12 @@ export function patchRoutes(existing: string, doc: UdoDocument, config: ProjectC
     }
     contents = existing.slice(0, block.start) + rendered + existing.slice(block.end);
   } else {
-    const fnStart = existing.indexOf(fn[0]);
-    const close = existing.indexOf('\n}', fnStart);
-    if (close === -1) throw new Error('routes/api.go: could not find the end of func API.');
-    const before = existing.slice(0, close + 1);
-    const hasBody = before.slice(existing.indexOf('{', fnStart) + 1).trim().length > 0;
-    contents = `${before}${hasBody ? '\n' : ''}${rendered}${existing.slice(close + 1)}`;
+    const body = funcBody(existing, 'API', 'routes/api.go');
+    if (!body) throw new Error('routes/api.go: could not find the end of func API.');
+    const hasBody = existing.slice(body.open + 1, body.close).trim().length > 0;
+    let before = existing.slice(0, body.close).replace(/[ \t]*$/, '');
+    if (!before.endsWith('\n')) before += '\n';
+    contents = `${before}${hasBody ? '\n' : ''}${rendered}${existing.slice(body.close)}`;
   }
 
   const imports = [

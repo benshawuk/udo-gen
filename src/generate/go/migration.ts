@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import type { UdoDocument, UdoField } from '../../types.js';
 import type { UdoDiff } from '../migration-alter.js';
 import { fitName, goName, goString, importBlock, indexName, tableOf } from './names.js';
+import { matchingBracket } from './source.js';
 import { columnCall, goLiteral, indexBytes, INNODB_KEY_LIMIT, noLiteralDefaultOnMySQL } from './types.js';
 
 /**
@@ -297,29 +298,12 @@ export function patchRegistry(existing: string | null, entries: { name: string; 
   for (const entry of entries) {
     if (contents.includes(`Name: ${goString(entry.name)}`)) continue;
     const open = contents.indexOf('{', contents.indexOf('Migration{', start));
-    const close = matchingBrace(contents, open);
+    const close = matchingBracket(contents, open, 'database/migrations/migrations.go');
     const before = contents.slice(0, close).replace(/[ \t]*$/, '');
     const line = `\t{Name: ${goString(entry.name)}, Run: ${entry.func}},\n`;
     contents = `${before.endsWith('\n') ? before : `${before}\n`}${line}${contents.slice(close)}`;
   }
   return { contents, changed: contents !== (existing ?? '') };
-}
-
-function matchingBrace(text: string, open: number): number {
-  let depth = 0;
-  let inString: string | null = null;
-  for (let i = open; i < text.length; i++) {
-    const c = text[i]!;
-    if (inString) {
-      if (c === '\\') i++;
-      else if (c === inString) inString = null;
-      continue;
-    }
-    if (c === '"' || c === '`') inString = c;
-    else if (c === '{') depth++;
-    else if (c === '}' && --depth === 0) return i;
-  }
-  throw new Error('Unbalanced braces in database/migrations/migrations.go.');
 }
 
 export function readIfExists(path: string): string | null {

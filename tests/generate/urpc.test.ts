@@ -128,6 +128,7 @@ describe('URPC generator', () => {
       'Review.urpc.ts': '',
       // Non-URPC files must be ignored.
       'Product.ts': '',
+      'Review.ts': '',
       'index.ts': '',
     });
     const manifest = buildUrpcManifest(udoDir);
@@ -137,6 +138,20 @@ describe('URPC generator', () => {
     expect(manifest).toContain('  product,');
     expect(manifest).toContain('  review,');
     expect(manifest).not.toContain("from './Product.ts'");
+  });
+
+  it('buildUrpcManifest leaves out a client whose module is missing or type-only', () => {
+    const udoDir = tempUdoDir({
+      'Product.urpc.ts': '',
+      'Review.urpc.ts': '',
+      'Tag.urpc.ts': '',
+      'Product.ts': '',
+      'Tag.ts': '// AUTO-GENERATED from the Tag type-only description by udo-gen.\n',
+    });
+    const manifest = buildUrpcManifest(udoDir);
+    expect(manifest).toContain("import { product } from './Product.urpc';");
+    expect(manifest).not.toContain('Review');
+    expect(manifest).not.toContain('Tag');
   });
 
   it('buildManifest (type modules) excludes urpc.ts and *.urpc.ts', () => {

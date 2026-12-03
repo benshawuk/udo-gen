@@ -6,6 +6,7 @@ import type { UdoDocument } from '../types.js';
 import { checkedArtifact, type PlannedAction } from './adapter.js';
 import { createEmitHelpers, planStages, resolveRun, type ArtifactActions, type GenOptions } from './index.js';
 import { moduleNames } from './manifest.js';
+import { urpcClientNames } from './urpc.js';
 import { buildModelTypes } from './model-types.js';
 import { unifiedDiff } from './diff.js';
 
@@ -146,6 +147,7 @@ export async function checkProject(paths: string[], options: CheckOptions): Prom
   const root = resolve(options.out);
   const udoDir = join(root, options.frontendRoot ?? 'resources/js', 'udo');
   const described = new Set(docs.map((d) => d.doc.resource));
+  const full = new Set(docs.filter((d) => d.doc.typeOnly !== true).map((d) => d.doc.resource));
   if (directoryGiven) {
     for (const name of moduleNames(udoDir)) {
       if (described.has(name)) continue;
@@ -157,6 +159,23 @@ export async function checkProject(paths: string[], options: CheckOptions): Prom
         reason: 'no UDO describes it: delete it',
       });
     }
+  }
+  // A URPC client needs a full UDO; one left beside a type-only module (the
+  // retire step plans its deletion, reported above) or with none at all
+  // would no longer compile. A single-file check can still see the first case.
+  for (const name of urpcClientNames(udoDir)) {
+    const path = join(udoDir, `${name}.urpc.ts`);
+    if (full.has(name) || reported.has(path)) continue;
+    if (!directoryGiven && !described.has(name)) continue;
+    stale.push({
+      path,
+      artifact: 'urpc-resource',
+      kind: 'ORPHAN',
+      diff: '',
+      reason: described.has(name)
+        ? `${name} is type-only, so it has no URPC client: delete it`
+        : 'no UDO describes it: delete it',
+    });
   }
 
   const errors: string[] = [];

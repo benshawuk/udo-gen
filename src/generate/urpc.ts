@@ -1,10 +1,10 @@
-import { existsSync, readdirSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Eta } from 'eta';
 import type { UdoDocument } from '../types.js';
 import { pascalToCamel } from '../utils/naming.js';
 import { routeKeyColumn, writesPolicy } from '../utils/doc.js';
+import { diskView, isTypeOnlyModule, type DirectoryView } from './manifest.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const templateDir = resolve(here, '..', '..', 'templates');
@@ -44,24 +44,27 @@ export async function renderUrpcResource(doc: UdoDocument): Promise<string> {
   return rendered.replace(/\n*$/, '\n');
 }
 
+/** Whether a file is a URPC client udo-gen wrote (its first line says so). */
+export function isGeneratedUrpcClient(contents: string | null): boolean {
+  return contents !== null && contents.startsWith('// AUTO-GENERATED from the ') && contents.includes(' UDO by udo-gen.');
+}
+
 /**
  * Scan the udo TS module directory for `*.urpc.ts` clients and assemble the
  * single `urpc` object, e.g. `export const urpc = { promotion, review } as const;`.
- * Sibling of buildManifest(), which handles the type modules.
+ * Sibling of buildManifest(), which handles the type modules. A client whose
+ * module is missing or type-only (so exports no endpoint) is left out: it is
+ * an orphan `udo check` reports, and importing it would not compile.
  */
-function listDir(dir: string): string[] {
-  return existsSync(dir) ? readdirSync(dir) : [];
-}
-
-export function buildUrpcManifest(udoDir: string, list: (dir: string) => string[] = listDir): string {
+export function buildUrpcManifest(udoDir: string, view: DirectoryView = diskView): string {
   const header =
     '// AUTO-GENERATED URPC client manifest. DO NOT EDIT.\n' +
     '// Refreshed on every `udo gen` run.\n\n';
 
-  const resources = list(udoDir)
-    .filter((f) => f.endsWith('.urpc.ts'))
-    .map((f) => f.slice(0, -'.urpc.ts'.length))
-    .sort();
+  const resources = urpcClientNames(udoDir, view).filter((r) => {
+    const module = view.read(join(udoDir, `${r}.ts`));
+    return module !== null && !isTypeOnlyModule(module);
+  });
 
   if (resources.length === 0) return header;
 
@@ -71,4 +74,13 @@ export function buildUrpcManifest(udoDir: string, list: (dir: string) => string[
   const members = resources.map((r) => `  ${pascalToCamel(r)},`).join('\n');
 
   return `${header}${imports}\n\nexport const urpc = {\n${members}\n} as const;\n`;
+}
+
+/** The resource names of every `{R}.urpc.ts` in a udo directory, sorted. */
+export function urpcClientNames(udoDir: string, view: DirectoryView = diskView): string[] {
+  return view
+    .list(udoDir)
+    .filter((f) => /^[A-Z][A-Za-z0-9]*\.urpc\.ts$/.test(f))
+    .map((f) => f.slice(0, -'.urpc.ts'.length))
+    .sort();
 }

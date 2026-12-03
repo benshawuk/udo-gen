@@ -1085,7 +1085,10 @@ udo check <paths...> [-o <root>] [--frontend-root <dir>] [--target <t>]
   checks its backend some other way.
 - **Stale** is any compared action that would `WRITE`, `PATCH` or `DELETE`.
   Also stale: a module in the udo directory that no checked UDO describes,
-  when a directory was given ("no UDO describes it: delete it"). Each stale
+  when a directory was given ("no UDO describes it: delete it"), and a
+  `{R}.urpc.ts` client that no full UDO describes (none at all, or a
+  type-only one: `udo gen` deletes the client of a type-only document, and
+  `urpc.ts` lists only clients whose module is full). Each stale
   path is printed with a unified diff of what is there against what would be
   written.
 - **Unresolved** relation targets (section 4.4) are errors, as are the

@@ -90,6 +90,12 @@ export interface EmitHelpers {
   read(path: string): string | null;
   /** The file names in a directory as this run sees it (planned writes included), sorted. */
   list(dir: string): string[];
+  /**
+   * Remove a file unless it is already absent (as this run sees it). Later
+   * reads and listings of the run no longer see it; under --dry-run and
+   * `udo check` the disk is left alone. Returns true when it (would have) removed one.
+   */
+  remove(path: string): boolean;
 }
 
 interface ArtifactBase {

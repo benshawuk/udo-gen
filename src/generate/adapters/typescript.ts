@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { modelTypesPath } from '../../config.js';
 import type { Adapter, ArtifactContext, CustomArtifact, EmitHelpers, FrontendAdapter } from '../adapter.js';
 import { missingTargetWarnings, renderTsModule, renderWireTypes } from '../ts-module.js';
-import { renderUrpcRuntime, renderUrpcResource, buildUrpcManifest } from '../urpc.js';
+import { renderUrpcRuntime, renderUrpcResource, buildUrpcManifest, isGeneratedUrpcClient } from '../urpc.js';
 import {
   autoformRouteKeyWarning,
   renderAutoformGenerated,
@@ -82,11 +82,33 @@ export const typescriptCore: Adapter = {
       path: (ctx) => join(udoDir(ctx), `${ctx.doc.resource}.urpc.ts`),
       render: (ctx) => renderUrpcResource(ctx.doc),
     },
+    {
+      // A type-only module exports no endpoint, so a URPC client left from
+      // when the resource was a full UDO would no longer compile: remove it
+      // (`udo check` reports it stale until then).
+      name: 'urpc-resource-retired',
+      mode: 'custom',
+      appliesTo: 'typeOnly',
+      check: true,
+      emit: (ctx, helpers) => {
+        const path = join(udoDir(ctx), `${ctx.doc.resource}.urpc.ts`);
+        if (!isGeneratedUrpcClient(helpers.read(path))) return [];
+        helpers.remove(path);
+        return [
+          {
+            artifact: 'urpc-resource-retired',
+            kind: 'DELETE',
+            path,
+            reason: `${ctx.doc.resource} is type-only, so it has no URPC client`,
+          },
+        ];
+      },
+    },
   ],
   finalize: [
     directoryManifest('manifest', inUdoDir('index.ts'), (ctx, _path, v) => buildManifest(udoDir(ctx), v)),
     // The single `urpc` object over all *.urpc.ts.
-    directoryManifest('urpc-manifest', inUdoDir('urpc.ts'), (ctx, _path, v) => buildUrpcManifest(udoDir(ctx), v.list)),
+    directoryManifest('urpc-manifest', inUdoDir('urpc.ts'), (ctx, _path, v) => buildUrpcManifest(udoDir(ctx), v)),
     // Every module's model types by name, at frontend.modelTypes.path (false: none).
     directoryManifest(
       'model-types',

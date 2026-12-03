@@ -316,6 +316,13 @@ validation or migrations (`required`, `max`, `unique`, `onDelete`, ...) are
 accepted and ignored, so dropping `typeOnly` later promotes it to a full UDO
 without rewriting its fields, and its module path does not change.
 
+Demoting a full UDO to type-only works the other way for the frontend only:
+`udo gen` deletes its generated `{R}.urpc.ts` (the type-only module exports
+no endpoint, so the client would no longer compile) and drops it from
+`urpc.ts`, and `udo check` reports a client left behind as stale. The
+backend files it generated before (model, resource, controller, routes,
+migrations) are left in place for the developer to remove or keep.
+
 ### 3.9 Resource fields
 
 A resource field is a value the API resource sends that the model does not

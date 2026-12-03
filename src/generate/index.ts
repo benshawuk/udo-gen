@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import type { ProjectConfig } from '../config.js';
 import { loadProjectConfig } from '../config.js';
@@ -78,9 +78,11 @@ export interface GenOptions {
  */
 export function createEmitHelpers(dryRun: boolean): EmitHelpers & { planned: ReadonlyMap<string, string> } {
   const planned = new Map<string, string>();
+  const removed = new Set<string>();
   const read = (path: string): string | null => {
     const mine = planned.get(path);
     if (mine !== undefined) return mine;
+    if (removed.has(path)) return null;
     return existsSync(path) ? readFileSync(path, 'utf8') : null;
   };
   return {
@@ -89,6 +91,7 @@ export function createEmitHelpers(dryRun: boolean): EmitHelpers & { planned: Rea
     writeIfNeeded(path, contents) {
       if (read(path) === contents) return false;
       planned.set(path, contents);
+      removed.delete(path);
       if (dryRun) return true;
       mkdirSync(dirname(path), { recursive: true });
       writeFileSync(path, contents, 'utf8');
@@ -96,8 +99,16 @@ export function createEmitHelpers(dryRun: boolean): EmitHelpers & { planned: Rea
     },
     list(dir) {
       const names = new Set(existsSync(dir) ? readdirSync(dir) : []);
+      for (const path of removed) if (dirname(path) === dir) names.delete(basename(path));
       for (const path of planned.keys()) if (dirname(path) === dir) names.add(basename(path));
       return [...names].sort();
+    },
+    remove(path) {
+      if (read(path) === null) return false;
+      planned.delete(path);
+      removed.add(path);
+      if (!dryRun) rmSync(path, { force: true });
+      return true;
     },
   };
 }

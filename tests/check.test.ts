@@ -100,6 +100,34 @@ describe('udo check', () => {
     expect(files.stdout).not.toContain('Gone.ts');
   }, 60_000);
 
+  it('reports a URPC client no full UDO describes, and gen removes it when the UDO turns type-only', () => {
+    const out = freshProject();
+    writeFileSync(join(out, 'udo', 'Lone.udo.json'), JSON.stringify({ udoVersion: 1, resource: 'Lone', fields: { name: { type: 'string' } } }));
+    expect(run(['gen', 'udo/Lone.udo.json', '--out', out], out).status).toBe(0);
+    rmSync(join(out, 'udo', 'Lone.udo.json'));
+    const gone = run(['check', 'udo', '--out', out, '--frontend-only'], out);
+    expect(gone.status).toBe(1);
+    expect(gone.stdout).toContain('STALE  resources/js/udo/Lone.ts  (ts-module, orphan)');
+    expect(gone.stdout).toContain('STALE  resources/js/udo/Lone.urpc.ts  (urpc-resource, orphan)');
+
+    // Demote Tag to a type-only description: its client must go, and the urpc manifest must drop it.
+    const demoted = freshProject();
+    const tagPath = join(demoted, 'udo', 'Tag.udo.json');
+    const tag = JSON.parse(readFileSync(tagPath, 'utf8')) as Record<string, unknown>;
+    delete tag.tenant;
+    writeFileSync(tagPath, JSON.stringify({ ...tag, typeOnly: true }));
+    const stale = run(['check', 'udo', '--out', demoted, '--frontend-only'], demoted);
+    expect(stale.status).toBe(1);
+    expect(stale.stdout).toContain('resources/js/udo/Tag.urpc.ts  (urpc-resource-retired, would be deleted)');
+    expect(stale.stdout).toContain('STALE  resources/js/udo/urpc.ts  (urpc-manifest, stale)');
+    const gen = run(['gen', 'udo/Tag.udo.json', '--out', demoted], demoted);
+    expect(gen.status, gen.stderr).toBe(0);
+    expect(gen.stdout).toContain('resources/js/udo/Tag.urpc.ts');
+    expect(readdirSync(join(demoted, 'resources/js/udo'))).not.toContain('Tag.urpc.ts');
+    expect(readFileSync(join(demoted, 'resources/js/udo/urpc.ts'), 'utf8')).not.toContain('tag');
+    expect(run(['check', 'udo', '--out', demoted, '--frontend-only'], demoted).status).toBe(0);
+  }, 90_000);
+
   it('fails a relation to a model no checked UDO describes, and a name that collides in the combined file', () => {
     const out = freshProject();
     rmSync(join(out, 'udo', 'User.udo.json'));

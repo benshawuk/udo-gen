@@ -8,3 +8,7 @@ license = "MIT"
 publish = false
 
 [dependencies]
+
+# Its own workspace root: installed under an app's node_modules, cargo would
+# otherwise search upward and trip over the app's Cargo.toml.
+[workspace]

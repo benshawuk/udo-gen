@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { Command } from 'commander';
 import kleur from 'kleur';
+import { gudoSetupHint } from './generate/go/names.js';
 import { parseUdoFile } from './parse.js';
 import { loadProjectConfig, type ProjectConfig } from './config.js';
 import { defaultTable } from './utils/naming.js';
@@ -206,6 +207,10 @@ program
 
     for (const action of plan) {
       if (action.warning) console.log(`${kleur.yellow('!')} ${action.warning}`);
+    }
+    if (backend.name === 'laravel-go') {
+      const hint = gudoSetupHint(options.out, path);
+      if (hint) console.log(`${kleur.yellow('!')} ${hint}`);
     }
   });
 

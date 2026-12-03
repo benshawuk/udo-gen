@@ -16,6 +16,33 @@ and stays out of the app's own build.
 - Needs: a Go toolchain (1.22 or newer, or any Go with `GOTOOLCHAIN=auto`) on
   `PATH`.
 
+## Project setup: do this first
+
+A `.gudo.go` file carries `//go:build udo`, which keeps it out of `go build`,
+`go vet` and `go test`. `go mod tidy` is different: it reads files of every
+build tag, so in a Laravel Go app it fails on the GUDO import until `go.mod`
+points the runtime at the copy shipped in the npm package. Add these two
+lines to the app's `go.mod`, once, before the first `.gudo.go` file:
+
+```
+require github.com/benshawuk/udo-gen/go/gudo v0.0.0
+
+replace github.com/benshawuk/udo-gen/go/gudo => ./node_modules/udo-gen/go
+```
+
+or, from the app root:
+
+```sh
+go mod edit \
+  -require=github.com/benshawuk/udo-gen/go/gudo@v0.0.0 \
+  -replace=github.com/benshawuk/udo-gen/go/gudo=./node_modules/udo-gen/go
+```
+
+The runtime has no dependencies, so this adds nothing else to `go.mod` or
+`go.sum`. `udo gen --backend laravel-go` prints a one-line hint with these
+lines when the app holds `.gudo.go` files and `go.mod` has neither the
+`replace` nor `ignore ./udo` (the alternative below).
+
 ## A complete, annotated example
 
 `examples/Product.gudo.go`, which a test keeps identical in output to
@@ -206,28 +233,16 @@ v.Card().Title("title").Subtitle("author.name").Body("excerpt", "status")
 ## Editor setup (optional)
 
 The evaluator needs nothing from the app. For completion, hover and
-diagnostics in the editor, and for `go mod tidy` (which, unlike `go build`,
-reads files of every build tag), give the app the runtime:
+diagnostics in the editor, keep the `require` and `replace` of "Project
+setup" above, then tell gopls to build with the tag. VS Code
+(`settings.json`):
 
-1. Require it with a `replace` to the copy shipped in the npm package:
+```json
+{ "gopls": { "buildFlags": ["-tags=udo"] } }
+```
 
-   ```sh
-   go mod edit \
-     -require=github.com/benshawuk/udo-gen/go/gudo@v0.0.0 \
-     -replace=github.com/benshawuk/udo-gen/go/gudo=./node_modules/udo-gen/go
-   ```
-
-   The runtime has no dependencies, so this adds nothing else to `go.mod` or
-   `go.sum`.
-
-2. Tell gopls to build with the tag. VS Code (`settings.json`):
-
-   ```json
-   { "gopls": { "buildFlags": ["-tags=udo"] } }
-   ```
-
-   Neovim (`lspconfig`): `settings = { gopls = { buildFlags = { "-tags=udo" } } }`.
-   `go vet -tags udo ./udo/` checks the files from the command line.
+Neovim (`lspconfig`): `settings = { gopls = { buildFlags = { "-tags=udo" } } }`.
+`go vet -tags udo ./udo/` checks the files from the command line.
 
 An app that wants no `go.mod` change can instead add `ignore ./udo` to its
 `go.mod` (Go 1.25+): `go build`, `go vet` and `go mod tidy` then skip the

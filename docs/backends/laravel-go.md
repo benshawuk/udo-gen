@@ -9,6 +9,24 @@ exactly, so the TS module, its Zod schemas, the URPC client and the `react`
 and `autoform` frontends work against it unchanged. The checklist at the end
 says how each item was verified.
 
+## Project setup
+
+Before the first `udo gen`, add the GUDO runtime to the app's `go.mod`. A
+`.gudo.go` file is kept out of the build by `//go:build udo`, but `go mod
+tidy` reads every build tag and fails on it without these two lines:
+
+```
+require github.com/benshawuk/udo-gen/go/gudo v0.0.0
+
+replace github.com/benshawuk/udo-gen/go/gudo => ./node_modules/udo-gen/go
+```
+
+(`go mod edit -require=github.com/benshawuk/udo-gen/go/gudo@v0.0.0
+-replace=github.com/benshawuk/udo-gen/go/gudo=./node_modules/udo-gen/go` writes
+them.) `udo gen --backend laravel-go` prints a one-line hint while the app
+holds `.gudo.go` files and `go.mod` lacks the `replace` (or an `ignore ./udo`).
+See [`docs/authoring/gudo.md`](../authoring/gudo.md).
+
 ## Generate, then own
 
 udo-gen keeps the machine-owned and developer-owned halves of every artifact

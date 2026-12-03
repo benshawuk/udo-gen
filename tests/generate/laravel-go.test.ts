@@ -745,3 +745,25 @@ describe('laravel-go backend: review fixes, relations, handlers and routes', () 
     }
   });
 });
+
+describe('GUDO project setup hint', () => {
+  it('asks for the runtime replace only where GUDO files exist and go.mod lacks it', async () => {
+    const { gudoSetupHint } = await import('../../src/generate/go/names.js');
+    const root = mkdtempSync(join(tmpdir(), 'udo-gudo-hint-'));
+    writeFileSync(join(root, 'go.mod'), 'module app\n\ngo 1.27\n');
+    expect(gudoSetupHint(root, 'udo/Product.udo.json')).toBeNull();
+    expect(gudoSetupHint(root, 'udo/Product.gudo.go')).toMatch(
+      /replace github\.com\/benshawuk\/udo-gen\/go\/gudo => \.\/node_modules\/udo-gen\/go/,
+    );
+    mkdirSync(join(root, 'udo'));
+    writeFileSync(join(root, 'udo', 'Product.gudo.go'), '');
+    expect(gudoSetupHint(root, 'udo/Order.udo.json')).not.toBeNull();
+    writeFileSync(
+      join(root, 'go.mod'),
+      'module app\n\nrequire github.com/benshawuk/udo-gen/go/gudo v0.0.0\n\nreplace github.com/benshawuk/udo-gen/go/gudo => ./node_modules/udo-gen/go\n',
+    );
+    expect(gudoSetupHint(root, 'udo/Product.gudo.go')).toBeNull();
+    writeFileSync(join(root, 'go.mod'), 'module app\n\nignore ./udo\n');
+    expect(gudoSetupHint(root, 'udo/Product.gudo.go')).toBeNull();
+  });
+});

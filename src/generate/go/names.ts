@@ -259,3 +259,29 @@ export function importBlock(paths: Iterable<string>, module: string): string {
   if (all.length === 1) return `import ${goString(all[0]!)}\n`;
   return `import (\n${groups.map((g) => g.map((p) => `\t${goString(p)}`).join('\n')).join('\n\n')}\n)\n`;
 }
+
+/** The GUDO runtime's module path, which a Laravel Go app requires and replaces. */
+export const GUDO_MODULE = 'github.com/benshawuk/udo-gen/go/gudo';
+
+/**
+ * A one-line hint when the app at `root` holds GUDO files (the one being
+ * generated, or any in `udo/`) but its go.mod neither replaces the GUDO
+ * runtime with the npm package's copy nor ignores ./udo: `go mod tidy` reads
+ * every build tag, so it fails on the `//go:build udo` files until it does.
+ */
+export function gudoSetupHint(root: string, udoFile: string): string | null {
+  const goMod = join(root, 'go.mod');
+  if (!existsSync(goMod)) return null;
+  const mod = readFileSync(goMod, 'utf8');
+  if (new RegExp(`^\\s*(replace\\s+)?${GUDO_MODULE.replace(/\./g, '\\.')}(\\s+\\S+)?\\s*=>`, 'm').test(mod)) return null;
+  if (/^\s*ignore\s+(\(\s*)?\.\/udo\b/m.test(mod)) return null;
+  const udoDir = join(root, 'udo');
+  const hasGudo =
+    udoFile.endsWith('.gudo.go') ||
+    (existsSync(udoDir) && readdirSync(udoDir).some((f) => f.endsWith('.gudo.go')));
+  if (!hasGudo) return null;
+  return (
+    `go.mod does not point the GUDO runtime at node_modules, so \`go mod tidy\` fails on the .gudo.go files: add ` +
+    `\`require ${GUDO_MODULE} v0.0.0\` and \`replace ${GUDO_MODULE} => ./node_modules/udo-gen/go\` (docs/authoring/gudo.md).`
+  );
+}

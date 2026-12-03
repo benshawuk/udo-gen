@@ -62,15 +62,15 @@ module (see `src/generate/`) plus an Eta template (see `templates/`), declared i
 with `registerBackend()` / `registerFrontend()`; see
 [the adapter interface](docs/SPEC.md#66-the-adapter-interface).
 
-Work in progress on this branch: two more backends, `laravel-go`
+Two more backends ship alongside it: `laravel-go`
 ([Laravel Go](docs/backends/laravel-go.md)) and `laravel-rust`
 ([Laravel Rust](docs/backends/laravel-rust.md)), chosen with
 `udo gen --backend <name>` or `"backend"` in `udo/config.json`. Both must
 answer the same HTTP contract as the Laravel adapter, written down in
-[`docs/WIRE.md`](docs/WIRE.md), so the generated frontends work unchanged. A
-UDO will also be writable in Go (`{Resource}.gudo.go`,
-[GUDO](docs/authoring/gudo.md)) and Rust (`{Resource}.rudo.rs`,
-[RUDO](docs/authoring/rudo.md)). None of these is usable yet.
+[`docs/WIRE.md`](docs/WIRE.md), so the generated frontends work unchanged; both are
+verified live on PostgreSQL and MariaDB. A UDO can also be written in Go
+(`{Resource}.gudo.go`, [GUDO](docs/authoring/gudo.md)) or Rust
+(`{Resource}.rudo.rs`, [RUDO](docs/authoring/rudo.md)), as well as JSON and PHP.
 
 ## Install
 

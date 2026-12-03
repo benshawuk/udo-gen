@@ -27,6 +27,16 @@ jobs:
           tools: none
           coverage: none
 
+      # Go and Cargo evaluate GUDO (.gudo.go) and RUDO (.rudo.rs) files, and
+      # their tests skip without them. The live Laravel Go and Laravel Rust
+      # checks (UDO_LIVE_GO, UDO_LIVE_RUST) need databases and stay opt-in.
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+
+      - uses: dtolnay/rust-toolchain@stable
+
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: pnpm test

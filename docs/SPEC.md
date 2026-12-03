@@ -25,8 +25,9 @@ the bug.
    never share a file; developer code extends or wraps machine code.
 3. **Platform-neutral source of truth.** The UDO names no framework. All
    framework knowledge lives in the generators ("adapters"). v1 ships a Laravel
-   backend adapter set and two frontend adapter sets (`react`, `autoform`);
-   Laravel Go and Laravel Rust backends are planned in this branch.
+   backend adapter set, its Laravel Go and Laravel Rust siblings
+   (`laravel-go`, `laravel-rust`), and two frontend adapter sets (`react`,
+   `autoform`).
 4. **No raw human strings.** Labels, help and placeholders are translation
    keys. The default key convention is `{table}.fields.{field}`.
 
@@ -39,8 +40,8 @@ in-memory document, which is then validated against `udo-v1.schema.json`.
 | --- | --- | --- | --- |
 | JSONC | `{Resource}.udo.json` | shipped | parsed with comments and trailing commas allowed (`src/authoring/jsonc.ts`) |
 | PUDO | `{Resource}.pudo.php` | shipped | evaluated by `php/eval-pudo.php` (PHP 8.1+ CLI on `PATH`), whose `Pudo\Resource::toDocument()` serialises to the same UDO v1 document (`src/authoring/pudo.ts`) |
-| GUDO | `{Resource}.gudo.go` | planned in this branch | the Go runtime in `go/` (`src/authoring/gudo.ts`); see [`docs/authoring/gudo.md`](authoring/gudo.md) |
-| RUDO | `{Resource}.rudo.rs` | planned in this branch | the Rust runtime in `rust/` (`src/authoring/rudo.ts`); see [`docs/authoring/rudo.md`](authoring/rudo.md) |
+| GUDO | `{Resource}.gudo.go` | shipped | the Go runtime in `go/` (`src/authoring/gudo.ts`); see [`docs/authoring/gudo.md`](authoring/gudo.md) |
+| RUDO | `{Resource}.rudo.rs` | shipped | the Rust runtime in `rust/` (`src/authoring/rudo.ts`); see [`docs/authoring/rudo.md`](authoring/rudo.md) |
 
 `parseUdoFile` routes by extension (`.php`, `.go`, `.rs`, anything else is
 JSONC). Each authoring module turns its file into a plain object and passes
@@ -56,8 +57,9 @@ expectations from the schema itself.
 
 Parsing happens in stages (`read`, then the format's own stage, `jsonc`,
 `php`, `go` or `rust`, then `schema`), and a failure reports the stage and a
-path-qualified message for each error. Until GUDO and RUDO are built, their
-parsers fail at the `go` and `rust` stages with "not implemented yet".
+path-qualified message for each error. GUDO and RUDO need a Go or Cargo
+toolchain on `PATH`; without one they fail at the `go` or `rust` stage with a
+message saying so, as PUDO does without `php`.
 
 ## 3. The UDO document
 

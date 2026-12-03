@@ -29,28 +29,30 @@ Master task list. Near-term goal: open-source the repo on GitHub.
       target emits `{feature}/validation/generated.ts` (regen) +
       `autoform-config.ts` (scaffold-once) instead of the ResourcePage scaffold;
       see `src/generate/autoform.ts`.
-- [ ] Prove agnosticism with a second adapter set (e.g. Django/DRF backend or a
+- [x] Prove agnosticism with a second adapter set (e.g. Django/DRF backend or a
       Vue/Svelte frontend) against the unchanged schema. (`autoform` is the first
       proof on the frontend side.)
 - [x] Document "writing your own adapter" once the interface is stable.
       First cut in `docs/SPEC.md` section 6.6; expand with a worked example when
       a second backend exists.
-- [ ] `laravel-go` backend (Laravel Go, go.laravel.com): artifacts prefixed
+- [x] `laravel-go` backend (Laravel Go, go.laravel.com 0.1): artifacts prefixed
       `go-`, templates in `templates/go/`, a forward-only `migrate` hook that
-      also patches `database/migrations/migrations.go`. Must pass the
-      `docs/WIRE.md` checklist. Placeholder registered in
-      `src/generate/adapters/laravel-go.ts`; see `docs/backends/laravel-go.md`.
-- [ ] `laravel-rust` backend (crate `laravel-rust`): artifacts prefixed `rust-`,
-      templates in `templates/rust/`, a forward-only `migrate` hook that also
-      patches the migrations `mod.rs`. Must pass the `docs/WIRE.md` checklist.
-      Placeholder in `src/generate/adapters/laravel-rust.ts`; see
-      `docs/backends/laravel-rust.md`.
-- [ ] GUDO, a UDO written in Go (`{Resource}.gudo.go`): the Go module in `go/`
-      and `parseGudoFile` in `src/authoring/gudo.ts` (a placeholder today).
-      See `docs/authoring/gudo.md`.
-- [ ] RUDO, a UDO written in Rust (`{Resource}.rudo.rs`): the crate in `rust/`
-      and `parseRudoFile` in `src/authoring/rudo.ts` (a placeholder today).
-      See `docs/authoring/rudo.md`.
+      also patches `database/migrations/migrations.go`. Passes the
+      `docs/WIRE.md` exchanges live on PostgreSQL and MariaDB
+      (`UDO_LIVE_GO=1`); see `docs/backends/laravel-go.md`.
+- [x] `laravel-rust` backend (crate `laravel-rust` 0.1): artifacts prefixed
+      `rust-`, templates in `templates/rust/`, a forward-only `migrate` hook
+      (the framework compiles every migration file, so there is no registry).
+      Passes the `docs/WIRE.md` exchanges live on PostgreSQL and MariaDB
+      (`UDO_LIVE_RUST=1`); see `docs/backends/laravel-rust.md`.
+- [x] GUDO, a UDO written in Go (`{Resource}.gudo.go`): the stdlib-only Go
+      module in `go/` and `parseGudoFile` in `src/authoring/gudo.ts`. See
+      `docs/authoring/gudo.md`.
+- [x] RUDO, a UDO written in Rust (`{Resource}.rudo.rs`): the dependency-free
+      crate in `rust/` and `parseRudoFile` in `src/authoring/rudo.ts`. See
+      `docs/authoring/rudo.md`.
+- [ ] Live-verify the Go and Rust backends on MySQL proper (only MariaDB was
+      available); the MySQL rules are handled in code but not exercised.
 - [ ] Make the `laravel` adapter emit a `date` field as a bare `YYYY-MM-DD`
       (`docs/WIRE.md` section 6.2). Its transformer passes the `date`-cast
       Carbon through, which JSON-encodes as an instant, so it is the one

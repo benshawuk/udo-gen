@@ -2,10 +2,13 @@ import type { ProjectConfig } from '../../config.js';
 import type { PrimitiveType, UdoDocument, UdoField } from '../../types.js';
 import {
   ownedByColumn,
+  referenceIssue,
+  routeKeyColumn,
   serverManagedColumns,
   tenantColumn,
   tenantParentValidation,
   writesPolicy,
+  type ReferenceIssue,
 } from '../../utils/doc.js';
 import {
   defaultTable,
@@ -119,6 +122,10 @@ export interface RustResource {
   pageSize: number;
   sort: { column: string; descending: boolean } | null;
   eagerLoad: RustRelation[];
+  /** The routeKey column member URLs carry instead of the id, or null. */
+  routeKey: RustColumn | null;
+  /** How the routeKey is issued on store, when it is an issued reference. */
+  issue: ReferenceIssue | null;
 }
 
 export const INTEGER_TYPES: Partial<Record<PrimitiveType, string>> = {
@@ -493,5 +500,7 @@ export function describe(doc: UdoDocument, config?: ProjectConfig): RustResource
     pageSize: options.pageSize ?? 25,
     sort,
     eagerLoad,
+    routeKey: columns.find((c) => c.name === routeKeyColumn(doc)) ?? null,
+    issue: referenceIssue(doc, config),
   };
 }

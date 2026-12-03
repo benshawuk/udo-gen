@@ -109,7 +109,8 @@ function buildApp(): void {
       .replace('[]db.Driver{postgres.Driver}', '[]db.Driver{postgres.Driver, mysql.Driver}'),
   );
 
-  for (const udoFile of [join(wireDir, 'Project.udo.json'), ...corpus()]) {
+  const routeKeyed = ['Matter', 'Invoice'].map((n) => join(wireDir, 'route-key', `${n}.udo.json`));
+  for (const udoFile of [join(wireDir, 'Project.udo.json'), ...routeKeyed, ...corpus()]) {
     udo('gen', udoFile, '--backend', 'laravel-go', '-o', app, '--no-react-page');
   }
   // The review-fix fixtures, Squad before the Member and Badge it relates to,
@@ -169,6 +170,38 @@ async function urpc(url: string, port: number): Promise<string> {
   }
 }
 
+/**
+ * Fires parallel stores at the served app, for the same tenant and for the
+ * table-locked invoices, and returns the references issued, sorted.
+ */
+async function concurrentIssue(url: string, port: number, count: number): Promise<{ matters: string[]; invoices: string[] }> {
+  run('go', ['test', './tests/feature', '-run', 'TestWireSeed$', '-count=1'], { env: { ...appEnv(url), UDO_WIRE_SEED: '1' } });
+  const child = await serve(url, port);
+  try {
+    const post = async (path: string, body: unknown, key: string) => {
+      const res = await fetch(`http://127.0.0.1:${port}${path}`, {
+        method: 'POST',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const json = (await res.json()) as { data?: Record<string, string> };
+      if (res.status !== 201) throw new Error(`${path}: ${res.status} ${JSON.stringify(json)}`);
+      return json.data![key]!;
+    };
+    const indexes = [...Array(count).keys()];
+    const [matters, invoices] = await Promise.all([
+      Promise.all(indexes.map((i) => post('/api/matters', { title: `Parallel ${i}` }, 'reference'))),
+      Promise.all(indexes.map(() => post('/api/invoices', { amount: '1' }, 'number'))),
+    ]);
+    return { matters: matters.sort(), invoices: invoices.sort() };
+  } finally {
+    stop(child);
+  }
+}
+
+const sequence = (prefix: string, from: number, count: number) =>
+  [...Array(count).keys()].map((i) => `${prefix}-${new Date().getUTCFullYear()}-${String(from + i).padStart(4, '0')}`);
+
 function binary(): string {
   const path = join(app, 'udo-live-app');
   run('go', ['build', '-o', path, '.']);
@@ -220,6 +253,11 @@ describe.skipIf(!LIVE)('laravel-go live (UDO_LIVE_GO=1)', () => {
       expect(passed.filter((p) => p.startsWith('TestUdoReviewFixes/')).length, output).toBe(6);
 
       expect(await urpc(database.url(), database.port)).toMatch(/URPC OK/);
+
+      // Parallel stores: each tenant's numbers and the table's stay unique and sequential.
+      const issued = await concurrentIssue(database.url(), database.port, 8);
+      expect(issued.matters, database.label).toEqual(sequence('scc', 13, 8));
+      expect(issued.invoices, database.label).toEqual(sequence('inv', 3, 8));
     }, 900_000);
   }
 

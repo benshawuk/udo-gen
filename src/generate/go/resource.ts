@@ -1,6 +1,14 @@
 import type { ProjectConfig } from '../../config.js';
 import type { PrimitiveType, UdoDocument, UdoField } from '../../types.js';
-import { ownedByColumn, serverManagedColumns, tenantColumn, tenantParentValidation } from '../../utils/doc.js';
+import {
+  ownedByColumn,
+  referenceIssue,
+  routeKeyColumn,
+  serverManagedColumns,
+  tenantColumn,
+  tenantParentValidation,
+  type ReferenceIssue,
+} from '../../utils/doc.js';
 import { deriveBelongsTo, pascalToSnake, snakeToCamel, snakeToPascal, singularize } from '../../utils/naming.js';
 import { goName, goNameFromCamel, goSnake, handlerPackage, modelFile, routeParam, routePath, tableOf, type ModelInfo } from './names.js';
 import { goType, modelPointer, STRING_TYPES, type GoType } from './types.js';
@@ -87,6 +95,10 @@ export interface GoResource {
   defaultSort: { column: string; desc: boolean } | null;
   pageSize: number;
   writes: 'open' | 'readonly' | 'custom';
+  /** The routeKey field member URLs carry instead of the id, or null. */
+  routeKey: GoField | null;
+  /** How the routeKey is issued on store, when it is an issued reference. */
+  issue: ReferenceIssue | null;
 }
 
 function controllerKnobs(doc: UdoDocument) {
@@ -357,6 +369,8 @@ export function buildGoResource(
     defaultSort,
     pageSize: knobs.pageSize,
     writes: doc.writes ?? 'open',
+    routeKey: fields.find((f) => f.name === routeKeyColumn(doc)) ?? null,
+    issue: referenceIssue(doc, config),
   };
 }
 

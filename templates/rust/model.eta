@@ -12,7 +12,7 @@ pub use super::<%= it.snake %>_factory::<%= it.resource %>Factory;
 
 <% } %>/// A row of `<%= it.table %>`.
 <% if (it.notes) { %><%= it.notes %>
-<% } %>#[model(table = "<%= it.table %>")]
+<% } %>#[model(table = "<%= it.table %>"<% if (it.routeKey) { %>, route_key = "<%= it.routeKey %>"<% } %>)]
 pub struct <%= it.resource %> {
 <%= it.body %>
 }

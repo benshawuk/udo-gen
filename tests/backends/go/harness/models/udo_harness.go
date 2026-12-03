@@ -9,6 +9,7 @@ import "time"
 type Organisation struct {
 	ID   int64   `json:"id" db:"id"`
 	Name *string `json:"name" db:"name"`
+	Code *string `json:"code" db:"code"`
 }
 
 // Client belongs to a tenant and soft-deletes. It is hand-written, with no

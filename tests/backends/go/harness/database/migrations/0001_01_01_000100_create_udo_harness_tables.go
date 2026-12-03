@@ -8,10 +8,12 @@ import (
 
 // createUdoHarnessTables makes the parent tables the wire scenario and the
 // corpus UDOs refer to but do not declare, and the review-fix squads' pivot.
+// An organisation's code starts the references its matters are issued.
 func createUdoHarnessTables(ctx context.Context) error {
 	if err := schema.Create(ctx, "organisations", func(table *schema.Blueprint) {
 		table.ID()
 		table.String("name").Nullable()
+		table.String("code").Nullable()
 	}); err != nil {
 		return err
 	}

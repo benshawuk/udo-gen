@@ -79,6 +79,13 @@ export function renderModel(r: GoResource): string {
   lines.push(`\treturn ${goString(r.table)}`);
   lines.push('}');
   lines.push('');
+  if (r.routeKey) {
+    lines.push(`// RouteKeyName is the column URLs name a ${r.resource} by, never its id.`);
+    lines.push(`func (${r.resource}) RouteKeyName() string {`);
+    lines.push(`\treturn ${goString(r.routeKey.name)}`);
+    lines.push('}');
+    lines.push('');
+  }
   if (r.softDeletes) {
     imports.add('go.laravel.com/model');
     lines.push(`// ${SOFT_DELETE_SCOPE} keeps the ${r.table} rows that are not soft-deleted. A relation to`);
@@ -411,7 +418,13 @@ function fieldRules(f: GoField, r: GoResource, update: boolean): RuleSet {
 
   if (ownUnique && !skip.has('unique')) {
     if (update) set.usesID = true;
-    add('unique', `rule.Unique(${goString(r.table)}, ${goString(f.name)})${update ? '.Ignore(id)' : ''}`);
+    // With a route key the row being updated is the one holding that key.
+    const ignore = !update
+      ? ''
+      : r.routeKey
+        ? `.WhereGroup(func(q *db.Query) *db.Query { return q.Where(${goString(r.routeKey.name)}, "<>", key) })`
+        : '.Ignore(id)';
+    add('unique', `rule.Unique(${goString(r.table)}, ${goString(f.name)})${ignore}`);
   }
   // A database lookup on a uuid column runs only once the uuid rule has
   // passed: PostgreSQL's uuid type refuses any other text with an error.
@@ -439,7 +452,9 @@ export function renderForms(r: GoResource): string {
 
   for (const update of [false, true]) {
     const type = update ? names.update : names.store;
-    const sets = writable.map((f) => ({ f, set: fieldRules(f, r, update) }));
+    // The route key is fixed once created: an update drops it unread.
+    const fields = update ? writable.filter((f) => f !== r.routeKey) : writable;
+    const sets = fields.map((f) => ({ f, set: fieldRules(f, r, update) }));
     for (const { f } of sets) if (f.type.formImport) imports.add(f.type.formImport);
 
     body.push(
@@ -452,11 +467,11 @@ export function renderForms(r: GoResource): string {
         ? '// field may be left out, and only the fields sent change (docs/WIRE.md 8.2).'
         : '// the required ones required (docs/WIRE.md section 8).',
     );
-    if (writable.length === 0) {
+    if (fields.length === 0) {
       body.push(`type ${type} struct{}`);
     } else {
       body.push(`type ${type} struct {`);
-      body.push(...alignFields(writable.map((f) => ({ name: f.go, type: formFieldType(f, update), tag: `json:"${f.name}"` })), '\t'));
+      body.push(...alignFields(fields.map((f) => ({ name: f.go, type: formFieldType(f, update), tag: `json:"${f.name}"` })), '\t'));
       body.push('}');
     }
     body.push('');
@@ -470,7 +485,9 @@ export function renderForms(r: GoResource): string {
       imports.add(`${r.module}/udogen/hooks`);
       body.push('\ttenant, _ := hooks.CurrentTenant(r)');
     }
-    if (usesID) {
+    if (usesID && r.routeKey) {
+      body.push(`\tkey := r.PathValue(${goString(r.routeParam)})`);
+    } else if (usesID) {
       imports.add(`${r.module}/udogen`);
       body.push(`\tid, _ := udogen.RouteKey(r, ${goString(r.routeParam)})`);
     }
@@ -486,6 +503,7 @@ export function renderForms(r: GoResource): string {
         for (const n of set.notes) body.push(`\t\t// ${n}`);
         if (set.rules.length === 0) continue;
         for (const rl of set.rules) {
+          if (rl.includes('*db.Query')) imports.add('go.laravel.com/db');
           if (rl.startsWith('rule.')) imports.add('go.laravel.com/validation/rule');
           if (rl.startsWith('udogen.')) imports.add(`${r.module}/udogen`);
         }
@@ -518,7 +536,7 @@ export function renderForms(r: GoResource): string {
       body.push(`func (f *${type}) values(r *web.Request) (db.Values, error) {`);
       body.push('\tvalues := db.Values{}');
       let usesR = false;
-      for (const f of writable) {
+      for (const f of fields) {
         const lines = valueField(f);
         if (lines.some((l) => /udogen\.(InputJSON|Hash)\(r/.test(l))) usesR = true;
         if (lines.some((l) => l.includes('udogen.'))) imports.add(`${r.module}/udogen`);
@@ -633,6 +651,23 @@ export function renderHandlers(r: GoResource): string {
   if (tenantField || ownerField) imports.add(`${r.module}/udogen/hooks`);
   const eager = r.eagerLoad;
   const L: string[] = [];
+  // The route parameter names the row: its integer id, or its route key.
+  const keyColumn = goString(r.routeKey?.name ?? 'id');
+  const keyVar = r.routeKey ? 'key' : 'id';
+  const keyLines = (zero: string) =>
+    r.routeKey
+      ? [
+          `\tkey := r.PathValue(${goString(r.routeParam)})`,
+          '\tif key == "" {',
+          `\t\treturn ${zero}udogen.NotFound()`,
+          '\t}',
+        ]
+      : [
+          `\tid, ok := udogen.RouteKey(r, ${goString(r.routeParam)})`,
+          '\tif !ok {',
+          `\t\treturn ${zero}udogen.NotFound()`,
+          '\t}',
+        ];
 
   const actions = writes ? ['Index', 'Show', 'Store', 'Update', 'Destroy'] : ['Index', 'Show'];
   L.push(`// Override replaces generated actions. Set its fields from an init function in`);
@@ -714,15 +749,12 @@ export function renderHandlers(r: GoResource): string {
   L.push("// can't see answers 404, as a non-numeric key does.");
   L.push(`func udoFind(r *web.Request, relations ...string) (${M}, *web.Response) {`);
   L.push(`\tvar none ${M}`);
-  L.push(`\tid, ok := udogen.RouteKey(r, ${goString(r.routeParam)})`);
-  L.push('\tif !ok {');
-  L.push('\t\treturn none, udogen.NotFound()');
-  L.push('\t}');
+  L.push(...keyLines('none, '));
   L.push('\tquery, fail := udoQuery(r)');
   L.push('\tif fail != nil {');
   L.push('\t\treturn none, fail');
   L.push('\t}');
-  L.push('\trow, err := query.With(relations...).WhereEq("id", id).First(r)');
+  L.push(`\trow, err := query.With(relations...).WhereEq(${keyColumn}, ${keyVar}).First(r)`);
   L.push('\tif err != nil {');
   L.push('\t\treturn none, udogen.Fail(err)');
   L.push('\t}');
@@ -803,15 +835,12 @@ export function renderHandlers(r: GoResource): string {
   L.push(`// udoShow answers one ${r.resource}, with its eager-loaded relations.`);
   L.push('func udoShow(r *web.Request) *web.Response {');
   if (eager.length > 0) {
-    L.push(`\tid, ok := udogen.RouteKey(r, ${goString(r.routeParam)})`);
-    L.push('\tif !ok {');
-    L.push('\t\treturn udogen.NotFound()');
-    L.push('\t}');
+    L.push(...keyLines(''));
     L.push('\tquery, fail := udoQuery(r)');
     L.push('\tif fail != nil {');
     L.push('\t\treturn fail');
     L.push('\t}');
-    L.push('\trow, err := udoWith(r, query).WhereEq("id", id).First(r)');
+    L.push(`\trow, err := udoWith(r, query).WhereEq(${keyColumn}, ${keyVar}).First(r)`);
     L.push('\tif err != nil {');
     L.push('\t\treturn udogen.Fail(err)');
     L.push('\t}');
@@ -855,9 +884,33 @@ export function renderHandlers(r: GoResource): string {
     L.push('\t}');
     if (tenantField) L.push(`\trow.${tenantField.go} = ${assignKey(tenantField, 'tenant')}`);
     if (ownerField) L.push(`\trow.${ownerField.go} = ${assignKey(ownerField, 'user')}`);
-    L.push('\tif err := model.Create(r, &row); err != nil {');
-    L.push('\t\treturn udogen.Fail(err)');
-    L.push('\t}');
+    if (r.issue && r.routeKey) {
+      imports.add('context');
+      L.push('\t// The reference is issued and the row inserted in one transaction, so the');
+      L.push('\t// lock taken to number it lasts until the row commits. A deadlock or a lock');
+      L.push('\t// timeout retries the whole attempt.');
+      L.push('\terr = db.TransactionWithAttempts(r, 5, func(ctx context.Context) error {');
+      L.push('\t\tattempt := row');
+      L.push(`\t\treference, err := udoIssueReference(ctx${r.issue.tenant ? ', tenant' : ''})`);
+      L.push('\t\tif err != nil {');
+      L.push('\t\t\treturn err');
+      L.push('\t\t}');
+      L.push(`\t\tattempt.${r.routeKey.go} = ${r.routeKey.pointer ? '&reference' : 'reference'}`);
+      L.push('\t\tif err := model.Create(ctx, &attempt); err != nil {');
+      L.push('\t\t\treturn err');
+      L.push('\t\t}');
+      L.push('\t\trow = attempt');
+      L.push('');
+      L.push('\t\treturn nil');
+      L.push('\t})');
+      L.push('\tif err != nil {');
+      L.push('\t\treturn udogen.Fail(err)');
+      L.push('\t}');
+    } else {
+      L.push('\tif err := model.Create(r, &row); err != nil {');
+      L.push('\t\treturn udogen.Fail(err)');
+      L.push('\t}');
+    }
     L.push('');
     L.push(`\treturn udogen.Item(http.StatusCreated, ${fn}(&row, false))`);
     L.push('}');
@@ -894,7 +947,7 @@ export function renderHandlers(r: GoResource): string {
       L.push('\tif err := model.Update(r, &row, db.Values{"deleted_at": udogen.Now(r)}); err != nil {');
     } else {
       L.push('\tif err := model.Delete(r, &row); err != nil {');
-      imports.delete('go.laravel.com/db');
+      if (!r.issue) imports.delete('go.laravel.com/db');
     }
     L.push('\t\treturn udogen.Fail(err)');
     L.push('\t}');
@@ -903,7 +956,105 @@ export function renderHandlers(r: GoResource): string {
     L.push('}');
   }
 
+  if (r.issue) L.push(...issueReferenceFunc(r, imports));
+
   return file(generated(r), r.pkg, imports, r.module, L.join('\n'));
+}
+
+/**
+ * `udoIssueReference`: the next reference, `{tenant code or prefix}-{year}-{NNNN}`,
+ * for the transaction ctx belongs to. Tenant-scoped, it locks the tenant's row
+ * (`select ... for update`), which also reads the tenant's code; otherwise it
+ * locks the table. The number is max+1 over every row in that scope,
+ * soft-deleted ones included.
+ */
+function issueReferenceFunc(r: GoResource, imports: Set<string>): string[] {
+  const issue = r.issue!;
+  for (const i of ['context', 'fmt', 'go.laravel.com/date']) imports.add(i);
+  const q = (name: string) => `d.Quote(${goString(name)})`;
+  const L: string[] = [''];
+  if (issue.tenant) {
+    const t = issue.tenant;
+    imports.add('regexp');
+    imports.add('strings');
+    L.push('// udoReferenceCode is what a tenant code must be once lowercased.');
+    L.push('var udoReferenceCode = regexp.MustCompile(`^[a-z0-9]+$`)');
+    L.push('');
+    L.push(`// udoIssueReference issues the next ${r.resource} reference of tenant,`);
+    L.push('// {tenant code}-{year}-{number}. It locks the tenant\'s row first (select ...');
+    L.push('// for update), which serialises issuing within the tenant until the');
+    L.push("// transaction ctx belongs to commits. The number is one more than the highest");
+    L.push("// of the tenant's references, soft-deleted rows included, and never resets");
+    L.push('// with the year; the year is the year of issue.');
+    L.push('func udoIssueReference(ctx context.Context, tenant int64) (string, error) {');
+    L.push('\td := db.From(ctx).Dialect()');
+    L.push('\tlock := " for update"');
+    L.push('\tif d == db.SQLite {');
+    L.push('\t\tlock = ""');
+    L.push('\t}');
+    L.push(`\tcode, err := db.SelectOne[*string](ctx, "select "+${q(t.codeColumn)}+" from "+${q(t.table)}+" where "+${q(t.keyColumn)}+" = ?"+lock, tenant)`);
+    L.push('\ttext := ""');
+    L.push('\tif err == nil && code != nil {');
+    L.push('\t\ttext = strings.ToLower(strings.TrimSpace(*code))');
+    L.push('\t}');
+    L.push('\tif !udoReferenceCode.MatchString(text) {');
+    L.push(`\t\treturn "", fmt.Errorf("cannot issue a ${r.resource} reference: tenant %d has no code in ${t.table}.${t.codeColumn} (letters and digits): %v", tenant, err)`);
+    L.push('\t}');
+    L.push(`\tlast, err := db.SelectOne[*int64](ctx, "select max("+udoReferenceNumber(d)+") from "+${q(r.table)}+" where "+${q(t.key)}+" = ?", tenant)`);
+    L.push('\tif err != nil {');
+    L.push('\t\treturn "", err');
+    L.push('\t}');
+    L.push('\tnext := int64(1)');
+    L.push('\tif last != nil {');
+    L.push('\t\tnext = *last + 1');
+    L.push('\t}');
+    L.push('');
+    L.push('\treturn fmt.Sprintf("%s-%d-%04d", text, date.Now(ctx).UTC().Year(), next), nil');
+    L.push('}');
+  } else {
+    L.push(`// udoIssueReference issues the next ${r.resource} reference,`);
+    L.push(`// ${issue.prefix}-{year}-{number}. It locks the table first, which serialises`);
+    L.push('// issuing until the transaction ctx belongs to commits: LOCK TABLE on');
+    L.push('// PostgreSQL, a locking read of every row on MySQL and MariaDB. The number is');
+    L.push('// one more than the highest in the table, soft-deleted rows included, and');
+    L.push('// never resets with the year; the year is the year of issue.');
+    L.push('func udoIssueReference(ctx context.Context) (string, error) {');
+    L.push('\td := db.From(ctx).Dialect()');
+    L.push(`\tquery := "select max(" + udoReferenceNumber(d) + ") from " + ${q(r.table)}`);
+    L.push('\tswitch d {');
+    L.push('\tcase db.Postgres:');
+    L.push(`\t\tif _, err := db.Exec(ctx, "lock table "+${q(r.table)}+" in share row exclusive mode"); err != nil {`);
+    L.push('\t\t\treturn "", err');
+    L.push('\t\t}');
+    L.push('\tcase db.MySQL, db.MariaDB:');
+    L.push('\t\tquery += " for update"');
+    L.push('\t}');
+    L.push('\tlast, err := db.SelectOne[*int64](ctx, query)');
+    L.push('\tif err != nil {');
+    L.push('\t\treturn "", err');
+    L.push('\t}');
+    L.push('\tnext := int64(1)');
+    L.push('\tif last != nil {');
+    L.push('\t\tnext = *last + 1');
+    L.push('\t}');
+    L.push('');
+    L.push(`\treturn fmt.Sprintf(${goString(`${issue.prefix}-%d-%04d`)}, date.Now(ctx).UTC().Year(), next), nil`);
+    L.push('}');
+  }
+  L.push('');
+  L.push(`// udoReferenceNumber is the SQL for the number at the end of a ${r.routeKey!.name}.`);
+  L.push('func udoReferenceNumber(d db.Dialect) string {');
+  L.push(`\tcolumn := d.Quote(${goString(issue.column)})`);
+  L.push('\tswitch d {');
+  L.push('\tcase db.MySQL, db.MariaDB:');
+  L.push(`\t\treturn "cast(substring_index(" + column + ", '-', -1) as unsigned)"`);
+  L.push('\tcase db.Postgres:');
+  L.push(`\t\treturn "cast(substring(" + column + " from '([0-9]+)$') as bigint)"`);
+  L.push('\tdefault:');
+  L.push(`\t\treturn "cast(substr(" + column + ", length(rtrim(" + column + ", '0123456789')) + 1) as integer)"`);
+  L.push('\t}');
+  L.push('}');
+  return L;
 }
 
 function assignKey(f: GoField, variable: string): string {

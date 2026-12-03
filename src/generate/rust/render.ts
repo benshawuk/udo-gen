@@ -131,6 +131,7 @@ export function renderModel(doc: RustResource['doc'], config?: ProjectConfig): s
     notes: skipped.join('\n'),
     scopes: scopes.join('\n\n'),
     factory: (doc.factory ?? 'auto') !== false,
+    routeKey: r.routeKey?.name ?? null,
   });
 }
 
@@ -288,6 +289,8 @@ function inputStruct(r: RustResource, update: boolean, warnings: InputWarning[])
   const lines = [doc, `#[laravel::input(fills = ${r.resource})]`, '#[validate(anyone)]', `pub struct ${name} {`];
   for (const c of r.columns) {
     if (c.serverManaged || c.udo.type === 'binary') continue;
+    // The route key is fixed once created: an update drops it unread.
+    if (update && c === r.routeKey) continue;
     const required = c.udo.required === true;
     const sometimes = update || !required;
     const type = sometimes ? `Sometimes<${c.inputRust}>` : c.inputRust;

@@ -1,9 +1,12 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
+import { parseUdoFile } from '../../../src/parse.js';
+import type { UdoDocument } from '../../../src/types.js';
+import { checkBodies, type ContractBody } from '../../support/model-contract.js';
 
 /**
  * Live check of the laravel (PHP) backend's route keys, issued references and bare-day dates
@@ -104,5 +107,150 @@ describe.skipIf(!LIVE)('laravel (PHP) route keys live (UDO_LIVE_PHP=1)', () => {
       expect(out).not.toMatch(/FAIL/);
       expect(out.match(/PASS/g)?.length).toBe(11);
     }, 120_000);
+  }
+});
+
+/**
+ * The model-types contract (docs/specs/model-types.md section 11): the
+ * tests/fixtures/model-types corpus generated into a fresh app, its hooks and
+ * accessors written as a developer would, real rows seeded on each database,
+ * and every body the generated resources send (show, index rows, store, the
+ * company with its projects, the hand-written user endpoint, and the rows'
+ * own toArray()) checked against the generated types and read schemas.
+ */
+describe.skipIf(!LIVE)('laravel (PHP) model-types contract live (UDO_LIVE_PHP=1)', () => {
+  const corpus = join(repo, 'tests/fixtures/model-types');
+  const harness = join(here, 'fixtures/model-types');
+  const mtApp = mkdtempSync(join(tmpdir(), 'udo-php-mt-'));
+  const mtPg = `udo_php_mt_pg_${process.pid}`;
+  const mtMy = `udo_php_mt_my_${process.pid}`;
+  const frontendDir = join(mtApp, 'resources/js');
+  const names = ['User', 'Company', 'Tag', 'Project', 'Note'];
+  const docs: UdoDocument[] = names.map((name) => {
+    const parsed = parseUdoFile(join(corpus, `${name}.udo.json`));
+    if (!parsed.ok) throw new Error(`${name}: ${JSON.stringify(parsed.errors)}`);
+    return parsed.document;
+  });
+  const mtVerify = (...args: string[]) => run('php', [join(here, 'verify.php'), mtApp, ...args]);
+
+  afterAll(() => {
+    spawnSync('dropdb', ['-h', '127.0.0.1', '--if-exists', mtPg]);
+    spawnSync('mariadb', ['-h127.0.0.1', '-uudo_verify', '-e', `drop database if exists ${mtMy}`], { env: mariaEnv() });
+    rmSync(mtApp, { recursive: true, force: true });
+  });
+
+  it('generates the corpus, with a scaffolded resource extension that stubs every hook', () => {
+    mkdirSync(join(mtApp, 'udo'), { recursive: true });
+    mkdirSync(join(mtApp, 'routes'), { recursive: true });
+    writeFileSync(join(mtApp, 'udo/config.json'), '{}\n');
+    writeFileSync(join(mtApp, 'routes/api.php'), '<?php\n');
+    for (const name of names) {
+      run('npx', ['tsx', 'src/cli.ts', 'gen', join(corpus, `${name}.udo.json`), '-o', mtApp, '--no-react-page']);
+    }
+    const extension = readFileSync(join(mtApp, 'app/Http/Resources/ProjectResource.php'), 'utf8');
+    expect(extension).toContain('class ProjectResource extends ProjectResourceBase');
+    expect(extension).toContain("ProjectResource::fieldCanEdit() is not written yet");
+    // The hand-written User side (a model udo-gen does not own), the accessor
+    // the UDO's appends names, and the hooks, over the scaffolds.
+    copyFileSync(join(harness, 'User.php'), join(mtApp, 'app/Models/User.php'));
+    copyFileSync(join(harness, 'UserResource.php'), join(mtApp, 'app/Http/Resources/UserResource.php'));
+    copyFileSync(join(harness, 'Project.php'), join(mtApp, 'app/Models/Project.php'));
+    copyFileSync(join(harness, 'ProjectResource.php'), join(mtApp, 'app/Http/Resources/ProjectResource.php'));
+    run('createdb', ['-h', '127.0.0.1', mtPg]);
+    run('mariadb', ['-h127.0.0.1', '-uudo_verify', '-e', `create database ${mtMy}`], mariaEnv());
+  }, 180_000);
+
+  it('refuses to load an extension that lacks a hook, and rebuilds list and object fields from their declaration', () => {
+    const unfinished = spawnSync('php', [join(here, 'verify.php'), mtApp, 'pgsql', mtPg, 'unfinished'], { encoding: 'utf8' });
+    expect(unfinished.status).not.toBe(0);
+    expect(`${unfinished.stdout}${unfinished.stderr}`).toMatch(/abstract method/);
+    const out = mtVerify('pgsql', mtPg, 'encoders');
+    expect(out).not.toMatch(/FAIL/);
+    expect(out.match(/PASS/g)?.length).toBe(4);
+  }, 60_000);
+
+  for (const [label, driver, database] of [
+    ['PostgreSQL', 'pgsql', mtPg],
+    ['MariaDB', 'mariadb', mtMy],
+  ] as const) {
+    it(`sends bodies that satisfy the generated types and read schemas on ${label}`, () => {
+      const bodies: ContractBody[] = mtVerify(driver, database, 'contract')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line) as ContractBody);
+      // Each loaded relation's object is the target's related form too.
+      const show = bodies[0]!.json as Record<string, unknown>;
+      const company = bodies.find((b) => b.resource === 'Company')!.json as { projects: unknown[] };
+      bodies.push(
+        { label: `${bodies[0]!.label} .company`, resource: 'Company', form: 'related', json: show.company },
+        { label: `${bodies[0]!.label} .owner`, resource: 'User', form: 'related', json: show.owner },
+        ...company.projects.map((json, i): ContractBody => ({
+          label: `GET /api/companies/acme .projects[${i}]`,
+          resource: 'Project',
+          form: 'related',
+          json,
+        })),
+      );
+
+      expect(bodies.map((b) => `${b.form} ${b.label}`)).toEqual([
+        expect.stringMatching(/^model GET \/api\/projects\/prj-\d{4}-0001$/),
+        'model GET /api/projects row 0',
+        'model POST /api/projects',
+        'model GET /api/companies/acme',
+        'model GET /api/users/1 (hand-written)',
+        'related User 1 toArray()',
+        'model GET /api/users/2 (hand-written)',
+        'related User 2 toArray()',
+        expect.stringMatching(/^related Project prj-\d{4}-0001 toArray\(\)$/),
+        expect.stringMatching(/ \.company$/),
+        expect.stringMatching(/ \.owner$/),
+        'related GET /api/companies/acme .projects[0]',
+        'related GET /api/companies/acme .projects[1]',
+      ]);
+      // The scenario's facts, so a body cannot pass by being emptier than it should be.
+      expect(bodies[0]!.loads).toEqual(['company', 'owner', 'reviewer', 'tags']);
+      expect(show).toMatchObject({
+        reviewed_by: null,
+        reviewer: null,
+        due_at: null,
+        starts_on: '2026-03-01',
+        budget: '1200.50',
+        can_edit: true,
+        next_review_on: '2026-04-01',
+        watchers: [
+          { id: 1, name: 'Ada Example', since_on: '2026-02-01' },
+          { id: 2, name: 'Grace Example', since_on: '2026-02-01' },
+        ],
+      });
+      expect(show).not.toHaveProperty('internal_note');
+      expect(show).not.toHaveProperty('access_token');
+      expect((show.tags as { pivot: unknown }[]).map((t) => t.pivot)).toEqual([
+        { project_id: 1, tag_id: 1 },
+        { project_id: 1, tag_id: 2 },
+      ]);
+      expect(show.owner).not.toHaveProperty('is_admin');
+      expect(bodies[1]!.json).toMatchObject({ can_edit: false });
+      const related = company.projects[0] as Record<string, unknown>;
+      expect(related).toMatchObject({ internal_note: 'Only the server reads this.', deleted_at: null });
+      expect(related).not.toHaveProperty('can_edit');
+
+      const report = checkBodies(bodies, frontendDir, docs);
+      expect(report.problems).toEqual([]);
+      expect(report.skipped).toEqual([]);
+
+      // And the check fails a body that is wrong: a resource field leaking
+      // into a related object, an inResource: false column in a resource
+      // body, and a day sent as an instant.
+      const wrong: ContractBody[] = [
+        { ...bodies[0]!, label: 'wrong: owner with a resource field', json: { ...show, owner: { ...(show.owner as object), is_admin: true } } },
+        { ...bodies[0]!, label: 'wrong: internal_note in the resource', json: { ...show, internal_note: 'x' } },
+        { ...bodies[0]!, label: 'wrong: a day as an instant', json: { ...show, next_review_on: '2026-03-31T13:00:00.000000Z' } },
+      ];
+      const failed = checkBodies(wrong, frontendDir, docs).problems;
+      for (const body of wrong) {
+        expect(failed.some((p) => p.startsWith(`${body.label}: Zod`))).toBe(true);
+      }
+      expect(failed.filter((p) => p.startsWith('TypeScript:')).length).toBeGreaterThanOrEqual(wrong.length);
+    }, 180_000);
   }
 });

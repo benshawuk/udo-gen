@@ -1,19 +1,23 @@
 <?php
 // Exercises the generated PHP (the Matter and Invoice model bases and the
-// MatterResource) on the real Laravel framework, through Capsule, for
-// tests/backends/php/live.test.ts. UDO_LARAVEL_VENDOR names a Laravel app's
-// vendor directory, used read-only. Usage:
+// MatterResource; for the model-types contract, the corpus's models,
+// migrations and resources) on the real Laravel framework, through Capsule,
+// for tests/backends/php/live.test.ts. UDO_LARAVEL_VENDOR names a Laravel
+// app's vendor directory, used read-only. Usage:
 //   php verify.php <app dir> <driver> <database> setup|issue|hold|check|resource|stale|retry|days
+//   php verify.php <app dir> <driver> <database> contract|encoders|unfinished
 declare(strict_types=1);
 
 [$self, $appDir, $driver, $database, $mode] = $argv + [null, null, null, null, null];
 require getenv('UDO_LARAVEL_VENDOR') . '/autoload.php';
+// Prepended, so App\ classes come from the generated app, never from the app
+// whose vendor directory this borrows.
 spl_autoload_register(function (string $class) use ($appDir): void {
     if (str_starts_with($class, 'App\\')) {
         $file = $appDir . '/app/' . str_replace('\\', '/', substr($class, 4)) . '.php';
         if (is_file($file)) require $file;
     }
-});
+}, true, true);
 
 use Illuminate\Container\Container;
 use Illuminate\Database\Capsule\Manager as Capsule;
@@ -26,7 +30,7 @@ Container::setInstance($container);
 $container->singleton('date', fn () => new DateFactory());
 // The bare-day check runs east of Greenwich, where a day sent as an instant
 // reads as the day before; everything else in UTC.
-$timezone = $mode === 'days' ? 'Australia/Sydney' : 'UTC';
+$timezone = in_array($mode, ['days', 'contract'], true) ? 'Australia/Sydney' : 'UTC';
 $container->instance('config', new Illuminate\Config\Repository(['app' => ['timezone' => $timezone]]));
 Facade::setFacadeApplication($container);
 date_default_timezone_set($timezone);
@@ -42,6 +46,16 @@ $capsule->setEventDispatcher(new Dispatcher($container));
 $capsule->setAsGlobal();
 $capsule->bootEloquent();
 $db = $capsule->getConnection();
+// What the generated migrations and a resource response reach through the
+// container: the schema builder, the response factory's json(), and the
+// translator a paginated response's link labels read.
+$container->instance('db', $capsule->getDatabaseManager());
+$container->bind('db.schema', fn () => $db->getSchemaBuilder());
+$container->instance('translator', new Illuminate\Translation\Translator(new Illuminate\Translation\ArrayLoader(), 'en'));
+$container->instance(
+    Illuminate\Contracts\Routing\ResponseFactory::class,
+    (new ReflectionClass(Illuminate\Routing\ResponseFactory::class))->newInstanceWithoutConstructor(),
+);
 
 function ok(bool $pass, string $what): void
 {
@@ -268,5 +282,122 @@ if ($mode === 'resource') {
     $next->forceFill(['organisation_id' => 4, 'title' => 'next']);
     $next->save();
     ok($next->reference === sprintf('abc-%s-0051', date('Y')), 'tenant 4 numbers on from its own highest, 50: ' . $next->reference);
+    exit(0);
+}
+
+if ($mode === 'contract') {
+    // The model-types contract scenario (docs/specs/model-types.md section
+    // 11): the generated migrations, the hand-written users table, real rows,
+    // and every body the generated resources send, one JSON line each.
+    $schema = $db->getSchemaBuilder();
+    $schema->dropAllTables();
+    $schema->create('users', function ($t) {
+        $t->id(); $t->string('name'); $t->string('email')->nullable(); $t->timestamp('email_verified_at')->nullable();
+        $t->string('password'); $t->timestamp('last_seen_at')->nullable(); $t->timestamps();
+    });
+    $migrations = glob($appDir . '/database/migrations/*.php');
+    sort($migrations);
+    foreach ($migrations as $file) (require $file)->up();
+    $schema->create('project_tag', function ($t) {
+        $t->foreignId('project_id')->constrained('projects'); $t->foreignId('tag_id')->constrained('tags');
+    });
+
+    $ada = new App\Models\User();
+    $ada->forceFill(['name' => 'Ada Example', 'email' => 'ada@example.test', 'email_verified_at' => '2026-01-02 03:04:05',
+        'password' => 'x', 'last_seen_at' => '2026-02-03 04:05:06'])->save();
+    $grace = new App\Models\User();
+    $grace->forceFill(['name' => 'Grace Example', 'email' => null, 'password' => 'y'])->save();
+    $acme = App\Models\Company::create(['code' => 'acme', 'name' => 'Acme Ltd', 'founded_on' => '1999-04-01']);
+    $survey = App\Models\Tag::create(['name' => 'survey', 'colour' => 'green']);
+    $urgent = App\Models\Tag::create(['name' => 'urgent', 'colour' => null]);
+    $project = App\Models\Project::create([
+        'company_id' => $acme->id, 'owner_id' => $ada->id, 'reviewed_by' => null, 'name' => 'Bridge survey',
+        'status' => 'live', 'starts_on' => '2026-03-01', 'due_at' => null, 'budget' => '1200.5',
+        'settings' => ['layers' => ['empty' => new stdClass()], 'zoom' => 3], 'access_token' => str_repeat('a', 64),
+        'internal_note' => 'Only the server reads this.',
+    ]);
+    $project->tags()->attach([$survey->id, $urgent->id]);
+
+    $user = fn (?App\Models\User $u, string $path) => tap(Illuminate\Http\Request::create($path), fn ($r) => $r->setUserResolver(fn () => $u));
+    $wire = function ($resource, Illuminate\Http\Request $request): mixed {
+        return json_decode($resource->toResponse($request)->getContent())->data;
+    };
+    // The relations the generated controllers load, read from them, so a
+    // renamed relation is loaded under the name the controller uses.
+    $loads = function (string $resource): array {
+        global $appDir;
+        $code = file_get_contents("$appDir/app/Http/Controllers/Generated/{$resource}ControllerBase.php");
+        preg_match('/->load\(\[(.*?)\]\)/', $code, $m);
+
+        return array_map(fn ($s) => trim($s, " '"), array_filter(explode(',', $m[1] ?? '')));
+    };
+    $emit = function (string $label, string $resource, string $form, mixed $json, array $loads = []): void {
+        echo json_encode(['label' => $label, 'resource' => $resource, 'form' => $form, 'loads' => $loads, 'json' => $json],
+            JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION) . "\n";
+    };
+
+    // show, by its reference
+    $ref = $project->fresh()->reference;
+    $shown = App\Models\Project::query()->where('reference', $ref)->firstOrFail();
+    $shown->load($loads('Project'));
+    $emit("GET /api/projects/$ref", 'Project', 'model', $wire(new App\Http\Resources\ProjectResource($shown), $user($ada, "/api/projects/$ref")), $loads('Project'));
+
+    // index, page 1, as the generated controller builds it
+    $page = App\Models\Project::query()->with($loads('Project'))->paginate(25);
+    foreach ($wire(App\Http\Resources\ProjectResource::collection($page), $user($grace, '/api/projects')) as $i => $row) {
+        $emit("GET /api/projects row $i", 'Project', 'model', $row, $loads('Project'));
+    }
+
+    // store: created, re-read, no relations
+    $stored = App\Models\Project::create([
+        'company_id' => $acme->id, 'owner_id' => $grace->id, 'name' => 'Quay repairs', 'starts_on' => '2026-04-15',
+        'due_at' => '2026-06-30 17:00:00', 'budget' => null, 'settings' => null, 'access_token' => str_repeat('b', 64),
+    ]);
+    $stored->refresh();
+    $emit('POST /api/projects', 'Project', 'model', $wire(new App\Http\Resources\ProjectResource($stored), $user($grace, '/api/projects')));
+
+    // the company, by its code, with its projects
+    $company = App\Models\Company::query()->where('code', 'acme')->firstOrFail();
+    $company->load($loads('Company'));
+    $emit('GET /api/companies/acme', 'Company', 'model', $wire(new App\Http\Resources\CompanyResource($company), $user($ada, '/api/companies/acme')), $loads('Company'));
+
+    // the app's own user endpoint, and the rows' own toArray() (the related form)
+    foreach ([$ada, $grace] as $u) {
+        $emit("GET /api/users/{$u->id} (hand-written)", 'User', 'model', $wire(new App\Http\Resources\UserResource($u->fresh()), $user($ada, '/api/me')));
+        $emit("User {$u->id} toArray()", 'User', 'related', json_decode(json_encode($u->fresh()->toArray())));
+    }
+    $emit("Project $ref toArray()", 'Project', 'related', json_decode(json_encode($shown->fresh()->toArray())));
+    exit(0);
+}
+
+if ($mode === 'encoders') {
+    // The base's rebuild() on its own: what a careless hook would hand it.
+    $rebuild = Closure::bind(fn (mixed $v, array $spec, string $path) => static::rebuild($v, $spec, $path), null, App\Http\Resources\Generated\ProjectResourceBase::class);
+    $watchers = ['list', false, ['object', false, ['id' => ['value', false], 'name' => ['value', false], 'since_on' => ['day', false]]]];
+    $day = new DateTimeImmutable('2026-02-01 00:00', new DateTimeZone('Australia/Sydney'));
+    $out = $rebuild(new ArrayIterator([(object) ['since_on' => $day, 'name' => 'n', 'id' => 1, 'extra' => true]]), $watchers, 'watchers');
+    ok($out === [['id' => 1, 'name' => 'n', 'since_on' => '2026-02-01']], 'a Traversable of objects is rebuilt in declared key order, days bare, undeclared keys dropped: ' . json_encode($out));
+    foreach ([
+        'a missing declared key' => [[['id' => 1, 'name' => 'n']], 'watchers[0].since_on is missing'],
+        'a null the UDO does not allow' => [[['id' => 1, 'name' => null, 'since_on' => $day]], 'watchers[0].name is null'],
+        'a list that is not one' => ['nope', 'watchers must be a list'],
+    ] as $what => [$value, $message]) {
+        try {
+            $rebuild($value, $watchers, 'watchers');
+            ok(false, "$what is refused");
+        } catch (LogicException $e) {
+            ok(str_contains($e->getMessage(), $message), "$what is refused: " . $e->getMessage());
+        }
+    }
+    exit(0);
+}
+
+if ($mode === 'unfinished') {
+    // An extension missing a hook: PHP refuses to load it (a fatal error, so
+    // the test expects this process to fail).
+    eval('class UnfinishedProjectResource extends App\Http\Resources\Generated\ProjectResourceBase {
+        protected function fieldCanEdit(Illuminate\Http\Request $request): bool { return true; }
+    }');
+    echo "loaded\n";
     exit(0);
 }

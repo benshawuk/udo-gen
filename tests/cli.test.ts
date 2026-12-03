@@ -35,11 +35,16 @@ describe('cli --backend', () => {
     expect(result.stderr).toContain("Unknown backend 'rails'.");
   });
 
-  it('migrate fails clearly for a backend with no migrate hook', () => {
-    const out = mkdtempSync(join(tmpdir(), 'udo-cli-'));
-    // laravel-rust has a migrate hook now; laravel-go is the backend without one.
-    const result = run(['migrate', EXAMPLE, '--out', out, '--backend', 'laravel-go'], out);
-    expect(result.status).toBe(2);
-    expect(result.stderr).toContain("The 'laravel-go' backend does not support `udo migrate` yet.");
-  });
+  // Every built-in backend now has a migrate hook, so the "no hook" error is
+  // covered with a throwaway backend in tests/generate/backend-selection.test.ts.
+  it.each(['laravel-go', 'laravel-rust'])(
+    'migrate accepts --backend %s and reaches the snapshot check',
+    (backend) => {
+      const out = mkdtempSync(join(tmpdir(), 'udo-cli-'));
+      const result = run(['migrate', EXAMPLE, '--out', out, '--backend', backend], out);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('No snapshot found for Product.');
+      expect(result.stderr).not.toContain('does not support `udo migrate`');
+    },
+  );
 }, 30_000);

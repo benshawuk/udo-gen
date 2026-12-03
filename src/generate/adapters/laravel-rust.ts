@@ -18,6 +18,8 @@ import {
   upsertModuleBlock,
 } from '../rust/patch.js';
 import {
+  missingFieldHooks,
+  renderFields,
   renderHandlers,
   renderHandlersExtension,
   renderHooks,
@@ -240,6 +242,25 @@ export const laravelRustAdapter: Adapter = {
       optOut: (ctx) => ((ctx.doc.transformer ?? 'auto') === 'custom' ? 'transformer: "custom" in UDO' : null),
     },
     {
+      // The developer's resource field hooks, written once: the generated resource calls each by
+      // name, so a field added later is a compile error until its hook is written.
+      name: 'rust-fields',
+      mode: 'scaffold-once',
+      path: (ctx) => join(ctx.root, 'src/http/handlers', `${r(ctx).module}_fields.rs`),
+      render: (ctx) => renderFields(ctx.doc, ctx.config),
+      optOut: (ctx) => (Object.keys(ctx.doc.resourceFields ?? {}).length === 0 ? 'no resourceFields in UDO' : null),
+      warning(ctx) {
+        const path = join(ctx.root, 'src/http/handlers', `${r(ctx).module}_fields.rs`);
+        if (Object.keys(ctx.doc.resourceFields ?? {}).length === 0 || !existsSync(path)) return undefined;
+        const missing = missingFieldHooks(ctx.doc, readFileSync(path, 'utf8'), ctx.config);
+        if (missing.length === 0) return undefined;
+        return (
+          `src/http/handlers/${r(ctx).module}_fields.rs lacks ${missing.length === 1 ? 'a hook' : 'hooks'} the resource calls, ` +
+          `so the build fails until you add ${missing.length === 1 ? 'it' : 'them'}: ${missing.join('; ')}`
+        );
+      },
+    },
+    {
       name: 'rust-handlers-base',
       mode: 'regenerate',
       path: (ctx) => join(ctx.root, 'src/http/handlers/generated', `${r(ctx).module}.rs`),
@@ -337,7 +358,11 @@ export const laravelRustAdapter: Adapter = {
           ),
         );
         const handlers = join(root, 'src/http/handlers/mod.rs');
-        const wanted = ['pub mod generated;', ...(res.controllerCustom ? [] : [`pub mod ${res.module};`])];
+        const wanted = [
+          'pub mod generated;',
+          ...(res.controllerCustom ? [] : [`pub mod ${res.module};`]),
+          ...(res.resourceFields.length > 0 ? [`pub mod ${res.module}_fields;`] : []),
+        ];
         actions.push(
           write(helpers, 'rust-modules', handlers, upsertModuleBlock(readOr(handlers, ''), wanted, 'src/http/handlers/mod.rs'), 'PATCH'),
         );

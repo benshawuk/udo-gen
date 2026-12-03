@@ -100,7 +100,7 @@ export function renderFactory(
   const fields: string[] = [];
   for (const c of r.columns) {
     if (c.nullable || (c.udo.default !== undefined && c.udo.default !== null)) continue;
-    const rel = r.relations.find((x) => x.kind === 'belongsTo' && `${x.field}_id` === c.ident);
+    const rel = r.relations.find((x) => x.kind === 'belongsTo' && x.foreignKey === c.ident);
     if (rel && rel.model !== r.resource && parentHasFactory(rel.model)) {
       imports.add(`crate::models::${rel.model}`);
       const line = `            ${rel.field}: ${rel.model}::factory(),`;

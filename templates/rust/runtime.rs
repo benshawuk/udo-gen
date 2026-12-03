@@ -16,6 +16,7 @@ use laravel::time::civil::{Date, Time};
 use laravel::validation::{
     Field, InputValue, InvalidInput, RuleError, Sometimes, ValidatesRequest, ValidationError, ValidationRule,
 };
+use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
@@ -154,6 +155,99 @@ pub fn decimal_text(text: &str, scale: u32) -> String {
     } else {
         format!("{sign}{integer}.{fraction}")
     }
+}
+
+/// A model as a loaded relation reads it (docs/WIRE.md section 5.3), as Eloquent's `toArray()`
+/// writes it: `id`, every column but the hidden ones, the timestamps, `deleted_at`, then the
+/// appends. A generated model serialises through it (`#[serde(into = "...::RelatedForm")]`), so
+/// `json!(model)` and a loaded relation are the related form. A hand-written model a relation
+/// targets can do the same with its own `From`.
+#[derive(Serialize)]
+#[serde(transparent)]
+pub struct RelatedForm(pub Map<String, Value>);
+
+/// The rows of a loaded `belongsToMany`, each in its related form with a `pivot` object: the
+/// parent's key under `own`, the row's own id under `other` (docs/WIRE.md section 5.3).
+pub fn with_pivot<M: Serialize>(rows: &[M], own: &str, parent: u64, other: &str) -> Value {
+    let rows = rows.iter().map(|row| {
+        let mut value = json!(row);
+        if let Value::Object(map) = &mut value {
+            let id = map.get("id").cloned().unwrap_or(Value::Null);
+            let mut pivot = Map::new();
+            pivot.insert(own.to_owned(), json!(parent));
+            pivot.insert(other.to_owned(), id);
+            map.insert("pivot".to_owned(), Value::Object(pivot));
+        }
+        value
+    });
+    Value::Array(rows.collect())
+}
+
+/// A resource field's value as the wire writes it (docs/WIRE.md section 6), at any depth: a day
+/// bare, an instant in UTC with six fraction digits, a list item by item, `None` as `null`. The
+/// structs the resource declares for `object` values write their keys in declared order.
+pub trait ToWire {
+    fn to_wire(&self) -> Value;
+}
+
+impl ToWire for bool {
+    fn to_wire(&self) -> Value {
+        Value::Bool(*self)
+    }
+}
+
+impl ToWire for i64 {
+    fn to_wire(&self) -> Value {
+        json!(self)
+    }
+}
+
+impl ToWire for f64 {
+    fn to_wire(&self) -> Value {
+        json!(self)
+    }
+}
+
+impl ToWire for String {
+    fn to_wire(&self) -> Value {
+        Value::String(self.clone())
+    }
+}
+
+impl ToWire for Date {
+    fn to_wire(&self) -> Value {
+        day(self)
+    }
+}
+
+impl ToWire for Timestamp {
+    fn to_wire(&self) -> Value {
+        instant(self)
+    }
+}
+
+impl ToWire for Value {
+    fn to_wire(&self) -> Value {
+        self.clone()
+    }
+}
+
+impl<T: ToWire> ToWire for Option<T> {
+    fn to_wire(&self) -> Value {
+        self.as_ref().map_or(Value::Null, ToWire::to_wire)
+    }
+}
+
+impl<T: ToWire> ToWire for Vec<T> {
+    fn to_wire(&self) -> Value {
+        Value::Array(self.iter().map(ToWire::to_wire).collect())
+    }
+}
+
+/// What a resource field hook answers until it is written: a 500 that names the field.
+pub fn not_written(resource: &str, field: &str) -> laravel::Error {
+    let message = format!("{resource}.{field} is not written yet: return its value from its resource field hook.");
+    laravel::abort_with(500, message)
 }
 
 /// Serde helpers for a model's own `Serialize`, which is what a related object reads as: a `date`
@@ -615,7 +709,8 @@ impl ValidationRule for JsonArray {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_KEY, OwnerKey, decimal_text, page_offset, php_int, window};
+    use super::{MAX_KEY, OwnerKey, ToWire, decimal_text, page_offset, php_int, window, with_pivot};
+    use serde_json::{Value, json};
 
     fn labels(current: u64, last: u64) -> String {
         window(current, last)
@@ -672,5 +767,19 @@ mod tests {
         assert_eq!(decimal_text("1.5E-7", 2), "0.00");
         assert_eq!(decimal_text("1.25E+2", 1), "125.0");
         assert_eq!(decimal_text("0.005", 2), "0.01");
+    }
+
+    #[test]
+    fn resource_field_values_encode_at_any_depth() {
+        assert_eq!(Some(3_i64).to_wire(), json!(3));
+        assert_eq!(None::<bool>.to_wire(), Value::Null);
+        assert_eq!(vec![Some("a".to_owned()), None].to_wire(), json!(["a", null]));
+    }
+
+    #[test]
+    fn pivots_carry_both_keys() {
+        let rows = [json!({ "id": 4, "name": "urgent" })];
+        let expected = json!([{ "id": 4, "name": "urgent", "pivot": { "project_id": 7, "tag_id": 4 } }]);
+        assert_eq!(with_pivot(&rows, "project_id", 7, "tag_id"), expected);
     }
 }

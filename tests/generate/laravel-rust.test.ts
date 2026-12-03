@@ -22,6 +22,8 @@ import {
   upsertModuleBlock,
 } from '../../src/generate/rust/patch.js';
 import {
+  missingFieldHooks,
+  renderFields,
   renderHandlers,
   renderHandlersExtension,
   renderInput,
@@ -120,7 +122,10 @@ describe('laravel-rust backend: the wire fixture', () => {
     expect(model).toContain('#[belongs_to]\n    pub client: BelongsTo<Option<Client>>,');
     expect(model).toContain('#[belongs_to]\n    pub owner: BelongsTo<User>,');
     expect(model).toContain('query.filter(Self::organisation_id.eq(tenant))');
-    expect(model).toContain('serialize_with = "crate::udo::runtime::ser::decimal::<2, _>"');
+    // The model serialises through its related form, which encodes each column itself.
+    expect(model).toContain('#[serde(into = "crate::udo::runtime::RelatedForm")]');
+    expect(model).toContain('data.insert("budget".into(), wire::decimal(&record.budget, 2));');
+    expect(model).not.toContain('serialize_with');
   });
 
   it('keeps the tenant key and ownedBy column out of both inputs, and orders rules as Laravel does', () => {
@@ -943,6 +948,167 @@ describe('laravel-rust review: rustfmt-clean output for very long names', () => 
       ...Object.fromEntries(alterSteps(after, diffUdo(doc, after), doc).map((step) => [step.slug, step.contents])),
     };
     expect(Object.keys(files).length).toBeGreaterThan(13);
+    for (const [name, source] of Object.entries(files)) {
+      const res = spawnSync(rustfmt!.cmd, ['--edition', '2024', '--config', 'max_width=120'], { input: source, env: rustfmt!.env, encoding: 'utf8' });
+      expect(res.status, `${name}: ${res.stderr}`).toBe(0);
+      expect(res.stdout, name).toBe(source);
+    }
+  });
+});
+
+describe('laravel-rust: model types (resource fields, inResource, related form, belongsTo)', () => {
+  const mt = (name: string) => load(join(repo, 'tests/fixtures/model-types', `${name}.udo.json`));
+  const keysOf = (source: string, indent: string) =>
+    [...source.matchAll(new RegExp(`^${indent}data\\.insert\\(\\s*"([a-z_A-Z]+)"`, 'gm'))].map((m) => m[1]);
+
+  it('names a renamed belongsTo by belongsTo, with its foreign key, and drops one set to false', () => {
+    const model = renderModel(mt('Project'));
+    expectTidy(model);
+    expect(model).toContain('#[belongs_to]\n    pub owner: BelongsTo<User>,');
+    expect(model).toContain('#[belongs_to(foreign_key = "reviewed_by")]\n    pub reviewer: BelongsTo<Option<User>>,');
+    const dropped = renderModel({
+      ...mt('Project'),
+      fields: { ...mt('Project').fields, owner_id: { type: 'foreignId', references: 'users.id', belongsTo: false } },
+      controller: { mode: 'auto', eagerLoad: ['company'] },
+    });
+    expect(dropped).not.toContain('pub owner:');
+    const resource = renderResource(mt('Project'));
+    expect(resource).toContain('if let Some(loaded) = record.reviewer.try_loaded() {');
+    expect(renderHandlers(mt('Project'))).toContain('Project::reviewer.query(wire::related(None))');
+  });
+
+  it('serialises the model as its related form: hidden left out, inResource: false kept, deleted_at, then appends', () => {
+    const model = renderModel(mt('Project'));
+    expect(model).toContain('#[serde(into = "crate::udo::runtime::RelatedForm")]');
+    expect(model).toContain('impl From<Project> for RelatedForm {');
+    expect(keysOf(model, '        ')).toEqual([
+      'id', 'reference', 'company_id', 'owner_id', 'reviewed_by', 'name', 'status', 'starts_on', 'due_at', 'budget',
+      'settings', 'internal_note', 'created_at', 'updated_at', 'deleted_at', 'display_name',
+    ]);
+    expect(model).toContain('data.insert("display_name".into(), json!(record.display_name()));');
+  });
+
+  it('writes the resource in WIRE order: fields, appends, resource fields, timestamps, relations with pivots', () => {
+    const resource = renderResource(mt('Project'));
+    expectTidy(resource);
+    expect(keysOf(resource.slice(resource.indexOf('pub async fn resource')), '\\s+')).toEqual([
+      'id', 'reference', 'company_id', 'owner_id', 'reviewed_by', 'name', 'status', 'starts_on', 'due_at', 'budget',
+      'settings', 'display_name', 'can_edit', 'next_review_on', 'watchers', 'created_at', 'updated_at',
+      'company', 'owner', 'reviewer', 'tags',
+    ]);
+    expect(resource).not.toMatch(/internal_note|access_token|deleted_at/);
+    expect(resource).toContain('pub async fn resource(record: &Project, request: &Request) -> laravel::Result<Map<String, Value>> {');
+    expect(resource).toContain('let can_edit: bool = fields::field_can_edit(record, request).await?;');
+    expect(resource).toContain('let next_review_on: Option<Date> = fields::field_next_review_on(record, request).await?;');
+    expect(resource).toContain('let watchers: Vec<ProjectWatchers> = fields::field_watchers(record, request).await?;');
+    expect(resource).toContain('use crate::http::handlers::projects_fields as fields;');
+    expect(resource).toContain('pub struct ProjectWatchers {\n    pub id: i64,\n    pub name: String,\n    pub since_on: Date,\n}');
+    expect(resource).toContain('wire::with_pivot(loaded, "project_id", record.id, "tag_id")');
+    expect(resource).toContain('    Ok(data)\n}');
+  });
+
+  it('leaves an inResource: false append out of the resource and keeps it in the related form', () => {
+    const doc: UdoDocument = { ...mt('Tag'), appends: { label: { type: 'string', inResource: false }, slug: { type: 'string' } } };
+    expect(keysOf(renderResource(doc), '    ')).toEqual(['id', 'name', 'colour', 'slug', 'created_at', 'updated_at']);
+    expect(keysOf(renderModel(doc), '        ')).toEqual(['id', 'name', 'colour', 'created_at', 'updated_at', 'label', 'slug']);
+  });
+
+  it('keeps a resource without resource fields synchronous, and awaits one with them in every handler', () => {
+    expect(renderResource(mt('Company'))).toContain('pub fn resource(record: &Company) -> Map<String, Value> {');
+    expect(renderHandlers(mt('Company'))).toContain('Ok(wire::wrap(resource(&record)))');
+    const handlers = renderHandlers(mt('Project'));
+    expect(handlers).toContain('let mut item = resource(row, &request).await?;');
+    expect(handlers).toContain('let mut data = resource(&record, &request).await?;');
+    expect(handlers).toContain('Ok((StatusCode::CREATED, wire::wrap(resource(&record, &request).await?)))');
+    expect(handlers).toContain('Ok(wire::wrap(resource(&record, &request).await?))');
+    expect(handlers).not.toMatch(/resource\((row|&record)\)/);
+  });
+
+  it('scaffolds a hook per resource field that answers not_written, and lists the ones a file lacks', () => {
+    const fields = renderFields(mt('Project'));
+    expectTidy(fields);
+    expect(fields).toContain('pub async fn field_can_edit(_record: &Project, _request: &Request) -> laravel::Result<bool> {');
+    expect(fields).toContain('Err(wire::not_written("Project", "watchers"))');
+    expect(fields).toContain('use crate::http::handlers::generated::projects_resource::ProjectWatchers;');
+    // Date is in a signature; nothing only a struct uses is imported.
+    expect(fields).toContain('use laravel::time::civil::Date;');
+    expect(renderFields({ ...mt('Project'), transformer: 'custom' })).toContain('use crate::http::handlers::projects::ProjectWatchers;');
+    expect(missingFieldHooks(mt('Project'), fields)).toEqual([]);
+    const without = fields.replace(/pub async fn field_watchers[\s\S]*$/, '');
+    expect(missingFieldHooks(mt('Project'), without)).toEqual([
+      'pub async fn field_watchers(record: &Project, request: &Request) -> laravel::Result<Vec<ProjectWatchers>>',
+    ]);
+  });
+
+  it('types resource fields at any depth: nested objects, lists, enums, nullables', () => {
+    const doc: UdoDocument = {
+      ...mt('Tag'),
+      resourceFields: {
+        meta: {
+          type: 'object',
+          fields: {
+            seen_at: { type: 'timestamp', nullable: true },
+            tags: { type: 'list', of: { type: 'string', values: ['a', 'b'] } },
+            owner: { type: 'object', fields: { rank: { type: 'integer', values: [1, 2] } }, nullable: true },
+          },
+        },
+        total: { type: 'decimal' },
+        extra: { type: 'json', nullable: true },
+      },
+    };
+    const r = describeResource(doc);
+    expect(r.resourceFields.map((f) => f.rust)).toEqual(['TagMeta', 'String', 'Option<Value>']);
+    expect(r.resourceFields[0]!.structs.map((s) => [s.name, s.path, s.fields.map((f) => f.rust)])).toEqual([
+      ['TagMetaOwner', 'meta.owner', ['i64']],
+      ['TagMeta', 'meta', ['Option<Timestamp>', 'Vec<String>', 'Option<TagMetaOwner>']],
+    ]);
+    const resource = renderResource(doc);
+    expectTidy(resource);
+    expect(resource).toContain('impl ToWire for TagMetaOwner {');
+    expect(resource).toContain('data.insert("seen_at".into(), self.seen_at.to_wire());');
+  });
+
+  it('writes the hooks once, registers their module, and warns about a hook the file lacks', async () => {
+    const root = freshProject();
+    writeFileSync(join(root, 'udo/config.json'), '{}');
+    for (const name of ['Company', 'Tag', 'Project']) await gen(mt(name), root);
+    const path = join(root, 'src/http/handlers/projects_fields.rs');
+    expect(readFileSync(path, 'utf8')).toBe(renderFields(mt('Project')));
+    expect(existsSync(join(root, 'src/http/handlers/companies_fields.rs'))).toBe(false);
+    const mod = readFileSync(join(root, 'src/http/handlers/mod.rs'), 'utf8');
+    expect(mod).toContain('pub mod projects_fields;');
+    expect(mod).not.toContain('pub mod companies_fields;');
+    writeFileSync(path, '//! mine\n');
+    const actions = await gen(mt('Project'), root);
+    const fields = actions.find((a) => a.artifact === 'rust-fields')!;
+    expect(fields.kind).toBe('SKIP-EXISTS');
+    expect(readFileSync(path, 'utf8')).toBe('//! mine\n');
+    expect(fields.warning).toContain('pub async fn field_can_edit(record: &Project, request: &Request) -> laravel::Result<bool>');
+    // A type-only description writes no Rust at all.
+    const before = readFileSync(join(root, 'src/models/mod.rs'), 'utf8');
+    const user = await gen(mt('User'), root);
+    expect(user.filter((a) => a.path.endsWith('.rs'))).toEqual([]);
+    expect(readFileSync(join(root, 'src/models/mod.rs'), 'utf8')).toBe(before);
+  });
+
+  it('ships the related form, the pivot writer, the value encoder and not_written in the runtime', () => {
+    const runtime = renderRuntime();
+    expect(runtime).toContain('pub struct RelatedForm(pub Map<String, Value>);');
+    expect(runtime).toContain('pub fn with_pivot<M: Serialize>(rows: &[M], own: &str, parent: u64, other: &str) -> Value {');
+    expect(runtime).toContain('pub trait ToWire {');
+    expect(runtime).toContain('pub fn not_written(resource: &str, field: &str) -> laravel::Error {');
+  });
+
+  it.runIf(rustfmt !== null)('writes every model-types file exactly as rustfmt would', () => {
+    const files: Record<string, string> = {};
+    for (const name of ['Company', 'Tag', 'Project', 'Note']) {
+      const doc = mt(name);
+      files[`${name} model`] = renderModel(doc);
+      files[`${name} resource`] = renderResource(doc);
+      files[`${name} handlers`] = renderHandlers(doc);
+      files[`${name} custom`] = renderHandlersExtension({ ...doc, transformer: 'custom' });
+    }
+    files['Project fields'] = renderFields(mt('Project'));
     for (const [name, source] of Object.entries(files)) {
       const res = spawnSync(rustfmt!.cmd, ['--edition', '2024', '--config', 'max_width=120'], { input: source, env: rustfmt!.env, encoding: 'utf8' });
       expect(res.status, `${name}: ${res.stderr}`).toBe(0);

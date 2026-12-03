@@ -1,5 +1,5 @@
 import type { ProjectConfig } from '../../config.js';
-import type { PrimitiveType, UdoDocument, UdoField } from '../../types.js';
+import type { PrimitiveType, UdoDocument, UdoField, UdoValue } from '../../types.js';
 import {
   ownedByColumn,
   referenceIssue,
@@ -55,9 +55,9 @@ export interface RustColumn {
   /** Laravel's message for the field's type rule, worded as the framework's `invalid`. */
   invalid: string;
   hidden: boolean;
+  /** Sent by the resource: not hidden and not `inResource: false` (the related form keeps it). */
+  inResource: boolean;
   serverManaged: boolean;
-  /** `serialize_with` path for the model's own `Serialize`, if the default would be off-contract. */
-  ser?: string;
   /** Imports the model's base type needs. */
   imports: string[];
   /** Imports the input's type needs. */
@@ -82,6 +82,8 @@ export interface RustRelation {
    * fails such a load when the parent row is filtered out, so the handlers eager-load it by hand.
    */
   required?: boolean;
+  /** A `belongsToMany`'s pivot keys, own then the target's (`project_id`, `tag_id`), WIRE 5.3. */
+  pivot?: [string, string];
 }
 
 export interface RustAppend {
@@ -89,8 +91,31 @@ export interface RustAppend {
   ident: string;
   type: PrimitiveType;
   nullable: boolean;
+  /** Sent by the resource (`inResource` not false); the related form always carries it. */
+  inResource: boolean;
   rust: string;
   imports: string[];
+}
+
+/** A struct the resource declares for an `object` resource field, at any depth. */
+export interface RustValueStruct {
+  name: string;
+  /** Where it sits in the resource field: `watchers[]`, `owner.address`. */
+  path: string;
+  fields: { name: string; ident: string; rust: string }[];
+}
+
+/** A resource field: a value the resource sends from a hook the developer writes. */
+export interface RustResourceField {
+  name: string;
+  /** The hook, `field_{snake}`, in `src/http/handlers/{module}_fields.rs`. */
+  hook: string;
+  /** The hook's value type (`bool`, `Option<Date>`, `Vec<ProjectWatchers>`). */
+  rust: string;
+  /** Imports the type needs (structs aside). */
+  imports: string[];
+  /** The structs the type names, innermost first. */
+  structs: RustValueStruct[];
 }
 
 export interface RustResource {
@@ -110,6 +135,7 @@ export interface RustResource {
   /** Relations declared in the UDO that the Rust model cannot carry (morphs), with the reason. */
   skippedRelations: { name: string; reason: string }[];
   appends: RustAppend[];
+  resourceFields: RustResourceField[];
   timestamps: boolean;
   softDeletes: boolean;
   tenant: string | null;
@@ -218,23 +244,6 @@ function variantIdent(value: string, taken: Set<string>): string {
   return unique;
 }
 
-function serFor(type: PrimitiveType, field: UdoField, nullable: boolean): string | undefined {
-  const opt = nullable ? 'optional_' : '';
-  switch (type) {
-    case 'decimal':
-      return `crate::udo::runtime::ser::${opt}decimal::<${field.scale ?? 2}, _>`;
-    case 'date':
-      return `crate::udo::runtime::ser::${opt}day`;
-    case 'dateTime':
-    case 'timestamp':
-      return `crate::udo::runtime::ser::${opt}instant`;
-    case 'json':
-      return `crate::udo::runtime::ser::${opt}json`;
-    default:
-      return undefined;
-  }
-}
-
 /** Casts a column's type already stores and reads back as Laravel would: nothing to do. */
 function castCovered(field: UdoField, cast: string): boolean {
   switch (cast) {
@@ -339,8 +348,8 @@ function describeColumn(resource: string, name: string, field: UdoField, serverM
     // The framework refuses to serialise a hash or a ciphertext, so the model never writes them;
     // the resource still reads a visible encrypted column back decrypted, as Laravel does.
     hidden: field.hidden === true,
+    inResource: field.hidden !== true && field.inResource !== false,
     serverManaged: serverManaged.has(name),
-    ser: cast ? undefined : serFor(field.type, field, nullable),
     imports,
     inputImports,
   };
@@ -360,6 +369,67 @@ function checkKeyColumn(resource: string, role: string, column: RustColumn | und
         `(foreignId, unsignedBigInteger, bigInteger, integer, ...) because the tenant and user hooks return ids as u64.`,
     );
   }
+}
+
+/**
+ * The Rust type of a resource field's value: `bool`, `i64`, `f64`, `String` (the string types,
+ * `uuid`, `time`, `decimal` and string enums), `Date`, `Timestamp`, `Value` (`json`), `Vec<T>`,
+ * a generated struct `{prefix}` for an object; `Option<T>` when nullable.
+ */
+function valueType(
+  value: UdoValue,
+  prefix: string,
+  path: string,
+  imports: Set<string>,
+  structs: RustValueStruct[],
+): string {
+  let base: string;
+  if (value.type === 'list') {
+    base = `Vec<${valueType(value.of, prefix, `${path}[]`, imports, structs)}>`;
+  } else if (value.type === 'object') {
+    const fields = Object.entries(value.fields).map(([name, inner]) => ({
+      name,
+      ident: fieldIdent(name),
+      rust: valueType(inner, `${prefix}${snakeToPascal(name)}`, `${path}.${name}`, imports, structs),
+    }));
+    structs.push({ name: prefix, path, fields });
+    base = prefix;
+  } else if (INTEGER_TYPES[value.type]) {
+    base = (value.values ?? []).length > 0 && value.values!.every((v) => typeof v === 'string') ? 'String' : 'i64';
+  } else {
+    switch (value.type) {
+      case 'float':
+      case 'double':
+        base = 'f64';
+        break;
+      case 'boolean':
+        base = 'bool';
+        break;
+      case 'date':
+        base = 'Date';
+        imports.add(IMPORT.Date);
+        break;
+      case 'dateTime':
+      case 'timestamp':
+        base = 'Timestamp';
+        imports.add(IMPORT.Timestamp);
+        break;
+      case 'json':
+        base = 'Value';
+        imports.add('serde_json::Value');
+        break;
+      default:
+        base = 'String';
+    }
+  }
+  return value.nullable ? `Option<${base}>` : base;
+}
+
+function describeResourceField(resource: string, name: string, value: UdoValue): RustResourceField {
+  const imports = new Set<string>();
+  const structs: RustValueStruct[] = [];
+  const rust = valueType(value, `${resource}${snakeToPascal(name)}`, name, imports, structs);
+  return { name, hook: `field_${name}`, rust, imports: [...imports], structs };
 }
 
 function relationField(name: string): string {
@@ -395,7 +465,10 @@ export function describe(doc: UdoDocument, config?: ProjectConfig): RustResource
       wrapper: column.nullable ? `BelongsTo<Option<${inferred.model}>>` : `BelongsTo<${inferred.model}>`,
       foreignKey: column.ident,
       required: !column.nullable,
-      attribute: '#[belongs_to]',
+      // The framework reads the key from `{field}_id`; a renamed relation names its own.
+      attribute:
+        column.udo.belongsTo === undefined || `${field}_id` === column.ident
+          ? '#[belongs_to]' : `#[belongs_to(foreign_key = ${JSON.stringify(column.ident)})]`,
     });
   }
   for (const [name, rel] of Object.entries(doc.relationships ?? {})) {
@@ -433,6 +506,7 @@ export function describe(doc: UdoDocument, config?: ProjectConfig): RustResource
           kind: 'belongsToMany',
           model: rel.model,
           wrapper: `BelongsToMany<${rel.model}>`,
+          pivot: [`${pascalToSnake(doc.resource)}_id`, `${pascalToSnake(rel.model)}_id`],
           attribute: rel.pivot ? `#[belongs_to_many(table = "${rel.pivot}")]` : '#[belongs_to_many]',
         });
         break;
@@ -451,10 +525,15 @@ export function describe(doc: UdoDocument, config?: ProjectConfig): RustResource
       ident: fieldIdent(name),
       type: a.type,
       nullable: a.nullable === true,
+      inResource: a.inResource !== false,
       rust: a.nullable ? `Option<${base}>` : base,
       imports,
     };
   });
+
+  const resourceFields = Object.entries(doc.resourceFields ?? {}).map(([name, value]) =>
+    describeResourceField(doc.resource, name, value),
+  );
 
   const controller = doc.controller ?? 'auto';
   const options: Exclude<UdoDocument['controller'], string | undefined> | Record<string, never> =
@@ -490,6 +569,7 @@ export function describe(doc: UdoDocument, config?: ProjectConfig): RustResource
     relations,
     skippedRelations,
     appends,
+    resourceFields,
     timestamps: doc.timestamps ?? true,
     softDeletes: doc.softDeletes ?? false,
     tenant,

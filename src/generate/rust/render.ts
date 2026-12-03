@@ -5,7 +5,7 @@ import { Eta } from 'eta';
 import type { ProjectConfig } from '../../config.js';
 import { snakeToPascal } from '../../utils/naming.js';
 import { describe, NUMERIC_TYPES, STRING_TYPES, type RustColumn, type RustRelation, type RustResource } from './describe.js';
-import { CALL_WIDTH, MAX_WIDTH, assign, assignCall, attribute, call, chain, letChain, letClosure, str, useBlock } from './syntax.js';
+import { CALL_WIDTH, MAX_WIDTH, assign, assignCall, attribute, call, chain, fieldIdent, letChain, letClosure, str, useBlock } from './syntax.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const rustTemplateDir = resolve(here, '..', '..', '..', 'templates', 'rust');
@@ -54,25 +54,66 @@ function columnLines(r: RustResource): string[] {
   for (const c of r.columns) {
     if (c.ident !== c.name) lines.push(`    #[column(${str(c.name)})]`);
     if (c.udo.default !== undefined && c.udo.default !== null) lines.push('    #[default]');
-    // The framework never serialises a hash or a ciphertext: `#[model]` requires the skip.
-    const skip = c.hidden || c.cast !== undefined;
-    if (skip) lines.push('    #[serde(skip)]');
-    else if (c.ident !== c.name) lines.push(`    #[serde(rename = ${str(c.name)})]`);
-    if (!skip && c.ser) lines.push(...attribute('    ', 'serde', [`serialize_with = ${str(c.ser)}`]));
+    // The framework never serialises a hash or a ciphertext: `#[model]` requires the skip. The
+    // model serialises through its related form (`relatedForm`), which writes each column itself.
+    if (c.hidden || c.cast !== undefined) lines.push('    #[serde(skip)]');
     lines.push(`    pub ${c.ident}: ${c.rust},`);
   }
-  const stamp = ['    #[serde(serialize_with = "crate::udo::runtime::ser::optional_instant")]'];
-  if (r.timestamps) {
-    lines.push(...stamp, '    pub created_at: Option<Timestamp>,', ...stamp, '    pub updated_at: Option<Timestamp>,');
-  }
-  if (r.softDeletes) lines.push(...stamp, '    pub deleted_at: Option<Timestamp>,');
+  if (r.timestamps) lines.push('    pub created_at: Option<Timestamp>,', '    pub updated_at: Option<Timestamp>,');
+  if (r.softDeletes) lines.push('    pub deleted_at: Option<Timestamp>,');
   return lines;
+}
+
+/** `data.insert("key".into(), value);` at `indent`, laid out as rustfmt lays out the call. */
+const insert = (key: string, value: string, indent = '    ') => call(indent, 'data.insert', [`${str(key)}.into()`, value], ';');
+
+/** A column's value as the wire writes it, in the resource and the related form alike. */
+function encodeColumn(c: RustColumn): string {
+  return c.cast ? encodeCast(c) : encode({ type: c.udo.type, nullable: c.nullable, scale: c.udo.scale }, `record.${c.ident}`);
+}
+
+/**
+ * The model's related form (WIRE 5.3, Eloquent's `toArray()`): `id`, every column but the hidden
+ * ones (`inResource: false` ones included), the timestamps, `deleted_at`, then every append. The
+ * model's `Serialize` goes through it, so a loaded relation and `json!(model)` both write it.
+ */
+function relatedForm(r: RustResource): { imports: Set<string>; item: string } {
+  const lines: string[] = [...insert('id', 'json!(record.id)', '        ')];
+  for (const c of r.columns) {
+    if (!c.hidden) lines.push(...insert(c.name, encodeColumn(c), '        '));
+  }
+  if (r.timestamps) {
+    lines.push(...insert('created_at', 'wire::optional_instant(&record.created_at)', '        '));
+    lines.push(...insert('updated_at', 'wire::optional_instant(&record.updated_at)', '        '));
+  }
+  if (r.softDeletes) lines.push(...insert('deleted_at', 'wire::optional_instant(&record.deleted_at)', '        '));
+  for (const a of r.appends) {
+    lines.push(...insert(a.name, encode({ type: a.type, nullable: a.nullable }, `record.${a.ident}()`), '        '));
+  }
+  const imports = new Set(['serde_json::Map', 'serde_json::json', 'crate::udo::runtime::RelatedForm']);
+  if (lines.some((l) => l.includes('wire::'))) imports.add('crate::udo::runtime as wire');
+  if (lines.some((l) => l.includes('Value::'))) imports.add('serde_json::Value');
+  const item = [
+    `/// A ${r.resource} as a loaded relation reads it (udo-gen docs/WIRE.md section 5.3, Eloquent's`,
+    "/// `toArray()`): `id`, every column but the hidden ones, the timestamps, `deleted_at`, then the",
+    '/// appends. The model serialises through it.',
+    `impl From<${r.resource}> for RelatedForm {`,
+    `    fn from(record: ${r.resource}) -> Self {`,
+    '        let mut data = Map::new();',
+    ...lines,
+    '        RelatedForm(data)',
+    '    }',
+    '}',
+  ].join('\n');
+  return { imports, item };
 }
 
 export function renderModel(doc: RustResource['doc'], config?: ProjectConfig): string {
   const r = describe(doc, config);
   const imports = new Set<string>(['laravel::model::model']);
   for (const c of r.columns) c.imports.forEach((i) => imports.add(i));
+  const related = relatedForm(r);
+  related.imports.forEach((i) => imports.add(i));
   if (r.timestamps || r.softDeletes) imports.add('laravel::time::Timestamp');
   const enums = r.columns.filter((c) => c.enumType);
   if (enums.length > 0) {
@@ -82,8 +123,8 @@ export function renderModel(doc: RustResource['doc'], config?: ProjectConfig): s
   }
   const wrappers = new Set(r.relations.map((rel) => rel.wrapper.split('<')[0]!));
   for (const w of wrappers) imports.add(`laravel::model::${w}`);
-  const related = [...new Set(r.relations.map((rel) => rel.model))].filter((m) => m !== r.resource);
-  for (const m of related) imports.add(`crate::models::${m}`);
+  const targets = [...new Set(r.relations.map((rel) => rel.model))].filter((m) => m !== r.resource);
+  for (const m of targets) imports.add(`crate::models::${m}`);
   const enumBlocks = enums.map((c) => {
     const e = c.enumType!;
     return [
@@ -132,6 +173,7 @@ export function renderModel(doc: RustResource['doc'], config?: ProjectConfig): s
     scopes: scopes.join('\n\n'),
     factory: (doc.factory ?? 'auto') !== false,
     routeKey: r.routeKey?.name ?? null,
+    related: related.item,
   });
 }
 
@@ -329,7 +371,7 @@ function inputParts(r: RustResource): { imports: Set<string>; items: string; war
   const tenantRules = r.columns
     .filter((c) => !c.serverManaged && r.scopeParents && c.udo.type === 'foreignId' && c.udo.references)
     .map((c) => {
-      const model = r.relations.find((rel) => rel.field === c.ident.replace(/_id$/, ''))?.model;
+      const model = r.relations.find((rel) => rel.kind === 'belongsTo' && rel.foreignKey === c.ident)?.model;
       const parent = model ?? snakeToPascal(c.name.replace(/_id$/, ''));
       imports.add(`crate::models::${parent}`);
       const rule = `${snakeToPascal(c.name)}InTenant`;
@@ -427,17 +469,64 @@ function encodeCast(c: RustColumn): string {
   return c.nullable ? `json!(${access}.as_deref())` : `json!(${access}.as_str())`;
 }
 
+/** Where the resource and the developer's fields module find an `object` resource field's struct. */
+function structModule(r: RustResource): string {
+  return r.transformerCustom ? `crate::http::handlers::${r.module}` : `crate::http::handlers::generated::${r.module}_resource`;
+}
+
+/** A local for a resource field's value: its name, unless that would shadow the resource's own. */
+function fieldLocal(name: string): string {
+  return ['data', 'record', 'request'].includes(name) ? `${name}_value` : fieldIdent(name);
+}
+
+/** `fn name(params) -> ret {`, on one line when it fits, else one parameter a line as rustfmt does. */
+function signature(head: string, params: string[], ret: string): string[] {
+  const line = `${head}(${params.join(', ')}) -> ${ret} {`;
+  if (line.length <= MAX_WIDTH) return [line];
+  return [`${head}(`, ...params.map((p) => `    ${p},`), `) -> ${ret} {`];
+}
+
+/** Each `object` resource field's struct and its `ToWire`, keys in declared order. */
+function valueStructs(r: RustResource): string[] {
+  return r.resourceFields.flatMap((f) =>
+    f.structs.map((s) =>
+      [
+        `/// An object of the ${r.resource} resource field \`${s.path}\`, written with its keys in declared order.`,
+        '#[derive(Clone, Debug)]',
+        `pub struct ${s.name} {`,
+        ...s.fields.map((x) => `    pub ${x.ident}: ${x.rust},`),
+        '}',
+        '',
+        `impl ToWire for ${s.name} {`,
+        '    fn to_wire(&self) -> Value {',
+        '        let mut data = Map::new();',
+        ...s.fields.flatMap((x) => insert(x.name, `self.${x.ident}.to_wire()`, '        ')),
+        '        Value::Object(data)',
+        '    }',
+        '}',
+      ].join('\n'),
+    ),
+  );
+}
+
+/** Whether the resource is async: it awaits the resource field hooks. */
+export const resourceIsAsync = (r: RustResource) => r.resourceFields.length > 0;
+
 /** The `resource` function and its imports. */
 function resourceParts(r: RustResource): { imports: Set<string>; items: string } {
-  const insert = (key: string, value: string, indent = '    ') =>
-    call(indent, 'data.insert', [`${str(key)}.into()`, value], ';');
   const lines: string[] = [...insert('id', 'json!(record.id)')];
   for (const c of r.columns) {
-    if (c.hidden) continue;
-    lines.push(...insert(c.name, c.cast ? encodeCast(c) : encode({ type: c.udo.type, nullable: c.nullable, scale: c.udo.scale }, `record.${c.ident}`)));
+    if (c.inResource) lines.push(...insert(c.name, encodeColumn(c)));
   }
   for (const a of r.appends) {
-    lines.push(...insert(a.name, encode({ type: a.type, nullable: a.nullable }, `record.${a.ident}()`)));
+    if (a.inResource) lines.push(...insert(a.name, encode({ type: a.type, nullable: a.nullable }, `record.${a.ident}()`)));
+  }
+  // Resource fields: each from the developer's hook, typed by the binding, so a hook of the wrong
+  // type, or a missing one, is a compile error.
+  for (const f of r.resourceFields) {
+    const local = fieldLocal(f.name);
+    lines.push(...assign('    ', `let ${local}: ${f.rust}`, `fields::${f.hook}(record, request).await?`));
+    lines.push(...insert(f.name, `${local}.to_wire()`));
   }
   if (r.timestamps) {
     lines.push(...insert('created_at', 'wire::optional_instant(&record.created_at)'));
@@ -450,21 +539,84 @@ function resourceParts(r: RustResource): { imports: Set<string>; items: string }
         ? [`    if let Some(loaded) = record.${rel.field}.try_loaded() {`]
         : ['    if let Some(loaded) = record', `        .${rel.field}`, '        .try_loaded()', '    {']),
     );
-    lines.push(...insert(rel.key, 'json!(loaded)', '        '));
+    // A related object is the target's related form (its `Serialize`); a belongsToMany row also
+    // carries its pivot keys.
+    const value = rel.pivot
+      ? `wire::with_pivot(loaded, ${str(rel.pivot[0])}, record.id, ${str(rel.pivot[1])})`
+      : 'json!(loaded)';
+    lines.push(...insert(rel.key, value, '        '));
     lines.push('    }');
   }
   const imports = new Set(['serde_json::Map', 'serde_json::Value', 'serde_json::json', `crate::models::${r.resource}`]);
   if (lines.some((l) => l.includes('wire::'))) imports.add('crate::udo::runtime as wire');
+  const async = resourceIsAsync(r);
+  if (async) {
+    imports.add('laravel::http::Request');
+    imports.add('crate::udo::runtime::ToWire');
+    imports.add(`crate::http::handlers::${r.module}_fields as fields`);
+    r.resourceFields.forEach((f) => f.imports.forEach((i) => imports.add(i)));
+  }
   const items = [
-    `/// A ${r.resource} as the API reads it back (udo-gen docs/WIRE.md section 5): \`id\`, the visible`,
-    '/// fields in UDO order, the appends, the timestamps, then the relations that were loaded.',
-    `pub fn resource(record: &${r.resource}) -> Map<String, Value> {`,
-    '    let mut data = Map::new();',
-    ...lines,
-    '    data',
-    '}',
-  ].join('\n');
+    ...valueStructs(r),
+    [
+      `/// A ${r.resource} as the API reads it back (udo-gen docs/WIRE.md section 5): \`id\`, the visible`,
+      async
+        ? '/// fields in UDO order, the appends, the resource fields, the timestamps, then the relations that'
+        : '/// fields in UDO order, the appends, the timestamps, then the relations that were loaded.',
+      ...(async ? ['/// were loaded. Each resource field comes from its hook in `' + `${r.module}_fields.rs\`.`] : []),
+      ...(async
+        ? signature('pub async fn resource', [`record: &${r.resource}`, 'request: &Request'], 'laravel::Result<Map<String, Value>>')
+        : [`pub fn resource(record: &${r.resource}) -> Map<String, Value> {`]),
+      '    let mut data = Map::new();',
+      ...lines,
+      async ? '    Ok(data)' : '    data',
+      '}',
+    ].join('\n'),
+  ].join('\n\n');
   return { imports, items };
+}
+
+/**
+ * The developer's resource field hooks, `src/http/handlers/{module}_fields.rs`, written once: one
+ * `field_{name}` a field, each answering `wire::not_written` until it is written.
+ */
+export function renderFields(doc: RustResource['doc'], config?: ProjectConfig): string {
+  const r = describe(doc, config);
+  const imports = new Set<string>(['laravel::http::Request', `crate::models::${r.resource}`, 'crate::udo::runtime as wire']);
+  // Only what a signature names: a type used inside a struct alone stays with the struct.
+  const named = (rust: string, name: string) => new RegExp(`\\b${name}\\b`).test(rust);
+  r.resourceFields.forEach((f) => {
+    f.imports.forEach((i) => named(f.rust, i.slice(i.lastIndexOf('::') + 2)) && imports.add(i));
+    f.structs.forEach((s) => named(f.rust, s.name) && imports.add(`${structModule(r)}::${s.name}`));
+  });
+  const hooks = r.resourceFields.map((f) => fieldHook(r, f).join('\n'));
+  return render('fields', {
+    resource: r.resource,
+    module: r.module,
+    uses: useBlock(imports).join('\n'),
+    hooks: hooks.join('\n\n'),
+  });
+}
+
+/** One hook of the fields module, as scaffolded: its doc, signature and stub body. */
+function fieldHook(r: RustResource, f: RustResource['resourceFields'][number]): string[] {
+  return [
+    `/// The \`${f.name}\` resource field of a ${r.resource}: return its value.`,
+    ...signature(`pub async fn ${f.hook}`, [`_record: &${r.resource}`, '_request: &Request'], `laravel::Result<${f.rust}>`),
+    `    Err(wire::not_written(${str(r.resource)}, ${str(f.name)}))`,
+    '}',
+  ];
+}
+
+/**
+ * The hooks an existing fields module lacks, as the signatures to add: a field added to the UDO
+ * after the module was written. The build fails on each until it is written.
+ */
+export function missingFieldHooks(doc: RustResource['doc'], existing: string, config?: ProjectConfig): string[] {
+  const r = describe(doc, config);
+  return r.resourceFields
+    .filter((f) => !new RegExp(`\\bfn\\s+${f.hook}\\b`).test(existing))
+    .map((f) => `pub async fn ${f.hook}(record: &${r.resource}, request: &Request) -> laravel::Result<${f.rust}>`);
 }
 
 export function renderResource(doc: RustResource['doc'], config?: ProjectConfig): string {
@@ -481,6 +633,9 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
   const r = describe(doc, config);
   const hooks = hookPaths(config);
   const R = r.resource;
+  // With resource fields the resource awaits their hooks, which read the request.
+  const async = resourceIsAsync(r);
+  const res = (record: string) => (async ? `resource(${record}, &request).await?` : `resource(${record})`);
   const col = (name: string) => `${R}::${r.columns.find((c) => c.name === name)?.ident ?? name}`;
   const tenantLine = r.tenant ? assign('    ', 'let tenant', `${hooks.tenant}(&request).await?`) : [];
   const userLine = (required: boolean) =>
@@ -596,12 +751,19 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
           ...byHand.flatMap((rel) => parentsOf(rel, 'rows')),
           '    let mut data = Vec::with_capacity(rows.len());',
           '    for row in &rows {',
-          '        let mut item = resource(row);',
+          `        let mut item = ${res('row')};`,
           ...insertParents('        ', 'row').map((l) => l.replace(/\bdata\./g, 'item.')),
           '        data.push(Value::Object(item));',
           '    }',
         ]
-      : ['    let data = rows.iter().map(|row| Value::Object(resource(row))).collect();']),
+      : async
+        ? [
+            '    let mut data = Vec::with_capacity(rows.len());',
+            '    for row in &rows {',
+            `        data.push(Value::Object(${res('row')}));`,
+            '    }',
+          ]
+        : ['    let data = rows.iter().map(|row| Value::Object(resource(row))).collect();']),
     '    Ok(wire::page_envelope(&request, data, total, PER_PAGE, page))',
     '}',
   ];
@@ -614,11 +776,11 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
     ...(byHand.length > 0
       ? [
           ...byHand.flatMap((rel) => parentsOf(rel, null)),
-          '    let mut data = resource(&record);',
+          `    let mut data = ${res('&record')};`,
           ...insertParents('    ', 'record'),
           '    Ok(wire::wrap(data))',
         ]
-      : ['    Ok(wire::wrap(resource(&record)))']),
+      : [`    Ok(wire::wrap(${res('&record')}))`]),
     '}',
   ];
   const managed = [
@@ -651,7 +813,7 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
           '    let created = create.await?;',
         ]),
     `    let record = ${R}::find_or_fail(created.id).await?;`,
-    '    Ok((StatusCode::CREATED, wire::wrap(resource(&record))))',
+    `    Ok((StatusCode::CREATED, wire::wrap(${res('&record')})))`,
     '}',
   ];
   const update = [
@@ -665,7 +827,7 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
       ? [...hashLines(false), '    let mut changes = record.update().fill(input);', ...setHashed('changes', false), '    changes.await?;']
       : ['    record.update().fill(input).await?;']),
     `    let record = ${R}::find_or_fail(${r.routeKey ? 'record.id' : 'key'}).await?;`,
-    '    Ok(wire::wrap(resource(&record)))',
+    `    Ok(wire::wrap(${res('&record')}))`,
     '}',
   ];
   const destroy = [

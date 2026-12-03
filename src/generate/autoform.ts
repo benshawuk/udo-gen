@@ -321,6 +321,11 @@ export function renderAutoformConfig(doc: UdoDocument, config?: ProjectConfig): 
     .join('\n');
 
   const allFields = ctx.fields.map((f) => `'${f.name}'`).join(', ');
+  // The route key is fixed once created: shown, never edited.
+  const editable = ctx.fields
+    .filter((f) => f.name !== doc.routeKey)
+    .map((f) => `'${f.name}'`)
+    .join(', ');
 
   return `// SCAFFOLD-ONCE: udo-gen wrote this once and will NOT overwrite it. Edit freely.
 // The regenerated validation facts live in ./generated.ts.
@@ -343,7 +348,7 @@ export default defineFeatureConfig({
     listQuery: { queryKey: ['${ctx.queryKey}'] },
     table: {
       visibleFields: [${allFields}],
-      editableFields: [${allFields}],
+      editableFields: [${editable}],
       fieldMetadata: {
 ${metaBody}
       },

@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { Eta } from 'eta';
 import type { UdoDocument } from '../types.js';
 import { pascalToCamel } from '../utils/naming.js';
-import { writesPolicy } from '../utils/doc.js';
+import { routeKeyColumn, writesPolicy } from '../utils/doc.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const templateDir = resolve(here, '..', '..', 'templates');
@@ -35,6 +35,8 @@ export async function renderUrpcResource(doc: UdoDocument): Promise<string> {
     writes,
     // A client must not advertise a call the server does not answer.
     readOnly: writes !== 'open',
+    // Member calls address a row by its route key when the UDO declares one.
+    routeKey: routeKeyColumn(doc),
   });
   if (typeof rendered !== 'string') {
     throw new Error('Eta returned non-string output for urpc-resource template.');

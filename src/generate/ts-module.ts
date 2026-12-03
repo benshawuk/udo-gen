@@ -4,7 +4,7 @@ import { Eta } from 'eta';
 import type { ProjectConfig } from '../config.js';
 import type { UdoDocument, UdoField, PrimitiveType } from '../types.js';
 import { defaultTable } from '../utils/naming.js';
-import { serverManagedColumns, writesPolicy } from '../utils/doc.js';
+import { issuedReferenceColumn, routeKeyColumn, serverManagedColumns, writesPolicy } from '../utils/doc.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const templateDir = resolve(here, '..', '..', 'templates');
@@ -185,6 +185,12 @@ export interface TsModuleContext {
   timestamps: boolean;
   /** False for `writes: "readonly"`: no create/update schemas or types. */
   emitWriteSchemas: boolean;
+  /** The routeKey field member URLs carry, or null for the id. */
+  routeKey: string | null;
+  /** True when the client sends the routeKey on create (it is not issued), so update omits it. */
+  routeKeyInCreate: boolean;
+  /** True when the server issues the routeKey as a reference. */
+  issued: boolean;
 }
 
 function fieldMetadataExpr(field: UdoField): string {
@@ -245,6 +251,9 @@ export function buildTsModuleContext(
     fieldsMetadata,
     timestamps: doc.timestamps ?? true,
     emitWriteSchemas: writesPolicy(doc) !== 'readonly',
+    routeKey: routeKeyColumn(doc),
+    routeKeyInCreate: fields.some((f) => f.name === doc.routeKey),
+    issued: issuedReferenceColumn(doc) !== null,
   };
 }
 

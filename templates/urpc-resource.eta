@@ -20,7 +20,7 @@ export const <%= it.camel %>: Pick<
   queryKey,
 });
 <% } else { %>
-import { defineResource } from '@/lib/urpc/client';
+import { defineResource<%= it.routeKey ? ', type UrpcResource' : '' %> } from '@/lib/urpc/client';
 import {
   endpoint,
   queryKey,
@@ -31,11 +31,32 @@ import {
   type Update,
 } from './<%= it.resource %>';
 
-/** Typed CRUD client for the <%= it.resource %> resource. */
-export const <%= it.camel %> = defineResource<Shape, Create, Update>({
+<% if (it.routeKey) { %>const client = defineResource<Shape, Create, Update>({
   endpoint,
   queryKey,
   createSchema,
   updateSchema,
 });
+
+/**
+ * Typed CRUD client for the <%= it.resource %> resource. get, update and remove
+ * take the row's `<%= it.routeKey %>` (its route key), never its numeric id, which
+ * the API answers with 404: `<%= it.camel %>.get(row.<%= it.routeKey %>)`.
+ */
+export const <%= it.camel %>: Omit<UrpcResource<Shape, Create, Update>, 'get' | 'update' | 'remove'> & {
+  get(key: Shape['<%= it.routeKey %>']): Promise<Shape>;
+  update(key: Shape['<%= it.routeKey %>'], input: Update): Promise<Shape>;
+  remove(key: Shape['<%= it.routeKey %>']): Promise<void>;
+} = {
+  ...client,
+  get: (key) => client.get(encodeURIComponent(key)),
+  update: (key, input) => client.update(encodeURIComponent(key), input),
+  remove: (key) => client.remove(encodeURIComponent(key)),
+};<% } else { %>/** Typed CRUD client for the <%= it.resource %> resource. */
+export const <%= it.camel %> = defineResource<Shape, Create, Update>({
+  endpoint,
+  queryKey,
+  createSchema,
+  updateSchema,
+});<% } %>
 <% } %>

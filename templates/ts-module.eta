@@ -13,8 +13,9 @@ export const createSchema = z.object({
 <% it.fields.forEach(function (f) { %>  <%= f.name %>: <%= f.zod %>,
 <% }) %>});
 
-/** Zod schema for update (PATCH/PUT). All fields optional. */
-export const updateSchema = createSchema.partial();
+<% if (it.routeKeyInCreate) { %>/** Zod schema for update (PATCH/PUT). All fields optional; the route key is fixed once created. */
+export const updateSchema = createSchema.omit({ <%= it.routeKey %>: true }).partial();<% } else { %>/** Zod schema for update (PATCH/PUT). All fields optional. */
+export const updateSchema = createSchema.partial();<% } %>
 
 /** Type derived from createSchema. Use as the input type for new records. */
 export type Create = z.infer<typeof createSchema>;
@@ -32,7 +33,7 @@ export type InstantString = `${number}-${number}-${number}T${string}`;
 /** Full record shape returned by the API. */
 export type Shape = {
   id: number;
-<% it.shapeFields.forEach(function (f) { %>  <%= f.name %>: <%= f.shapeType %>;
+<% it.shapeFields.forEach(function (f) { %>  <%= f.name === it.routeKey ? 'readonly ' : '' %><%= f.name %>: <%= f.shapeType %>;
 <% }) %><% it.appends.forEach(function (a) { %>  <%= a.name %>: <%= a.shapeType %>;
 <% }) %><% if (it.timestamps) { %>  created_at: string;
   updated_at: string;
@@ -40,7 +41,21 @@ export type Shape = {
 
 /** API endpoint for this resource. */
 export const endpoint = '<%= it.endpoint %>' as const;
-
+<% if (it.routeKey) { %>
+/**
+ * The field a member URL carries instead of the numeric id:
+ * `${endpoint}/${row.<%= it.routeKey %>}`. An id there answers 404.
+ */
+export const routeKey = '<%= it.routeKey %>' as const;
+<% } %><% if (it.issued) { %>
+/**
+ * A reference as people read and print it: the same characters uppercased,
+ * so `scc-2026-0042` shows as `SCC-2026-0042`. URLs keep the lowercase form.
+ */
+export function displayReference(reference: string): string {
+  return reference.toUpperCase();
+}
+<% } %>
 /** TanStack Query key prefix. */
 export const queryKey = ['<%= it.queryKey %>'] as const;
 

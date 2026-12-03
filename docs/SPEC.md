@@ -8,6 +8,8 @@ it. It is derived from the source of truth in this repository:
 - `src/types.ts` - the TypeScript mirror of the UDO schema
 - `src/generate/*` and `templates/*` - the generators and their templates
 - `php/src/*` - the PUDO authoring runtime
+- `src/authoring/*` - one parser per authoring format
+- `docs/WIRE.md` - the HTTP contract every backend answers
 
 Where this document and the code disagree, the code wins and this document is
 the bug.
@@ -23,19 +25,28 @@ the bug.
    never share a file; developer code extends or wraps machine code.
 3. **Platform-neutral source of truth.** The UDO names no framework. All
    framework knowledge lives in the generators ("adapters"). v1 ships a Laravel
-   backend adapter set and two frontend adapter sets (`react`, `autoform`).
+   backend adapter set and two frontend adapter sets (`react`, `autoform`);
+   Laravel Go and Laravel Rust backends are planned in this branch.
 4. **No raw human strings.** Labels, help and placeholders are translation
    keys. The default key convention is `{table}.fields.{field}`.
 
 ## 2. Authoring formats
 
-A UDO document can be written in either of two formats. Both produce the same
+A UDO document can be written in any of these formats. All produce the same
 in-memory document, which is then validated against `udo-v1.schema.json`.
 
-| Format | File name | How it is read |
-| --- | --- | --- |
-| JSONC | `{Resource}.udo.json` | parsed with comments and trailing commas allowed |
-| PUDO | `{Resource}.pudo.php` | evaluated by `php/eval-pudo.php` (PHP 8.1+ CLI on `PATH`), whose `Pudo\Resource::toDocument()` serialises to the same UDO v1 document |
+| Format | File name | Status | How it is read |
+| --- | --- | --- | --- |
+| JSONC | `{Resource}.udo.json` | shipped | parsed with comments and trailing commas allowed (`src/authoring/jsonc.ts`) |
+| PUDO | `{Resource}.pudo.php` | shipped | evaluated by `php/eval-pudo.php` (PHP 8.1+ CLI on `PATH`), whose `Pudo\Resource::toDocument()` serialises to the same UDO v1 document (`src/authoring/pudo.ts`) |
+| GUDO | `{Resource}.gudo.go` | planned in this branch | the Go runtime in `go/` (`src/authoring/gudo.ts`); see [`docs/authoring/gudo.md`](authoring/gudo.md) |
+| RUDO | `{Resource}.rudo.rs` | planned in this branch | the Rust runtime in `rust/` (`src/authoring/rudo.ts`); see [`docs/authoring/rudo.md`](authoring/rudo.md) |
+
+`parseUdoFile` routes by extension (`.php`, `.go`, `.rs`, anything else is
+JSONC). Each authoring module turns its file into a plain object and passes
+it to the shared `validateDocument`, so the schema stage is identical for
+every format. `UDO_FILE_SUFFIXES` and `isUdoFile()` in `src/parse.ts` list the
+suffixes for code that discovers UDO files.
 
 A PUDO is a class extending `Pudo\Resource` with a `fields(Blueprint $table)`
 method and optional `relationships()`, `views()` and `controller()` methods,
@@ -43,8 +54,10 @@ plus public properties for the document-level facts. The PUDO runtime is kept
 in lock-step with the JSON schema by `tests/pudo.test.ts`, which derives its
 expectations from the schema itself.
 
-Parsing happens in stages (`read`, `jsonc` or `php`, then `schema`), and a
-failure reports the stage and a path-qualified message for each error.
+Parsing happens in stages (`read`, then the format's own stage, `jsonc`,
+`php`, `go` or `rust`, then `schema`), and a failure reports the stage and a
+path-qualified message for each error. Until GUDO and RUDO are built, their
+parsers fail at the `go` and `rust` stages with "not implemented yet".
 
 ## 3. The UDO document
 
@@ -231,10 +244,32 @@ The tenant key and the `ownedBy` column are server-managed: readable in the
 `Shape`, excluded from the FormRequest, the fillable list (tenant key) and the
 TS write payloads.
 
+### 5.3 `backend`
+
+The backend adapter for every UDO in the project: `laravel` (the default),
+`laravel-go` or `laravel-rust`. The `--backend` flag on `udo gen`,
+`udo gen-preview` and `udo migrate` overrides it. The value is checked
+against the registered backends when it is used; an unknown name is an error
+that lists the known ones.
+
 ## 6. Generators ("adapters")
 
-`udo gen <path>` runs every generator below for one UDO. The frontend root
-defaults to `resources/js` and is set with `--frontend-root`.
+`udo gen <path>` runs every generator below for one UDO: the chosen backend
+(`--backend`, else the config's `backend`, else `laravel`) and the chosen
+frontend target (`--target`, default `react`). The frontend root defaults to
+`resources/js` and is set with `--frontend-root`.
+
+Backends:
+
+| Backend | Stack | Status |
+| --- | --- | --- |
+| `laravel` | Laravel (PHP) | shipped; section 6.2 |
+| `laravel-go` | Laravel Go (go.laravel.com) | registered placeholder, no artifacts yet; [`docs/backends/laravel-go.md`](backends/laravel-go.md) |
+| `laravel-rust` | Laravel Rust (crate `laravel-rust`) | registered placeholder, no artifacts yet; [`docs/backends/laravel-rust.md`](backends/laravel-rust.md) |
+
+Every backend answers the same HTTP contract, [`docs/WIRE.md`](WIRE.md), so
+the frontend artifacts (sections 6.3 to 6.5) are identical whichever backend
+is chosen.
 
 ### 6.1 Write modes
 
@@ -250,7 +285,7 @@ defaults to `resources/js` and is set with `--frontend-root`.
 and snapshot, and never touches scaffold-once files. `--dry-run` returns the
 plan without writing.
 
-### 6.2 Backend (Laravel), shared by every frontend target
+### 6.2 Backend `laravel`, shared by every frontend target
 
 | Artifact | Path | Mode |
 | --- | --- | --- |
@@ -324,11 +359,35 @@ and where. A run executes, in order: backend artifacts, the frontend base
 layer, the frontend target, the base layer's `finalize`, the target's
 `finalize`, and the backend's `finalize` (route registration comes last).
 
+A backend may also implement `migrate(ctx, snapshot, diff, helpers)`, the
+hook behind `udo migrate` (section 8):
+
+```ts
+migrate?(
+  ctx: ArtifactContext,   // ctx.doc is the current UDO, ctx.now the clock
+  snapshot: UdoDocument,  // the last migrated UDO
+  diff: UdoDiff,          // diffUdo(snapshot, ctx.doc), never empty
+  helpers: EmitHelpers,   // writeIfNeeded honours --dry-run
+): PlannedAction[] | Promise<PlannedAction[]>;
+```
+
+It returns every file the change touches (a migration plus any registry the
+framework needs patched), not a single file, and must not assume a reversible
+migration: Laravel's has a `down()`, the Go and Rust frameworks' are forward
+only. A `warning` on an action is printed after a real run. The snapshot is
+shared and written by the CLI, never by the hook. A backend without the hook
+makes `udo migrate` fail with a clear error.
+
 Built-in adapters are registered in `src/generate/adapters/index.ts`
-(`laravel`, `react`, `autoform`). A new stack calls `registerBackend()` or
-`registerFrontend()` and is then selectable with `--target` (frontends) or the
-`backend` option of `planAndGenerate()`; `gen-preview -a` lists every
-registered artifact that can render on its own.
+(`laravel`, `laravel-go`, `laravel-rust`, `react`, `autoform`). A new stack
+calls `registerBackend()` or `registerFrontend()` and is then selectable with
+`--backend` or `config.backend` (backends; `resolveBackendName()` applies the
+precedence and `requireBackend()` the check) or `--target` (frontends).
+`gen-preview -a` resolves an artifact by name across every registered
+adapter, the chosen backend's first, so artifact names are globally unique:
+`laravel` and the frontend layers own the bare names (`model-base`,
+`ts-module`), and every other backend prefixes its own (`go-model`,
+`rust-model`).
 
 ## 7. URPC
 
@@ -368,8 +427,12 @@ for the design notes.
 
 ## 8. Schema evolution: `udo migrate`
 
-`udo gen` snapshots the UDO when it writes the create migration.
-`udo migrate <path>` diffs the current UDO against that snapshot:
+`udo gen` snapshots the UDO when it writes the create migration, at
+`udo/.snapshots/{R}.snapshot.json` for every backend.
+`udo migrate <path>` parses the UDO, reads the snapshot, diffs the two with
+the backend-neutral `diffUdo`, prints the summary, hands the diff to the
+backend's `migrate` hook (section 6.6) and, unless `--dry-run`, writes the new
+snapshot. The diff:
 
 - renamed field (explicit `renamedFrom: "old_name"` on the new key, and the
   snapshot has `old_name` but not the new key): `renameColumn(old, new)` in its
@@ -386,14 +449,20 @@ for the design notes.
   `references`, `onDelete`, `values`): no automatic change; the migration
   carries a TODO warning for a manual ALTER.
 
-It writes `database/migrations/{ts}_alter_{table}_table.php` and updates the
-snapshot. `--dry-run` prints the diff only.
+The rename, add and drop lines above describe the `laravel` hook, which
+writes one reversible `database/migrations/{ts}_alter_{table}_table.php`.
+Other backends write their framework's forward-only migration and patch its
+registry. `--dry-run` prints the diff and the files that would be written,
+and writes nothing.
 
 ## 9. CLI
 
 | Command | Purpose |
 | --- | --- |
 | `udo validate <path>` | Parse and validate a UDO |
-| `udo gen <path>` | Generate every artifact (`--out`, `--dry-run`, `--force`, `--force-scaffold`, `--target react\|autoform`, `--no-react-page`, `--frontend-root`) |
-| `udo gen-preview <path> -a <artifact>` | Render one artifact to stdout |
-| `udo migrate <path>` | Emit an ALTER migration from the snapshot diff (`--out`, `--dry-run`) |
+| `udo gen <path>` | Generate every artifact (`--out`, `--dry-run`, `--force`, `--force-scaffold`, `--backend <name>`, `--target react\|autoform`, `--no-react-page`, `--frontend-root`) |
+| `udo gen-preview <path> -a <artifact>` | Render one artifact to stdout (`--out`, `--backend <name>`) |
+| `udo migrate <path>` | Emit the backend's schema-change migration from the snapshot diff (`--out`, `--dry-run`, `--backend <name>`) |
+
+`--backend` defaults to the project config's `backend` (section 5.3), else
+`laravel`.

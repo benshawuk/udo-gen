@@ -35,6 +35,26 @@ Master task list. Near-term goal: open-source the repo on GitHub.
 - [x] Document "writing your own adapter" once the interface is stable.
       First cut in `docs/SPEC.md` section 6.6; expand with a worked example when
       a second backend exists.
+- [ ] `laravel-go` backend (Laravel Go, go.laravel.com): artifacts prefixed
+      `go-`, templates in `templates/go/`, a forward-only `migrate` hook that
+      also patches `database/migrations/migrations.go`. Must pass the
+      `docs/WIRE.md` checklist. Placeholder registered in
+      `src/generate/adapters/laravel-go.ts`; see `docs/backends/laravel-go.md`.
+- [ ] `laravel-rust` backend (crate `laravel-rust`): artifacts prefixed `rust-`,
+      templates in `templates/rust/`, a forward-only `migrate` hook that also
+      patches the migrations `mod.rs`. Must pass the `docs/WIRE.md` checklist.
+      Placeholder in `src/generate/adapters/laravel-rust.ts`; see
+      `docs/backends/laravel-rust.md`.
+- [ ] GUDO, a UDO written in Go (`{Resource}.gudo.go`): the Go module in `go/`
+      and `parseGudoFile` in `src/authoring/gudo.ts` (a placeholder today).
+      See `docs/authoring/gudo.md`.
+- [ ] RUDO, a UDO written in Rust (`{Resource}.rudo.rs`): the crate in `rust/`
+      and `parseRudoFile` in `src/authoring/rudo.ts` (a placeholder today).
+      See `docs/authoring/rudo.md`.
+- [ ] Make the `laravel` adapter emit a `date` field as a bare `YYYY-MM-DD`
+      (`docs/WIRE.md` section 6.2). Its transformer passes the `date`-cast
+      Carbon through, which JSON-encodes as an instant, so it is the one
+      backend that misses the wire contract on dates today.
 
 ## Generator / CLI
 

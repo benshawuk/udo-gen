@@ -32,6 +32,10 @@ request (`.github/workflows/ci.yml`).
   holds the Eta template each one renders.
 - `docs/SPEC.md` describes the v1 design: constructs, generators, the
   regenerated versus scaffold-once rules, and URPC.
+- `src/authoring/` holds one parser per authoring format (JSONC, PUDO, and
+  the planned GUDO and RUDO), all ending in the shared `validateDocument`.
+- `docs/WIRE.md` is the HTTP contract every backend adapter answers, and
+  `tests/fixtures/wire/` its machine-readable form.
 
 ## Making a change
 
@@ -40,6 +44,10 @@ request (`.github/workflows/ci.yml`).
   PHP.
 - Generated output should stay stable: if a change alters the output for an
   existing UDO, say so in the pull request and explain why.
+  `tests/golden.test.ts` pins every file the `laravel` backend and both
+  frontend targets write for the corpus and the examples; after a deliberate
+  change, refresh it with `pnpm vitest run tests/golden.test.ts -u` and review
+  the diff of `tests/__golden__/`.
 - Keep the UDO declarative. If expressing something needs an `if`, a loop or a
   function call, it belongs in the extension class, not the schema.
 - Use British English and plain hyphens (no em or en dashes) in code, docs and

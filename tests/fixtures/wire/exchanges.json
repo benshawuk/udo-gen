@@ -1,0 +1,693 @@
+[
+  {
+    "name": "index page 1",
+    "request": {
+      "method": "GET",
+      "path": "/api/projects"
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "data": [
+          {
+            "id": 2,
+            "organisation_id": 3,
+            "owner_id": 7,
+            "client_id": null,
+            "name": "Quay lights",
+            "code": "0c6a1d2e-3f4b-4c5d-9e6f-7a8b9c0d1e2f",
+            "budget": "0.00",
+            "hours": null,
+            "seats": 1,
+            "active": false,
+            "starts_on": "2026-04-15",
+            "kickoff_at": null,
+            "daily_standup": null,
+            "settings": null,
+            "status": "draft",
+            "display_name": "Quay lights (draft)",
+            "created_at": "2026-02-12T09:00:00.000000Z",
+            "updated_at": "2026-02-12T09:00:00.000000Z",
+            "client": null
+          },
+          {
+            "id": 1,
+            "organisation_id": 3,
+            "owner_id": 7,
+            "client_id": null,
+            "name": "Harbour refit",
+            "code": "9b2f6c1e-4d3a-4f7b-8a1e-2c5d6e7f8a90",
+            "budget": "1200.50",
+            "hours": 7.5,
+            "seats": 3,
+            "active": true,
+            "starts_on": "2026-03-01",
+            "kickoff_at": "2026-03-01T09:30:00.000000Z",
+            "daily_standup": "09:15:00",
+            "settings": {
+              "colour": "teal",
+              "tags": [
+                "a",
+                "b"
+              ],
+              "limits": []
+            },
+            "status": "live",
+            "display_name": "Harbour refit (live)",
+            "created_at": "2026-02-10T08:00:00.000000Z",
+            "updated_at": "2026-02-11T12:30:45.000000Z",
+            "client": null
+          }
+        ],
+        "links": {
+          "first": "http://localhost/api/projects?page=1",
+          "last": "http://localhost/api/projects?page=2",
+          "prev": null,
+          "next": "http://localhost/api/projects?page=2"
+        },
+        "meta": {
+          "current_page": 1,
+          "from": 1,
+          "last_page": 2,
+          "links": [
+            {
+              "url": null,
+              "label": "&laquo; Previous",
+              "page": null,
+              "active": false
+            },
+            {
+              "url": "http://localhost/api/projects?page=1",
+              "label": "1",
+              "page": 1,
+              "active": true
+            },
+            {
+              "url": "http://localhost/api/projects?page=2",
+              "label": "2",
+              "page": 2,
+              "active": false
+            },
+            {
+              "url": "http://localhost/api/projects?page=2",
+              "label": "Next &raquo;",
+              "page": 2,
+              "active": false
+            }
+          ],
+          "path": "http://localhost/api/projects",
+          "per_page": 2,
+          "to": 2,
+          "total": 3
+        }
+      }
+    }
+  },
+  {
+    "name": "index page 2",
+    "request": {
+      "method": "GET",
+      "path": "/api/projects?page=2"
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "data": [
+          {
+            "id": 3,
+            "organisation_id": 3,
+            "owner_id": 7,
+            "client_id": null,
+            "name": "Slipway survey",
+            "code": "5e4d3c2b-1a09-4f8e-8d7c-6b5a49382716",
+            "budget": "100.00",
+            "hours": 2,
+            "seats": 12,
+            "active": true,
+            "starts_on": "2026-01-20",
+            "kickoff_at": "2026-01-20T23:59:59.000000Z",
+            "daily_standup": "17:00:00",
+            "settings": [],
+            "status": "closed",
+            "display_name": "Slipway survey (closed)",
+            "created_at": "2026-01-02T03:04:05.000000Z",
+            "updated_at": "2026-01-02T03:04:05.000000Z",
+            "client": null
+          }
+        ],
+        "links": {
+          "first": "http://localhost/api/projects?page=1",
+          "last": "http://localhost/api/projects?page=2",
+          "prev": "http://localhost/api/projects?page=1",
+          "next": null
+        },
+        "meta": {
+          "current_page": 2,
+          "from": 3,
+          "last_page": 2,
+          "links": [
+            {
+              "url": "http://localhost/api/projects?page=1",
+              "label": "&laquo; Previous",
+              "page": 1,
+              "active": false
+            },
+            {
+              "url": "http://localhost/api/projects?page=1",
+              "label": "1",
+              "page": 1,
+              "active": false
+            },
+            {
+              "url": "http://localhost/api/projects?page=2",
+              "label": "2",
+              "page": 2,
+              "active": true
+            },
+            {
+              "url": null,
+              "label": "Next &raquo;",
+              "page": null,
+              "active": false
+            }
+          ],
+          "path": "http://localhost/api/projects",
+          "per_page": 2,
+          "to": 3,
+          "total": 3
+        }
+      }
+    }
+  },
+  {
+    "name": "index past the last page",
+    "request": {
+      "method": "GET",
+      "path": "/api/projects?page=3"
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "data": [],
+        "links": {
+          "first": "http://localhost/api/projects?page=1",
+          "last": "http://localhost/api/projects?page=2",
+          "prev": "http://localhost/api/projects?page=2",
+          "next": null
+        },
+        "meta": {
+          "current_page": 3,
+          "from": null,
+          "last_page": 2,
+          "links": [
+            {
+              "url": "http://localhost/api/projects?page=2",
+              "label": "&laquo; Previous",
+              "page": 2,
+              "active": false
+            },
+            {
+              "url": "http://localhost/api/projects?page=1",
+              "label": "1",
+              "page": 1,
+              "active": false
+            },
+            {
+              "url": "http://localhost/api/projects?page=2",
+              "label": "2",
+              "page": 2,
+              "active": false
+            },
+            {
+              "url": null,
+              "label": "Next &raquo;",
+              "page": null,
+              "active": false
+            }
+          ],
+          "path": "http://localhost/api/projects",
+          "per_page": 2,
+          "to": null,
+          "total": 3
+        }
+      }
+    }
+  },
+  {
+    "name": "index with an invalid page reads page 1",
+    "request": {
+      "method": "GET",
+      "path": "/api/projects?page=0"
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "data": [
+          {
+            "id": 2,
+            "organisation_id": 3,
+            "owner_id": 7,
+            "client_id": null,
+            "name": "Quay lights",
+            "code": "0c6a1d2e-3f4b-4c5d-9e6f-7a8b9c0d1e2f",
+            "budget": "0.00",
+            "hours": null,
+            "seats": 1,
+            "active": false,
+            "starts_on": "2026-04-15",
+            "kickoff_at": null,
+            "daily_standup": null,
+            "settings": null,
+            "status": "draft",
+            "display_name": "Quay lights (draft)",
+            "created_at": "2026-02-12T09:00:00.000000Z",
+            "updated_at": "2026-02-12T09:00:00.000000Z",
+            "client": null
+          },
+          {
+            "id": 1,
+            "organisation_id": 3,
+            "owner_id": 7,
+            "client_id": null,
+            "name": "Harbour refit",
+            "code": "9b2f6c1e-4d3a-4f7b-8a1e-2c5d6e7f8a90",
+            "budget": "1200.50",
+            "hours": 7.5,
+            "seats": 3,
+            "active": true,
+            "starts_on": "2026-03-01",
+            "kickoff_at": "2026-03-01T09:30:00.000000Z",
+            "daily_standup": "09:15:00",
+            "settings": {
+              "colour": "teal",
+              "tags": [
+                "a",
+                "b"
+              ],
+              "limits": []
+            },
+            "status": "live",
+            "display_name": "Harbour refit (live)",
+            "created_at": "2026-02-10T08:00:00.000000Z",
+            "updated_at": "2026-02-11T12:30:45.000000Z",
+            "client": null
+          }
+        ],
+        "links": {
+          "first": "http://localhost/api/projects?page=1",
+          "last": "http://localhost/api/projects?page=2",
+          "prev": null,
+          "next": "http://localhost/api/projects?page=2"
+        },
+        "meta": {
+          "current_page": 1,
+          "from": 1,
+          "last_page": 2,
+          "links": [
+            {
+              "url": null,
+              "label": "&laquo; Previous",
+              "page": null,
+              "active": false
+            },
+            {
+              "url": "http://localhost/api/projects?page=1",
+              "label": "1",
+              "page": 1,
+              "active": true
+            },
+            {
+              "url": "http://localhost/api/projects?page=2",
+              "label": "2",
+              "page": 2,
+              "active": false
+            },
+            {
+              "url": "http://localhost/api/projects?page=2",
+              "label": "Next &raquo;",
+              "page": 2,
+              "active": false
+            }
+          ],
+          "path": "http://localhost/api/projects",
+          "per_page": 2,
+          "to": 2,
+          "total": 3
+        }
+      }
+    }
+  },
+  {
+    "name": "show",
+    "request": {
+      "method": "GET",
+      "path": "/api/projects/1"
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "data": {
+          "id": 1,
+          "organisation_id": 3,
+          "owner_id": 7,
+          "client_id": null,
+          "name": "Harbour refit",
+          "code": "9b2f6c1e-4d3a-4f7b-8a1e-2c5d6e7f8a90",
+          "budget": "1200.50",
+          "hours": 7.5,
+          "seats": 3,
+          "active": true,
+          "starts_on": "2026-03-01",
+          "kickoff_at": "2026-03-01T09:30:00.000000Z",
+          "daily_standup": "09:15:00",
+          "settings": {
+            "colour": "teal",
+            "tags": [
+              "a",
+              "b"
+            ],
+            "limits": []
+          },
+          "status": "live",
+          "display_name": "Harbour refit (live)",
+          "created_at": "2026-02-10T08:00:00.000000Z",
+          "updated_at": "2026-02-11T12:30:45.000000Z",
+          "client": null
+        }
+      }
+    }
+  },
+  {
+    "name": "show a row another user owns",
+    "request": {
+      "method": "GET",
+      "path": "/api/projects/4"
+    },
+    "response": {
+      "status": 404,
+      "bodyShape": "message"
+    }
+  },
+  {
+    "name": "show a row in another tenant",
+    "request": {
+      "method": "GET",
+      "path": "/api/projects/5"
+    },
+    "response": {
+      "status": 404,
+      "bodyShape": "message"
+    }
+  },
+  {
+    "name": "show a soft-deleted row",
+    "request": {
+      "method": "GET",
+      "path": "/api/projects/6"
+    },
+    "response": {
+      "status": 404,
+      "bodyShape": "message"
+    }
+  },
+  {
+    "name": "show a missing row",
+    "request": {
+      "method": "GET",
+      "path": "/api/projects/999"
+    },
+    "response": {
+      "status": 404,
+      "bodyShape": "message"
+    }
+  },
+  {
+    "name": "store",
+    "request": {
+      "method": "POST",
+      "path": "/api/projects",
+      "body": {
+        "organisation_id": 4,
+        "owner_id": 8,
+        "name": "  New wharf  ",
+        "code": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+        "budget": "250",
+        "starts_on": "2026-05-01",
+        "kickoff_at": "2026-05-01T08:00:00Z",
+        "settings": {},
+        "secret_token": "only-the-server-sees-this",
+        "unknown_key": "dropped"
+      }
+    },
+    "response": {
+      "status": 201,
+      "body": {
+        "data": {
+          "id": 7,
+          "organisation_id": 3,
+          "owner_id": 7,
+          "client_id": null,
+          "name": "New wharf",
+          "code": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+          "budget": "250.00",
+          "hours": null,
+          "seats": 1,
+          "active": true,
+          "starts_on": "2026-05-01",
+          "kickoff_at": "2026-05-01T08:00:00.000000Z",
+          "daily_standup": null,
+          "settings": [],
+          "status": "draft",
+          "display_name": "New wharf (draft)",
+          "created_at": "2026-05-02T10:00:00.000000Z",
+          "updated_at": "2026-05-02T10:00:00.000000Z"
+        }
+      }
+    }
+  },
+  {
+    "name": "store with nothing",
+    "request": {
+      "method": "POST",
+      "path": "/api/projects",
+      "body": {}
+    },
+    "response": {
+      "status": 422,
+      "body": {
+        "message": "The name field is required. (and 3 more errors)",
+        "errors": {
+          "name": [
+            "The name field is required."
+          ],
+          "code": [
+            "The code field is required."
+          ],
+          "budget": [
+            "The budget field is required."
+          ],
+          "starts_on": [
+            "The starts on field is required."
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "store with bad values",
+    "request": {
+      "method": "POST",
+      "path": "/api/projects",
+      "body": {
+        "client_id": 11,
+        "name": "Harbour refit",
+        "code": "nope",
+        "budget": -1,
+        "active": "yes",
+        "starts_on": "2026-02-30",
+        "daily_standup": "9:15",
+        "settings": "x",
+        "status": "open"
+      }
+    },
+    "response": {
+      "status": 422,
+      "body": {
+        "message": "The selected client id is invalid. (and 8 more errors)",
+        "errors": {
+          "client_id": [
+            "The selected client id is invalid."
+          ],
+          "name": [
+            "The name has already been taken."
+          ],
+          "code": [
+            "The code field must be a valid UUID."
+          ],
+          "budget": [
+            "The budget field must be at least 0."
+          ],
+          "active": [
+            "The active field must be true or false."
+          ],
+          "starts_on": [
+            "The starts on field must be a valid date."
+          ],
+          "daily_standup": [
+            "The daily standup field must match the format H:i:s."
+          ],
+          "settings": [
+            "The settings field must be an array."
+          ],
+          "status": [
+            "The selected status is invalid."
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "update (PATCH) re-sending its own unique name",
+    "request": {
+      "method": "PATCH",
+      "path": "/api/projects/1",
+      "body": {
+        "name": "Harbour refit II",
+        "hours": 8
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "data": {
+          "id": 1,
+          "organisation_id": 3,
+          "owner_id": 7,
+          "client_id": null,
+          "name": "Harbour refit II",
+          "code": "9b2f6c1e-4d3a-4f7b-8a1e-2c5d6e7f8a90",
+          "budget": "1200.50",
+          "hours": 8,
+          "seats": 3,
+          "active": true,
+          "starts_on": "2026-03-01",
+          "kickoff_at": "2026-03-01T09:30:00.000000Z",
+          "daily_standup": "09:15:00",
+          "settings": {
+            "colour": "teal",
+            "tags": [
+              "a",
+              "b"
+            ],
+            "limits": []
+          },
+          "status": "live",
+          "display_name": "Harbour refit II (live)",
+          "created_at": "2026-02-10T08:00:00.000000Z",
+          "updated_at": "2026-05-02T10:00:00.000000Z"
+        }
+      }
+    }
+  },
+  {
+    "name": "update keeps its own unique value",
+    "request": {
+      "method": "PATCH",
+      "path": "/api/projects/1",
+      "body": {
+        "name": "Harbour refit"
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "data": {
+          "id": 1,
+          "organisation_id": 3,
+          "owner_id": 7,
+          "client_id": null,
+          "name": "Harbour refit",
+          "code": "9b2f6c1e-4d3a-4f7b-8a1e-2c5d6e7f8a90",
+          "budget": "1200.50",
+          "hours": 7.5,
+          "seats": 3,
+          "active": true,
+          "starts_on": "2026-03-01",
+          "kickoff_at": "2026-03-01T09:30:00.000000Z",
+          "daily_standup": "09:15:00",
+          "settings": {
+            "colour": "teal",
+            "tags": [
+              "a",
+              "b"
+            ],
+            "limits": []
+          },
+          "status": "live",
+          "display_name": "Harbour refit (live)",
+          "created_at": "2026-02-10T08:00:00.000000Z",
+          "updated_at": "2026-02-11T12:30:45.000000Z"
+        }
+      }
+    }
+  },
+  {
+    "name": "update with null for a required field",
+    "request": {
+      "method": "PATCH",
+      "path": "/api/projects/1",
+      "body": {
+        "name": null
+      }
+    },
+    "response": {
+      "status": 422,
+      "body": {
+        "message": "The name field must be a string.",
+        "errors": {
+          "name": [
+            "The name field must be a string."
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "update another user's row",
+    "request": {
+      "method": "PATCH",
+      "path": "/api/projects/4",
+      "body": {
+        "name": "Mine now"
+      }
+    },
+    "response": {
+      "status": 404,
+      "bodyShape": "message"
+    }
+  },
+  {
+    "name": "destroy",
+    "request": {
+      "method": "DELETE",
+      "path": "/api/projects/1"
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "message": "Project deleted."
+      }
+    }
+  },
+  {
+    "name": "destroy another user's row",
+    "request": {
+      "method": "DELETE",
+      "path": "/api/projects/4"
+    },
+    "response": {
+      "status": 404,
+      "bodyShape": "message"
+    }
+  }
+]

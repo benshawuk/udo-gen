@@ -487,7 +487,9 @@ plan without writing.
 | migration | `database/migrations/{ts}_create_{table}_table.php` | create-once |
 | snapshot | `udo/.snapshots/{R}.snapshot.json` | create-once (updated by `udo migrate`) |
 | form-request | `app/Http/Requests/{R}Request.php` | regenerated, unless `request: "custom"` |
-| transformer | `app/Http/Resources/{R}Resource.php` | regenerated, unless `transformer: "custom"` |
+| transformer | `app/Http/Resources/{R}Resource.php` | regenerated, unless `transformer: "custom"` or the UDO declares `resourceFields` |
+| transformer-base | `app/Http/Resources/Generated/{R}ResourceBase.php` | regenerated, only with `resourceFields` (and `transformer: "auto"`) |
+| transformer-extension | `app/Http/Resources/{R}Resource.php` | scaffold-once, only with `resourceFields`; replaces a file that is still the regenerated resource |
 | factory | `database/factories/{R}Factory.php` | regenerated, unless `factory: false` |
 | controller-base | `app/Http/Controllers/Generated/{R}ControllerBase.php` | regenerated, unless `controller: "custom"` |
 | controller-extension | `app/Http/Controllers/{R}Controller.php` | scaffold-once, unless `controller: "custom"` |
@@ -504,6 +506,19 @@ kept. The Resource writes every `date` field as a bare `Y-m-d` day
 (`?->toDateString()`), so it never JSON-encodes as an instant; related objects
 keep Laravel's own serialisation (docs/WIRE.md section 5.3). The extension
 `extends {R}Base` and is where accessors, scopes and project traits live.
+
+The Resource leaves `inResource: false` fields and appends out (the model's
+`$appends` keeps them all, for the related form) and keys each relation, and
+the controller's eager loads, by the shared relation name, so `belongsTo`
+renames or drops an implied relation everywhere. With `resourceFields` it
+becomes a pair: the regenerated `{R}ResourceBase` writes every key and calls
+one `abstract protected function field{Pascal}(Request $request): {type}` per
+resource field through the encoder its type needs (`day()`, `instant()`, an
+enum's value, and for a list or object `rebuild()`, which keeps exactly the
+declared keys in order at any depth and throws `\LogicException` on a missing
+key or a disallowed null); the scaffold-once `{R}Resource` extends it with a
+stub per hook that throws until it is written. `udo gen` warns when the
+extension lacks a hook (PHP refuses to load it) or keeps one no field calls.
 
 ### 6.3 Frontend, shared by every target
 

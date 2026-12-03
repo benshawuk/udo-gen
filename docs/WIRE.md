@@ -162,16 +162,26 @@ A resource object has these keys, in this order:
 
 1. `id` (integer).
 2. Every declared field in UDO declaration order, except fields with
-   `hidden: true`. This includes foreign keys, the tenant key and the
-   `ownedBy` column.
-3. Every `appends` entry, in declaration order. The value is computed by the
-   app (the model extension's accessor in Laravel); the key is always present.
-4. `created_at` then `updated_at`, when `timestamps` is not `false`.
-5. Relations, only when loaded (section 5.3): first the implied `belongsTo`
-   of every `foreignId` field ending in `_id`, in field order, keyed by the
-   camelCase field name without `_id` (`client_id` gives `client`); then the
-   declared `relationships`, in declaration order, keyed by their camelCase
-   name.
+   `hidden: true` or `inResource: false`. This includes foreign keys, the
+   tenant key and the `ownedBy` column.
+3. Every `appends` entry, in declaration order, except those with
+   `inResource: false`. The value is computed by the app (the model
+   extension's accessor in Laravel); the key is always present.
+4. Every `resourceFields` entry, in declaration order: values the resource
+   adds that are neither columns nor accessors, each from a hook the app
+   writes. Each is encoded by its declared type at any depth (a `date` a bare
+   day, a `dateTime` or `timestamp` an instant in the section 6.3 format, an
+   enum its value); an `object` has exactly its declared keys, in declared
+   order.
+5. `created_at` then `updated_at`, when `timestamps` is not `false`.
+6. Relations, only when loaded (section 5.3): first the implied `belongsTo`
+   of every `foreignId` field, in field order, then the declared
+   `relationships`, in declaration order, keyed by their camelCase name. An
+   implied `belongsTo` is keyed by the field's `belongsTo` name when it has
+   one (`reviewed_by` with `belongsTo: "reviewer"` gives `reviewer`), else by
+   the camelCase field name without `_id` (`client_id` gives `client`); a
+   field with `belongsTo: false`, or a `foreignId` not ending in `_id` and
+   naming none, implies no relation.
 
 `deleted_at` is never serialised, even with `softDeletes`. Nothing else
 appears: no `links`, no `meta`, no type tags.
@@ -185,7 +195,8 @@ stable, so match it.
 A relation key is present only when the relation was loaded for this
 response (Laravel's `$this->whenLoaded(...)`, absent rather than `null` when
 not loaded). The generated controller loads the `eagerLoad` relations on
-index and show only. Store and update never load them, so their bodies never
+index and show only, by relation name (an entry naming a `foreignId` field
+loads the relation it implies). Store and update never load them, so their bodies never
 carry relation keys, whatever `eagerLoad` says.
 
 When loaded:
@@ -197,12 +208,16 @@ When loaded:
 
 A related object is not run through the related resource's transformer: it
 is the related model's own serialisation (Eloquent `toArray()`). That is
-every column of the related row except its `$hidden` ones, plus its
-`$appends`, with its casts applied: a `date` column is a bare day (section
+every column of the related row except its `$hidden` ones (so
+`inResource: false` columns are there), `deleted_at` under `softDeletes`,
+plus every one of its `$appends` (`inResource: false` ones included), with
+its casts applied, and never its resource fields: a `date` column is a bare day (section
 6.2), and every other date-cast column (`datetime`, `created_at`,
 `updated_at`, `deleted_at`) is an instant in the section 6.3 format. A `belongsToMany` row
 also carries a `pivot` object holding the two pivot keys. The order of keys
-inside a related object is not part of the contract.
+inside a related object is not part of the contract, and nor are the keys of
+a relation nested inside a related object (PHP snake-cases them, Go
+camel-cases them; the generated controllers load one level).
 
 Known Laravel quirk: a declared relationship whose name is snake_case
 (`line_items`) is checked as `whenLoaded('line_items')` while its method is
@@ -619,6 +634,7 @@ Clients must not rely on, and backends need not reproduce:
 - the `message` text of 401, 404 and 405 responses;
 - byte-level JSON formatting (whitespace, `\/` escaping, `8.0` versus `8`);
 - the order of keys inside an eager-loaded related object;
+- the keys of a relation nested inside a related object;
 - row order beyond the single `defaultSort` column;
 - inputs outside the documented forms: lenient date strings such as
   `03/01/2026`, numeric strings in exponent form, form-encoded bodies;
@@ -776,6 +792,21 @@ the fixture exchange that tests it, where there is one.
   drops a sent key (`route key: update ignores a sent reference`).
 - [ ] WIRE-31 Parallel stores in one scope issue unique, consecutive numbers
   (the live suites' concurrent-issue checks, on PostgreSQL and MariaDB).
+
+**Model types** (docs/specs/model-types.md; the `tests/fixtures/model-types`
+corpus, checked by each live suite's model-types contract step)
+
+- [ ] WIRE-32 Resource fields are present, after the appends and before
+  `created_at`, in declaration order, and encoded by type at any depth: days
+  bare, instants as section 6.3, enums as their values, objects with exactly
+  their declared keys (`Project.can_edit`, `next_review_on`, `watchers`).
+- [ ] WIRE-33 `inResource: false` keys are absent from resource bodies and
+  present in related objects (`Project.internal_note`).
+- [ ] WIRE-34 A related object carries its appends and, under `softDeletes`,
+  `deleted_at`, and never a resource field (`Company.projects[]`,
+  `Project.owner`).
+- [ ] WIRE-35 A relation named by `belongsTo` loads and is sent under that
+  name (`Project.reviewer`, from `reviewed_by`).
 
 **Frontends**
 

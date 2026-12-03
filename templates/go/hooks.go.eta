@@ -1,0 +1,37 @@
+// Package hooks connects the generated API to this application.
+//
+// udo gen wrote this file once and never touches it again: it is yours. The
+// generated handlers call these functions to scope and stamp rows.
+package hooks
+
+import (
+	"go.laravel.com/web"
+
+	"<%= it.module %>/models"
+)
+
+// CurrentUser returns the signed-in user's key. A resource with an ownedBy
+// column shows, changes and deletes only that user's rows, and stamps new
+// rows with it (docs/WIRE.md section 9.2). It reports false for a guest,
+// which such a resource answers with 401.
+func CurrentUser(r *web.Request) (int64, bool) {
+	user := models.CurrentUser(r)
+	if user == nil {
+		return 0, false
+	}
+
+	return user.ID, true
+}
+
+// CurrentTenant returns the current tenant's key. A tenant-scoped resource
+// sees only that tenant's rows and stamps new rows with it, and checks
+// parent keys against it (docs/WIRE.md section 9.1). It reports false when
+// there is none, which such a resource answers with 403.
+//
+// Replace the body with this application's tenancy, for example the signed-in
+// user's organisation.
+func CurrentTenant(r *web.Request) (int64, bool) {
+	_ = r
+
+	return 0, false
+}

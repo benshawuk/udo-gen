@@ -287,7 +287,7 @@ if ($mode === 'resource') {
 
 if ($mode === 'contract') {
     // The model-types contract scenario (docs/specs/model-types.md section
-    // 11): the generated migrations, the hand-written users table, real rows,
+    // 11): the generated migrations (the pivot's too), the hand-written users table, real rows,
     // and every body the generated resources send, one JSON line each.
     $schema = $db->getSchemaBuilder();
     $schema->dropAllTables();
@@ -297,10 +297,8 @@ if ($mode === 'contract') {
     });
     $migrations = glob($appDir . '/database/migrations/*.php');
     sort($migrations);
+    // The generated migrations, the project_tag pivot's included.
     foreach ($migrations as $file) (require $file)->up();
-    $schema->create('project_tag', function ($t) {
-        $t->foreignId('project_id')->constrained('projects'); $t->foreignId('tag_id')->constrained('tags');
-    });
 
     $ada = new App\Models\User();
     $ada->forceFill(['name' => 'Ada Example', 'email' => 'ada@example.test', 'email_verified_at' => '2026-01-02 03:04:05',
@@ -316,7 +314,11 @@ if ($mode === 'contract') {
         'settings' => ['layers' => ['empty' => new stdClass()], 'zoom' => 3], 'access_token' => str_repeat('a', 64),
         'internal_note' => 'Only the server reads this.',
     ]);
-    $project->tags()->attach([$survey->id, $urgent->id]);
+    // The pivot columns the Project UDO declares; withTimestamps() stamps the rows.
+    $project->tags()->attach([
+        $survey->id => ['role' => 'lead', 'added_on' => '2026-03-01', 'pinned' => true],
+        $urgent->id => ['role' => 'member', 'added_on' => '2026-03-02', 'pinned' => false],
+    ]);
 
     $user = fn (?App\Models\User $u, string $path) => tap(Illuminate\Http\Request::create($path), fn ($r) => $r->setUserResolver(fn () => $u));
     $wire = function ($resource, Illuminate\Http\Request $request): mixed {

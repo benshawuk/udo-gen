@@ -1,5 +1,5 @@
 import { type ChildProcess } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseUdoFile } from '../../../src/parse.js';
@@ -26,7 +26,7 @@ import { runSql, send, type Answer, type Driver } from './wire-replay.js';
  * The model-types contract on laravel-rust (docs/specs/model-types.md section 11): generate the
  * tests/fixtures/model-types corpus into a fresh copy of the laravel/rust skeleton, add what a
  * developer would (the hand-written `User` the type-only description stands for, its `/api/me`
- * endpoint, the `display_name` append, the resource field hooks and the pivot table), build it,
+ * endpoint, the `display_name` append and the resource field hooks), build it,
  * seed real rows on PostgreSQL and MariaDB, and hold every body the generated resources send
  * (loaded relations, appends, resource fields, `inResource: false` columns) to the generated
  * model types with `checkBodies`. Run by tests/backends/rust/live.test.ts when UDO_LIVE_RUST=1.
@@ -199,19 +199,6 @@ impl Project {
 }
 `;
 
-/** The pivot of \`Project\` and \`Tag\`: udo-gen writes no pivot table yet (spec 01 owns pivots). */
-const PIVOT_MIGRATION = `use laravel::db::AnyTransaction;
-
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
-    tx.schema()
-        .create("project_tag", |table| {
-            table.foreign_id("project_id").references("projects");
-            table.foreign_id("tag_id").references("tags");
-        })
-        .await
-}
-`;
-
 /** The rows the bodies come from: two users, a company, two tags, a live and a trashed project. */
 function seed(driver: Driver, year: number): string {
   const stamp = "'2026-01-02 03:04:05'";
@@ -234,7 +221,8 @@ function seed(driver: Driver, year: number): string {
     'INSERT INTO projects (id, reference, company_id, owner_id, reviewed_by, name, status, starts_on, due_at, budget, settings, access_token, internal_note, created_at, updated_at, deleted_at) VALUES ' +
       `(1, 'prj-${year}-0001', 1, 1, NULL, 'Bridge survey', 'live', '2026-03-01', NULL, 1200.5, '{"layers":{"empty":{}}}', 'token-one', 'Only the server reads this', ${stamp}, ${stamp}, NULL), ` +
       `(2, 'prj-${year}-0002', 1, 2, 1, 'Old survey', 'closed', '2025-03-01', ${stamp}, NULL, NULL, 'token-two', NULL, ${stamp}, ${stamp}, ${stamp});`,
-    'INSERT INTO project_tag (project_id, tag_id) VALUES (1, 1), (1, 2);',
+    // The pivot columns the Project UDO declares: an enum, a day, a boolean (0/1 on MariaDB) and the timestamps.
+    `INSERT INTO project_tag (project_id, tag_id, role, added_on, pinned, created_at, updated_at) VALUES (1, 1, 'lead', '2026-03-01', ${driver === 'postgres' ? 'TRUE' : '1'}, ${stamp}, ${stamp}), (1, 2, 'member', '2026-03-02', ${driver === 'postgres' ? 'FALSE' : '0'}, ${stamp}, ${stamp});`,
     ...tail,
   ].join('\n');
 }
@@ -284,7 +272,14 @@ async function capture(port: number, year: number): Promise<{ bodies: ContractBo
     JSON.stringify(show?.watchers) === JSON.stringify([{ id: 1, name: 'Ada Example', since_on: '2026-02-01' }, { id: 2, name: 'Grace Example', since_on: '2026-02-02' }]), show);
   expect('inResource: false and hidden columns stay out of the resource', show !== undefined && !('internal_note' in show) && !('access_token' in show), show);
   expect('a null reviewer loads as null (belongsTo renamed to reviewer)', show?.reviewer === null && 'reviewer' in (show ?? {}), show);
-  expect('each tag carries its pivot keys', tags.length === 2 && JSON.stringify(tags[0]?.pivot) === '{"project_id":1,"tag_id":1}', tags);
+  expect('each tag carries its pivot: the keys, then the declared columns typed (a bare day, a boolean), then the timestamps',
+    tags.length === 2 &&
+      JSON.stringify(tags.map((t) => t.pivot)) ===
+        JSON.stringify([
+          { project_id: 1, tag_id: 1, role: 'lead', added_on: '2026-03-01', pinned: true, created_at: '2026-01-02T03:04:05.000000Z', updated_at: '2026-01-02T03:04:05.000000Z' },
+          { project_id: 1, tag_id: 2, role: 'member', added_on: '2026-03-02', pinned: false, created_at: '2026-01-02T03:04:05.000000Z', updated_at: '2026-01-02T03:04:05.000000Z' },
+        ]),
+    tags);
   expect('a related project carries internal_note, deleted_at and its append, never resource fields',
     projects.length === 1 && related?.internal_note === 'Only the server reads this' && related?.deleted_at === null &&
       related?.display_name === `Bridge survey (PRJ-${year}-0001)` && !('can_edit' in related), company);
@@ -354,7 +349,8 @@ export async function runModelTypesLive(options: { keep?: boolean; drivers?: Dri
     const verified = '            table.timestamp("email_verified_at").nullable();\n';
     steps.push({ name: 'the users migration has the column last_seen_at goes after', ok: users.includes(verified), detail: users.includes(verified) ? '' : users });
     writeFileSync(usersMigration, users.replace(verified, `${verified}            table.timestamp("last_seen_at").nullable();\n`));
-    writeFileSync(join(app, 'database', 'migrations', '2099_01_01_000000_create_project_tag_table.rs'), PIVOT_MIGRATION);
+    const pivots = readdirSync(join(app, 'database', 'migrations')).filter((f) => f.endsWith('_create_project_tag_table.rs'));
+    steps.push({ name: 'udo gen wrote the project_tag pivot migration once', ok: pivots.length === 1, detail: pivots.join(', ') });
     record('cargo fmt (the developer\'s files)', run('cargo', ['fmt'], app, env));
 
     rmSync(binary(app), { force: true });
@@ -388,19 +384,22 @@ export async function runModelTypesLive(options: { keep?: boolean; drivers?: Dri
       });
       steps.push({ name: `every negative control ran on ${driver}`, ok: report.skipped.length === 0, detail: report.skipped.join('\n') });
 
-      // A wrong body must fail: a tag without its pivot, a resource field on a related user, a date
-      // append as an instant and a decimal append as a number.
+      // A wrong body must fail: a tag without its pivot, a pivot day as an instant and a pivot
+      // boolean as MariaDB's 1, a resource field on a related user, a date append as an instant and
+      // a decimal append as a number.
       const show = structuredClone(bodies[0]!);
-      const json = show.json as { tags: { pivot?: unknown }[]; owner: Record<string, unknown>; renews_on: unknown; estimate: unknown };
+      const json = show.json as { tags: { pivot?: Record<string, unknown> }[]; owner: Record<string, unknown>; renews_on: unknown; estimate: unknown };
       delete json.tags[0]!.pivot;
+      json.tags[1]!.pivot!.added_on = '2026-03-01T13:00:00.000000Z';
+      json.tags[1]!.pivot!.pinned = 1;
       json.owner.is_admin = true;
       json.renews_on = '2027-02-28T13:00:00.000000Z';
       json.estimate = 1500.63;
       const wrong = checkBodies([{ ...show, label: `${show.label} [corrupted]` }], frontendDir, docs);
       const caught = (what: string) => wrong.problems.some((p) => p.includes('corrupted') && p.includes(what));
-      const all = ['pivot', 'is_admin', 'renews_on', 'estimate'].every(caught);
+      const all = ['tags.0.pivot', 'tags.1.pivot.added_on', 'tags.1.pivot.pinned', 'is_admin', 'renews_on', 'estimate'].every(caught);
       steps.push({
-        name: `a body with a tag missing its pivot, a resource field on a related user and mistyped appends fails on ${driver}`,
+        name: `a body with a tag missing its pivot, mistyped pivot values, a resource field on a related user and mistyped appends fails on ${driver}`,
         ok: all,
         detail: all ? '' : wrong.problems.join('\n') || 'no problems reported',
       });

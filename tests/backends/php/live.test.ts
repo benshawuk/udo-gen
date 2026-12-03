@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -230,10 +230,15 @@ describe.skipIf(!LIVE)('laravel (PHP) model-types contract live (UDO_LIVE_PHP=1)
       });
       expect(show).not.toHaveProperty('internal_note');
       expect(show).not.toHaveProperty('access_token');
+      // The pivot: its keys, the declared columns cast as the UDO types them
+      // (a bare day, a real boolean on MariaDB too), then the timestamps.
+      const instant = expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.000000Z$/);
       expect((show.tags as { pivot: unknown }[]).map((t) => t.pivot)).toEqual([
-        { project_id: 1, tag_id: 1 },
-        { project_id: 1, tag_id: 2 },
+        { project_id: 1, tag_id: 1, role: 'lead', added_on: '2026-03-01', pinned: true, created_at: instant, updated_at: instant },
+        { project_id: 1, tag_id: 2, role: 'member', added_on: '2026-03-02', pinned: false, created_at: instant, updated_at: instant },
       ]);
+      const pivotMigrations = readdirSync(join(mtApp, 'database/migrations')).filter((f) => f.endsWith('_create_project_tag_table.php'));
+      expect(pivotMigrations).toHaveLength(1);
       expect(show.owner).not.toHaveProperty('is_admin');
       expect(bodies[1]!.json).toMatchObject({ can_edit: false });
       expect(bodies[2]!.json).toMatchObject({ renews_on: '2027-04-15', estimate: null });
@@ -261,6 +266,15 @@ describe.skipIf(!LIVE)('laravel (PHP) model-types contract live (UDO_LIVE_PHP=1)
         { ...bodies[0]!, label: 'wrong: a day as an instant', json: { ...show, next_review_on: '2026-03-31T13:00:00.000000Z' } },
         { ...bodies[0]!, label: 'wrong: a date append as an instant', json: { ...show, renews_on: '2027-02-28T13:00:00.000000Z' } },
         { ...bodies[0]!, label: 'wrong: a decimal append as a number', json: { ...show, estimate: 1500.63 } },
+        ...[
+          ['a pivot day as an instant', { added_on: '2026-02-28T13:00:00.000000Z' }],
+          ['a pivot boolean as 1', { pinned: 1 }],
+          ['a pivot enum outside its values', { role: 'owner' }],
+        ].map(([what, over]): ContractBody => {
+          const tags = structuredClone(show.tags) as { pivot: Record<string, unknown> }[];
+          Object.assign(tags[0]!.pivot, over);
+          return { ...bodies[0]!, label: `wrong: ${what as string}`, json: { ...show, tags } };
+        }),
       ];
       const failed = checkBodies(wrong, frontendDir, docs).problems;
       for (const body of wrong) {

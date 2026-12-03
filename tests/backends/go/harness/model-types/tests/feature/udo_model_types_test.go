@@ -64,9 +64,10 @@ func TestModelTypesSeed(t *testing.T) {
 				"name": "Tunnel review", "status": "closed", "starts_on": "2026-02-01", "due_at": due,
 				"access_token": "secret-token", "created_at": at, "updated_at": at,
 			}},
-			{"project_tag", db.Values{"project_id": 1, "tag_id": 1}},
-			{"project_tag", db.Values{"project_id": 1, "tag_id": 2}},
-			{"project_tag", db.Values{"project_id": 2, "tag_id": 2}},
+			// The pivot columns the Project UDO declares, and its timestamps.
+			{"project_tag", db.Values{"project_id": 1, "tag_id": 1, "role": "lead", "added_on": "2026-03-01", "pinned": true, "created_at": at, "updated_at": at}},
+			{"project_tag", db.Values{"project_id": 1, "tag_id": 2, "role": "member", "added_on": "2026-03-02", "pinned": false, "created_at": at, "updated_at": at}},
+			{"project_tag", db.Values{"project_id": 2, "tag_id": 2, "role": "member", "added_on": "2026-02-01", "pinned": false, "created_at": at, "updated_at": at}},
 		}
 		for _, row := range rows {
 			if err := db.Table(row.table).Insert(ctx, row.values); err != nil {

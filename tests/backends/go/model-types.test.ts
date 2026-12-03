@@ -228,6 +228,9 @@ describe.skipIf(!LIVE)('laravel-go live: model types contract (UDO_LIVE_GO=1)', 
   }, 120_000);
 
   it('builds with the scaffolded hooks, then with the written ones, gofmt-clean and vetted', () => {
+    const pivots = readdirSync(join(app, 'database/migrations')).filter((f) => f.endsWith('_create_project_tag_table.go'));
+    expect(pivots, 'udo gen writes the project_tag pivot migration once').toHaveLength(1);
+    expect(readFileSync(join(app, 'database/migrations/migrations.go'), 'utf8')).toContain(`Run: createProjectTagTable}`);
     const scaffold = readFileSync(join(app, 'handlers/projects/fields.go'), 'utf8');
     expect(scaffold).toContain('func fieldWatchers(r *web.Request, m *models.Project) ([]projectWatchers, error) {');
     expect(scaffold).toContain('errors.New("udo: Project.can_edit is not written yet")');
@@ -287,9 +290,12 @@ describe.skipIf(!LIVE)('laravel-go live: model types contract (UDO_LIVE_GO=1)', 
       expect(show.estimate, database.label).toBe('1500.63');
       // An empty object at depth reads back as PHP's json_decode gives it (WIRE 6.4).
       expect(show.settings, database.label).toEqual({ layers: { empty: [] }, tags: [] });
-      expect(show.tags.map((t: any) => t.pivot)).toEqual([
-        { project_id: 1, tag_id: 1 },
-        { project_id: 1, tag_id: 2 },
+      // The pivot: its keys, the declared columns typed (a bare day, a real
+      // boolean on MariaDB too), then the timestamps.
+      const at = '2026-01-02T03:04:05.000000Z';
+      expect(show.tags.map((t: any) => t.pivot), database.label).toEqual([
+        { project_id: 1, tag_id: 1, role: 'lead', added_on: '2026-03-01', pinned: true, created_at: at, updated_at: at },
+        { project_id: 1, tag_id: 2, role: 'member', added_on: '2026-03-02', pinned: false, created_at: at, updated_at: at },
       ]);
       const reviewed = bodies.find((b) => b.label === 'GET /api/projects/prj-2026-0002')!.json as Record<string, any>;
       expect(reviewed.reviewer?.name, database.label).toBe('Ada Example');
@@ -319,12 +325,17 @@ describe.skipIf(!LIVE)('laravel-go live: model types contract (UDO_LIVE_GO=1)', 
       (json.watchers as Record<string, unknown>[])[0]!.since_on = '2026-02-01T00:00:00.000000Z';
       json.renews_on = '2027-02-28T13:00:00.000000Z';
       json.estimate = 1500.63;
+      const pivot = (json.tags as { pivot: Record<string, unknown> }[])[0]!.pivot;
+      pivot.added_on = '2026-02-28T13:00:00.000000Z';
+      pivot.pinned = 1;
       const caught = checkBodies([wrong], frontendDir, docs()).problems.join('\n');
       expect(caught).toMatch(/Zod: \(root\): Unrecognized key\(s\) in object: 'internal_note'/);
       expect(caught).toMatch(/Zod: can_edit: Expected boolean/);
       expect(caught).toMatch(/Zod: watchers\.0\.since_on/);
       expect(caught).toMatch(/Zod: renews_on/);
       expect(caught).toMatch(/Zod: estimate: Expected string/);
+      expect(caught).toMatch(/Zod: tags\.0\.pivot\.added_on/);
+      expect(caught).toMatch(/Zod: tags\.0\.pivot\.pinned: Expected boolean/);
       expect(caught).toMatch(/TypeScript: /);
     }, 900_000);
   }

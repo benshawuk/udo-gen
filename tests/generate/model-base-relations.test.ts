@@ -274,3 +274,24 @@ describe('renderModelBase with relationships', () => {
     expect(output).not.toContain('Illuminate\\Database\\Eloquent\\Relations\\');
   });
 });
+
+describe('the belongsTo facet', () => {
+  const doc: UdoDocument = {
+    udoVersion: 1,
+    resource: 'Project',
+    fields: {
+      owner_id: { type: 'foreignId', references: 'users.id', belongsTo: 'owner' },
+      reviewed_by: { type: 'foreignId', references: 'users.id', belongsTo: 'reviewer' },
+      account_id: { type: 'foreignId', references: 'accounts.id', belongsTo: 'billedTo' },
+      team_id: { type: 'foreignId', references: 'teams.id', belongsTo: false },
+    },
+  };
+
+  it('names the relation, passing the foreign key whenever Laravel would not infer it', () => {
+    expect(buildRelationMethods(doc).map((m) => [m.name, m.body])).toEqual([
+      ['owner', 'return $this->belongsTo(\\App\\Models\\User::class);'],
+      ['reviewer', "return $this->belongsTo(\\App\\Models\\User::class, 'reviewed_by');"],
+      ['billedTo', "return $this->belongsTo(\\App\\Models\\Account::class, 'account_id');"],
+    ]);
+  });
+});

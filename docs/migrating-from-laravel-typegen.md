@@ -94,3 +94,41 @@ that already imports `@/udo/Project` keeps compiling.
 
 7. **Delete the typegen**: its package script, its throwaway database setup,
    the patch scripts, and the `@7nohe/laravel-typegen` dependency.
+
+## Upgrade notes: pivot migrations
+
+udo-gen now writes a `belongsToMany`'s pivot table migration (docs/SPEC.md
+3.3), including for the bare `"pivot": "project_tag"` an app has declared all
+along. An existing app made those tables some other way, so the first
+`udo gen` after upgrading, of any UDO, considers every pivot the UDO
+snapshots declare, and for each:
+
+- **finds the table and writes nothing** (`SKIP-MIGRATION-PRESENT`) when a
+  migration in `database/migrations` (subfolders included, and any directory
+  passed to `loadMigrationsFrom`) is named `_create_project_tag_table`, or
+  creates it with any `create(` call naming it, a rename into it, or raw SQL.
+  If that migration lacks a column the UDO now declares on the pivot, the
+  plan warns: `udo migrate` does not change pivot tables yet, so add the
+  column with a migration of your own;
+- **asks you to decide** (`SKIP-PIVOT-UNCONFIRMED`, with a warning naming
+  the file or the dates) when a migration mentions the table without
+  visibly creating it (`Schema::create(self::TABLE, ...)`), or when the
+  pivot migration would be dated before migrations the app has already run,
+  which is the case for any pivot between two tables made before the
+  upgrade.
+
+Answer each with one word on the pivot, in whichever UDO declares it:
+
+| The table | Declare | PUDO | GUDO | RUDO |
+| --- | --- | --- | --- | --- |
+| already exists, or a package makes it | `"migration": false` | `->pivotOwnedElsewhere()` | `.PivotOwnedElsewhere()` | `.pivot_owned_elsewhere()` |
+| does not exist yet | `"migration": true` | `->pivotMigration()` | `.PivotMigration()` | `.pivot_migration()` |
+
+With `migration: true` the next `udo gen` writes the migration, dated one
+second after the later of its two tables; `php artisan migrate` (and the Go
+and Rust migrators) run it although older migrations have already run.
+Before deploying, run `udo check udo/` (it writes nothing): a pivot
+migration `udo gen` would write is reported stale, and every pivot waiting
+for your answer is printed as a warning, so nothing reaches a deploy
+unseen. A fresh project is never asked: its pivot is written in the same
+run as the later of its two tables.

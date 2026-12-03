@@ -191,13 +191,17 @@ relation loads the declared columns and timestamps, each typed and encoded
 as a field of its type (section 5, WIRE 6), on the `pivot` object of every
 related row. A column may not be named after a key, `id`, `created_at`,
 `updated_at`, `deleted_at` or `pivot`, and may not carry `hidden`,
-`inResource`, `belongsTo`, `references`, `onDelete`, `renamedFrom` or
-`format`; a model related to itself (both keys `user_id`) may declare no
-columns. PUDO: `->pivot('project_tag')->pivotColumns(fn (Blueprint $t) =>
-...)->pivotTimestamps()`, `->pivotOwnedElsewhere()`; GUDO:
+`inResource`, `belongsTo`, `references`, `onDelete`, `renamedFrom`,
+`format` or `cast` (only the Laravel backend could apply a cast, so an
+encrypted pivot column would differ between backends); a model related to
+itself (both keys `user_id`) may declare no columns. PUDO:
+`->pivot('project_tag')->pivotColumns(fn (Blueprint $t) =>
+...)->pivotTimestamps()`, `->pivotOwnedElsewhere()` (`migration: false`),
+`->pivotMigration()` (`migration: true`); GUDO:
 `.PivotColumns(func(t *gudo.Blueprint) {...}).PivotTimestamps()`,
-`.PivotOwnedElsewhere()`; RUDO: `.pivot_columns(|t| {...}).pivot_timestamps()`,
-`.pivot_owned_elsewhere()`.
+`.PivotOwnedElsewhere()`, `.PivotMigration()`; RUDO:
+`.pivot_columns(|t| {...}).pivot_timestamps()`, `.pivot_owned_elsewhere()`,
+`.pivot_migration()`.
 
 **The pivot migration.** Every backend writes the pivot table's create
 migration once (the `pivot-migration`, `go-pivot-migration` and
@@ -209,15 +213,48 @@ MariaDB's 64-character limit). It has no `id` column. It is written by the
 first `udo gen` run that finds a create migration for both tables (its own
 UDO's included), stamped one second after the later of the two, so it runs
 after both whatever order the UDOs were generated in; until then the plan
-reports `SKIP-PIVOT-PENDING`. Each run considers its own UDO's relations and
+reports `SKIP-PIVOT-PENDING`. A table "has a create migration" when a file
+is named `_create_{table}_table` or creates it as below; the related table
+is the one the related model's UDO names (its `table`), the default only for
+a model no UDO describes. Each run considers its own UDO's relations and
 those of every UDO snapshot, so generating the second table writes the pivot
 even when only the first declares the relation; when both declare it, the
-side that declares columns decides what the table holds. Nothing is written
-when the table already has a create migration (by file name, or created
-inside another migration), when a UDO owns the table as a resource, or with
-`migration: false`. `--force` re-emits udo-gen's own pivot migration in
-place and never a hand-written one. Change a pivot table that has run with a
-migration of your own: `udo migrate` does not diff pivots yet.
+side that declares columns decides what the table holds, and two sides that
+both declare columns and differ get a warning.
+
+A second `create table` for a pivot an app already has stops its next
+deploy, so every migration the backend loads is read: `database/migrations`
+and its subfolders, and for Laravel every directory a service provider or
+`bootstrap/app.php` passes to `loadMigrationsFrom` (`database_path(...)`,
+`base_path(...)`, `__DIR__ . '...'`). Nothing is written, reported
+`SKIP-MIGRATION-PRESENT`, when a UDO owns the table as a resource, with
+`migration: false`, or when a migration makes the table: a file named
+`_create_{table}_table`, any `create(` call whose first argument (after Go's
+`ctx`) is the quoted table whatever its receiver or spacing
+(`Schema::connection('x')->create( 'project_tag'`, `schema.Create(ctx,
+"project_tag"`, `.create("project_tag"`), a `rename(..., 'project_tag')`, or
+raw SQL (`CREATE TABLE project_tag`, `RENAME ... TO project_tag`). When the
+table is found and lacks a column the UDO declares, the plan warns: add it
+with a migration of your own.
+
+Two more cases are reported `SKIP-PIVOT-UNCONFIRMED`, with a warning, and
+written only once the UDO says `"migration": true`:
+
+- a migration mentions the quoted table without visibly creating it (a name
+  held in a variable or constant, `Schema::create(self::TABLE, ...)`);
+- the pivot would be dated before the newest migration the app already has,
+  which happens only when both tables were made before the app moved on (an
+  app that predates udo-gen's pivot migrations, or a relation added between
+  two old tables). A fresh project never sees this: its pivot is written in
+  the same run as its later table, or by the run that adds the relation
+  before anything newer exists.
+
+Either way the answer is one word in the UDO: `"migration": false` when the
+table already exists (or is made by a package), `"migration": true` when it
+does not, which writes it with the usual stamp. `--force` re-emits
+udo-gen's own pivot migration in place and never a hand-written one. Change
+a pivot table that has run with a migration of your own: `udo migrate` does
+not diff pivots yet.
 
 ### 3.4 Controller
 
@@ -542,9 +579,9 @@ plan without writing.
 | --- | --- | --- |
 | model-base | `app/Models/Generated/{R}Base.php` | regenerated |
 | model-extension | `app/Models/{R}.php` | scaffold-once |
-| pivot-class | `app/Models/Generated/{R}{Relation}Pivot.php` | regenerated, one per `belongsToMany` whose pivot declares columns or timestamps |
+| pivot-class | `app/Models/Generated/{R}{Relation}Pivot.php` | regenerated, one per `belongsToMany` whose pivot declares columns or timestamps; one no longer called for is reported (`SKIP-EXISTS` with a warning), never deleted |
 | migration | `database/migrations/{ts}_create_{table}_table.php` | create-once |
-| pivot-migration | `database/migrations/{ts}_create_{pivot}_table.php` | create-once, once both tables have a create migration (section 3.3) |
+| pivot-migration | `database/migrations/{ts}_create_{pivot}_table.php` | create-once, once both tables have a create migration and nothing else makes the table (section 3.3) |
 | snapshot | `udo/.snapshots/{R}.snapshot.json` | create-once (updated by `udo migrate`) |
 | form-request | `app/Http/Requests/{R}Request.php` | regenerated, unless `request: "custom"` |
 | transformer | `app/Http/Resources/{R}Resource.php` | regenerated, unless `transformer: "custom"` or the UDO declares `resourceFields` |
@@ -675,7 +712,9 @@ Any artifact may also say:
 - `check`: whether `udo check` compares its output. Default true for
   `regenerate`, false for `scaffold-once` and `custom`; a custom artifact whose
   output is a function of the UDOs (a manifest, a routes block, a registry)
-  opts in. Create-once migrations and snapshots are history and stay out.
+  opts in. Create-once migrations and snapshots are history and stay out,
+  except the pivot migrations, which can appear when another UDO is
+  generated and so opt in.
 
 `ctx` carries the UDO, the project config, the project root, the frontend
 directory, the run clock and the force/dry-run flags. The orchestrator owns
@@ -801,7 +840,12 @@ on (section 6.6) with the disk. A file that would be written, patched or
 deleted is stale and is printed with a unified diff; so is a module in the
 udo directory that no checked UDO describes, when a directory was given. A
 relation to a model no checked UDO describes, and a resource name that
-collides in the combined file (`{Other}Related`), are errors. Exit 0 when
+collides in the combined file (`{Other}Related`), are errors. A pivot
+migration `udo gen` would write is stale ("would be written"); a pivot still
+waiting for a table, one `udo gen` will not write until the UDO says
+`migration: true` or `false`, a declared pivot column no migration adds and
+a Pivot class no longer generated are printed as warnings (`!`) and do not
+change the exit code. Exit 0 when
 everything is fresh, 1 when anything is stale or unresolved, 2 on bad input
 (unreadable config, unparsable UDO, unknown backend or target).
 `--frontend-only` compares the frontend files alone. In CI:

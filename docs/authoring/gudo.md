@@ -206,7 +206,8 @@ Declaring a field twice is an error reported at the second declaration's line.
 each returning a `*gudo.Relation` with `.ForeignKey(col)`, `.LocalKey(col)`,
 `.Pivot(table)`, `.PivotColumns(func(t *gudo.Blueprint) {...})` (the pivot's own columns,
 declared as fields are), `.PivotTimestamps()`, `.PivotOwnedElsewhere()` (no pivot
-migration), `.MorphName(name)` and, for a `MorphTo`, `.Models(names...)`
+migration), `.PivotMigration()` (write the pivot migration even in an existing app,
+docs/SPEC.md 3.3), `.MorphName(name)` and, for a `MorphTo`, `.Models(names...)`
 (every possible parent, for the frontend type). There is no `BelongsTo`: it
 is inferred from `ForeignID(...).References(...)`, and named with
 `.BelongsTo(name)` on the field.

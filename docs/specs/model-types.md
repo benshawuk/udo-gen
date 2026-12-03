@@ -214,7 +214,9 @@ as a field of that type is (WIRE 6): `role: 'lead' | 'member'`,
 lists the two keys, the columns in declared order, then the timestamps. A
 column may not be named after a key, `id`, `created_at`, `updated_at`,
 `deleted_at` or `pivot`, and may not carry `hidden`, `inResource`,
-`belongsTo`, `references`, `onDelete`, `renamedFrom` or `format`.
+`belongsTo`, `references`, `onDelete`, `renamedFrom`, `format` or `cast`
+(only Laravel's Pivot class could apply a cast, so the backends would
+disagree).
 
 Each side types what its own declaration loads: a side that names the table
 bare (`"pivot": "project_tag"`) loads, and is typed with, the two keys only.
@@ -1186,7 +1188,8 @@ udo check <paths...> [-o <root>] [--frontend-root <dir>] [--target <t>]
   gains `check?: boolean`, defaulting to true for `regenerate` and false for
   `scaffold-once`. Custom artifacts opt in: the manifests, `model-types`, the
   routes block and the Go and Rust registries do; create-once migrations and
-  the snapshot do not (they are history, not a function of the UDO).
+  the snapshot do not (they are history, not a function of the UDO), except
+  the pivot migrations, which appear when either endpoint is generated.
   `--frontend-only` compares the frontend stages alone, for an app that
   checks its backend some other way.
 - **Stale** is any compared action that would `WRITE`, `PATCH` or `DELETE`.
@@ -1199,6 +1202,12 @@ udo check <paths...> [-o <root>] [--frontend-root <dir>] [--target <t>]
   written.
 - **Unresolved** relation targets (section 4.4) are errors, as are the
   combined-file name collisions of section 5.3.
+- **Warnings**, printed with `!` and leaving the exit code alone: a pivot
+  migration waiting for a table (`SKIP-PIVOT-PENDING`), one `udo gen` will not
+  write until the UDO says `migration: true` or `false`
+  (`SKIP-PIVOT-UNCONFIRMED`, SPEC 3.3), a declared pivot column no migration
+  adds, and a Pivot class no relation calls for any more. A pivot migration
+  `udo gen` would write is stale like any other file.
 - Exit 0 when everything is fresh, 1 when anything is stale or unresolved,
   2 on bad input (unreadable config, unparsable UDO, unknown backend or
   target). Nothing is ever written.

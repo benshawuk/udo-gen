@@ -287,8 +287,10 @@ validation, and upload rules. A UDO field list does not specify those rules, so
 they are not inferred. A many-to-many relationship declares its pivot inline:
 `"pivot": { "table": "project_tag", "columns": {...}, "timestamps": true }`
 loads and types the pivot columns, and every backend writes the pivot table's
-migration once both of its tables exist (docs/SPEC.md section 3.3). Writing
-pivot rows (attach or sync) stays in the app.
+migration once both of its tables exist and no migration already makes it
+(docs/SPEC.md section 3.3; an existing app is asked to confirm with
+`"migration": true` or `false`). Writing pivot rows (attach or sync) stays in
+the app.
 
 ### Dates on the wire
 
@@ -702,8 +704,9 @@ The full vocabulary maps 1:1 onto the JSONC syntax:
 - Relationships: `$relations->hasOne(...)`, `hasMany`, `belongsToMany`, `morphMany`,
   `morphTo`, with `foreignKey()`, `localKey()`, `pivot()`, `morphName()` modifiers,
   and `models('Article', 'Video')` on a `morphTo`. A `belongsToMany` also takes
-  `pivotColumns(fn (Blueprint $t) => ...)`, `pivotTimestamps()` and
-  `pivotOwnedElsewhere()`.
+  `pivotColumns(fn (Blueprint $t) => ...)`, `pivotTimestamps()`,
+  `pivotOwnedElsewhere()` (`migration: false`) and `pivotMigration()`
+  (`migration: true`).
 - Views: override `views(Views $views)` and call `$views->form(...)`,
   `$views->table(...)`, `$views->card(...)` with named arguments.
 

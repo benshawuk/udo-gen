@@ -7,9 +7,17 @@ join-row struct and Rust's `#[join_row]`, and the create-once pivot
 migration on all three backends are done (docs/SPEC.md 3.3). Deviations from
 this spec: the migration has a named unique index on the pair and no
 primary key (not R1.1's composite primary key); pending pivots are found
-from the UDO snapshots rather than `udo/.snapshots/pivots/`. Still to build:
-`foreignPivotKey`/`relatedPivotKey`, `onDelete`, `sync`, `udo migrate` for
-pivots and the two-sides-differ warning. Originally: specced. Depends on nothing; benefits from [08](08-batch-gen.md) (batch
+from the UDO snapshots rather than `udo/.snapshots/pivots/`; the skip rules
+are wider than below (every migration directory the backend loads, any
+create, rename or raw SQL that makes the table), and a pivot that a
+migration merely mentions, or that would be dated before migrations an
+existing app has already run, waits for an explicit `migration: true` or
+`false` (`SKIP-PIVOT-UNCONFIRMED`) instead of being written; the related
+table is the related UDO's `table`; a declared column an existing pivot
+migration lacks, and two sides that declare different columns, are warned
+about; `udo check` reports pivot migrations; `cast` is refused on a pivot
+column. Still to build: `foreignPivotKey`/`relatedPivotKey`, `onDelete`,
+`sync` and `udo migrate` for pivots. Originally: specced. Depends on nothing; benefits from [08](08-batch-gen.md) (batch
 generation) and [04](04-urpc-laravel-transport.md) (for the URPC relation
 methods, see "URPC" below).
 
@@ -213,6 +221,10 @@ every create migration first and every pivot in a second pass.
 
 ### Skip conditions (never emit a duplicate table)
 
+As built, these are wider: see docs/SPEC.md 3.3 for the detection on all
+three backends and the `SKIP-PIVOT-UNCONFIRMED` rule for existing apps. As
+specced:
+
 The pivot artifact reports `SKIP-MIGRATION-PRESENT` and writes nothing when any
 of these hold:
 
@@ -364,7 +376,12 @@ runtime. Do not patch the owned file.
 - **A project whose pivot table is created by a migration the skip rules do not
   recognise** (for example a raw `DB::statement`) would get a duplicate create
   that fails at `migrate` with "table already exists". This is loud, not
-  silent, and `migration: false` fixes it.
+  silent, and `migration: false` fixes it. As built, raw SQL and any create
+  or rename call are recognised, a migration that only mentions the table
+  stops the write, and a pivot that would be back-dated among an existing
+  app's migrations waits for `migration: true` or `false`, so this case
+  needs a migration that neither names the table nor predates the app's
+  newest one.
 
 **Ben's ruling needed (R1.4): on by default for existing relations?**
 Recommended: yes (the field note asks for exactly this, and the skip rules

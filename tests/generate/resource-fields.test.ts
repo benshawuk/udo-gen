@@ -215,6 +215,62 @@ describe.skipIf(!phpAvailable())('resource pair PHP syntax', () => {
   });
 });
 
+describe.skipIf(!phpAvailable())('resource pair encoders, run', () => {
+  it('writes instants in UTC with microseconds, enums as their values, and nested values by declaration', async () => {
+    const doc: UdoDocument = {
+      udoVersion: 1,
+      resource: 'Visit',
+      fields: { name: { type: 'string' } },
+      resourceFields: {
+        seen_at: { type: 'timestamp', nullable: true },
+        level: { type: 'string', values: ['low', 'high'] },
+        stops: {
+          type: 'list',
+          of: { type: 'object', fields: { at: { type: 'dateTime' }, on: { type: 'date' }, kind: { type: 'string', values: ['a', 'b'] } } },
+          nullable: true,
+        },
+      },
+    };
+    const base = (await renderResourceBase(doc)).replace(/^<\?php\s+declare\(strict_types=1\);\s+namespace [^;]+;\s+(use [^;]+;\s+)*/, '');
+    const dir = mkdtempSync(join(tmpdir(), 'udo-rf-run-'));
+    const script = join(dir, 'run.php');
+    writeFileSync(
+      script,
+      [
+        '<?php',
+        'namespace Illuminate\\Http { class Request {} }',
+        'namespace Illuminate\\Http\\Resources\\Json { abstract class JsonResource {} }',
+        'namespace App\\Http\\Resources\\Generated {',
+        'use Illuminate\\Http\\Request;',
+        'use Illuminate\\Http\\Resources\\Json\\JsonResource;',
+        base,
+        '}',
+        'namespace {',
+        'enum Kind: string { case B = "b"; }',
+        '$call = fn (string $m, ...$a) => Closure::bind(fn () => static::$m(...$a), null, App\\Http\\Resources\\Generated\\VisitResourceBase::class)();',
+        '$sydney = new DateTimeZone("Australia/Sydney");',
+        'echo json_encode([',
+        '  $call("instant", new DateTimeImmutable("2026-03-01 09:30:00.25", $sydney)),',
+        '  $call("instant", null),',
+        '  $call("enumValue", Kind::B),',
+        '  $call("rebuild", [["kind" => Kind::B, "on" => new DateTimeImmutable("2026-03-01", $sydney), "at" => new DateTimeImmutable("2026-03-01 00:30", $sydney), "x" => 1]], ' +
+          "['list', true, ['object', false, ['at' => ['instant', false], 'on' => ['day', false], 'kind' => ['enum', false]]]], 'stops'),",
+        '  $call("rebuild", null, [\'list\', true, [\'value\', false]], \'stops\'),',
+        ']);',
+        '}',
+      ].join('\n'),
+    );
+    const out = JSON.parse(execFileSync('php', [script], { encoding: 'utf8' }));
+    expect(out).toEqual([
+      '2026-02-28T22:30:00.250000Z',
+      null,
+      'b',
+      [{ at: '2026-02-28T13:30:00.000000Z', on: '2026-03-01', kind: 'b' }],
+      null,
+    ]);
+  });
+});
+
 describe('the laravel adapter: the resource pair and the takeover rule', () => {
   const now = () => new Date('2026-03-01T09:00:00Z');
   const gen = (out: string, doc: UdoDocument) =>

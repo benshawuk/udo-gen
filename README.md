@@ -97,6 +97,9 @@ php artisan migrate                   # run the generated create migration
 # later, after editing the UDO:
 udo gen      udo/Product.udo.json     # refresh the regenerated files
 udo migrate  udo/Product.udo.json     # diff vs snapshot, emit an ALTER migration (add, drop, renamedFrom)
+
+# in CI:
+udo check    udo/                     # exit 1 if any regenerated file is stale; writes nothing
 ```
 
 `udo gen --dry-run` prints the plan without writing, and
@@ -302,6 +305,93 @@ new resource and give the field `format: "reference"` to have the server issue
 `{tenant code}-{year}-{NNNN}` on store (`scc-2026-0042`, printed
 `SCC-2026-0042`); member URLs, the URPC client and route binding then use it,
 and a numeric id answers 404. See docs/SPEC.md section 3.7.
+
+### Frontend model types
+
+Every module `{frontendRoot}/udo/{R}.ts` types a row in both of the forms it
+crosses the wire in, with its relations:
+
+- `Shape`: the resource body (show, each index row, store, update) without
+  relations.
+- `Related`: the row inside another resource that loaded it, Eloquent's
+  `toArray()`: it keeps the columns the resource leaves out, carries
+  `deleted_at`, and has no resource fields.
+- `Relations`: each relation under its camelCase key, typed as the target's
+  `Related` (`company: CompanyRelated | null`, `tags: (TagRelated & { pivot:
+  ... })[]`).
+- `Model = Shape & Partial<Relations>`: a body with whichever relations were
+  loaded.
+
+`udo/model-types.ts` re-exports them all by name, so a component imports one
+file, and `Loaded` makes the relations an endpoint loads present:
+
+```ts
+import type { Loaded, Project } from '@/udo/model-types';
+
+function reviewerName(project: Loaded<Project, 'reviewer'>): string {
+  return project.reviewer?.name ?? 'Unassigned';
+}
+```
+
+Nullable values are typed as the API sends them: the key is always there,
+the value is `T | null`. `readSchema` and `relatedSchema` check a body at run
+time. A relation is named after its foreign key without `_id`; a key whose
+name does not give the relation says it with `belongsTo`
+(`"reviewed_by": { "type": "foreignId", "references": "users.id",
+"belongsTo": "reviewer" }`), and `"belongsTo": false` drops it. A `morphTo`
+lists its possible parents in `models`. The output is identical whichever
+backend the project uses, and `udo check udo/` fails CI when a regenerated
+file is stale. Moving off `@7nohe/laravel-typegen`? See
+[`docs/migrating-from-laravel-typegen.md`](docs/migrating-from-laravel-typegen.md).
+
+### Declaring what the API adds
+
+Three facts cover every value a body carries beyond its columns:
+
+| Declare | When | Resource body | Related form |
+| --- | --- | --- | --- |
+| `appends` | an Eloquent accessor (`display_name`), in `$appends` | yes | yes |
+| `resourceFields` | a value only the resource computes, often from the request (`can_edit`, `roles`) | yes | no |
+| `"inResource": false` on a field or append | a real column or accessor the resource leaves out (a long body, a server-only timestamp) | no | yes |
+
+```jsonc
+"appends": { "display_name": { "type": "string" }, "tier": { "type": "string", "values": ["a", "b"] } },
+"resourceFields": {
+  "can_edit": { "type": "boolean" },
+  "roles": { "type": "list", "of": { "type": "string" } },
+  "watchers": { "type": "list", "of": { "type": "object", "fields": { "id": { "type": "integer" }, "since_on": { "type": "date" } } } }
+}
+```
+
+A resource field's value comes from a hook you write in each backend's
+generated resource; the frontend types and read schemas include it in `Shape`
+only.
+
+### Models udo-gen does not own
+
+A framework package (authentication, passkeys, billing, tokens) owns some
+models, their migrations and their endpoints, yet they are relation targets
+and appear in the frontend. Describe one with `"typeOnly": true`: `udo gen`
+writes its types-only module and nothing else, on any backend, and
+`udo migrate` refuses it.
+
+```jsonc
+{
+  "udoVersion": 1,
+  "resource": "User",
+  "typeOnly": true,
+  "fields": {
+    "name": { "type": "string" },
+    "email": { "type": "string", "nullable": true },
+    "password": { "type": "string", "hidden": true }
+  },
+  "appends": { "avatar_url": { "type": "string", "nullable": true } },
+  "resourceFields": { "is_admin": { "type": "boolean" } }
+}
+```
+
+Fields describe what the app's own resource sends. Drop `typeOnly` later to
+generate the model in full; the module path stays the same.
 
 ---
 
@@ -591,7 +681,10 @@ The full vocabulary maps 1:1 onto the JSONC syntax:
   `$timestamps`, `$softDeletes`, `$transformer`, `$request`, `$factory`, `$tenant`,
   `$writes`, `$nav`, and `$appends` (computed accessors: `['has_password' => 'boolean', 'display_name' =>
   ['type' => 'string', 'nullable' => true]]` - the accessor bodies live in your model
-  extension; the declared type flows to the API Resource and the frontend Shape).
+  extension; the declared type flows to the API Resource and the frontend Shape; an
+  array entry may add `'values'` and `'inResource' => false`), `$resourceFields`
+  (values the resource adds: a type string, or `['type' => 'list', 'of' => 'string']`
+  and `['type' => 'object', 'fields' => [...]]` at any depth) and `$typeOnly`.
 - One `Blueprint` method per primitive type (`string`, `text`, `decimal`,
   `foreignId`, ...) plus the `enum($name, [...])` convenience. Field modifiers mirror
   the JSON properties: `required()`, `nullable()`, `unique()`, `index()`,
@@ -599,11 +692,13 @@ The full vocabulary maps 1:1 onto the JSONC syntax:
   `references()`, `onDelete()` (or `cascadeOnDelete()` etc.), `displayField()`,
   `label()`, `hidden()` (kept out of API output and the read Shape, still writable,
   for secrets), `cast()` (override the inferred Eloquent cast, e.g. `'hashed'`,
-  `'encrypted'`), `rules()`, `skipRules()`, `widget()`, `help()`, `placeholder()`,
-  `displayFormat()`.
+  `'encrypted'`), `belongsTo('reviewer')` or `belongsTo(false)` (name or drop the
+  relation a foreign key implies), `inResource(false)`, `rules()`, `skipRules()`,
+  `widget()`, `help()`, `placeholder()`, `displayFormat()`.
 - Composite indexes: `$table->index([...])` / `$table->unique([...], name: ...)`.
 - Relationships: `$relations->hasOne(...)`, `hasMany`, `belongsToMany`, `morphMany`,
-  `morphTo`, with `foreignKey()`, `localKey()`, `pivot()`, `morphName()` modifiers.
+  `morphTo`, with `foreignKey()`, `localKey()`, `pivot()`, `morphName()` modifiers,
+  and `models('Article', 'Video')` on a `morphTo`.
 - Views: override `views(Views $views)` and call `$views->form(...)`,
   `$views->table(...)`, `$views->card(...)` with named arguments.
 
@@ -646,15 +741,16 @@ json  uuid  foreignId  binary
 
 ### Document properties
 
-`udoVersion` (required), `resource` (required), `fields` (required), `table`,
-`timestamps`, `softDeletes`, `indexes`, `controller`, `transformer`, `request`,
-`factory`, `tenant`, `writes`, `nav`, `relationships`, `appends`, `views`.
+`udoVersion` (required), `resource` (required), `fields` (required), `typeOnly`,
+`table`, `timestamps`, `softDeletes`, `indexes`, `controller`, `transformer`,
+`request`, `factory`, `tenant`, `writes`, `routeKey`, `reference`, `nav`,
+`relationships`, `appends`, `resourceFields`, `views`.
 
 ### Field properties
 
 `type` (required), `format`, `required`, `nullable`, `unique`, `index`, `default`,
 `max`, `min`, `length`, `precision`, `scale`, `values` (enum), `references`,
-`onDelete`, `displayField`, `label`, `hidden`, `cast`, `renamedFrom`, `validation` (`backend` / `frontend` / `skip`),
+`onDelete`, `displayField`, `label`, `hidden`, `cast`, `belongsTo`, `inResource`, `renamedFrom`, `validation` (`backend` / `frontend` / `skip`),
 `ui` (`widget` / `help` / `placeholder` / `format`).
 
 ### Relationship types

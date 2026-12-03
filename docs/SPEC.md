@@ -69,14 +69,16 @@ message saying so, as PUDO does without `php`.
 | --- | --- | --- | --- |
 | `$schema` | string | - | Schema reference, for editor support only |
 | `udoVersion` | `1` | required | Schema version; generators branch on it |
-| `resource` | `^[A-Z][A-Za-z0-9]*$` | required | PascalCase name; drives class, file and translation names |
+| `resource` | `^[A-Z][A-Za-z0-9]*$` | required | PascalCase name; drives class, file and translation names. `Index`, `Urpc`, `WireTypes` and `ModelTypes` are reserved (they would share a file with a manifest) |
+| `typeOnly` | boolean | `false` | A type-only description: frontend types and nothing else (section 3.8) |
 | `table` | `^[a-z][a-z0-9_]*$` | snake_case plural of `resource` | Database table |
 | `fields` | map of name to field | required | Columns, keyed by snake_case name (section 3.2) |
 | `timestamps` | boolean | `true` | Adds `created_at` and `updated_at` |
 | `softDeletes` | boolean | `false` | Adds `deleted_at` and the `SoftDeletes` trait |
 | `indexes` | array | `[]` | Composite indexes: `{ columns (2 or more), unique?, name? }` |
 | `relationships` | map | `{}` | Non-belongsTo relationships (section 3.3) |
-| `appends` | map of name to `{ type, nullable? }` | `{}` | Computed accessors serialised through Laravel `$appends`; bodies live in the model extension |
+| `appends` | map of name to `{ type, nullable?, values?, inResource? }` | `{}` | Computed accessors serialised through Laravel `$appends`; bodies live in the model extension. `values` makes one an enum; `inResource: false` keeps it out of the resource body (it stays in the related form) |
+| `resourceFields` | map of name to a value type | `{}` | Values the API resource adds that are neither columns nor accessors (section 3.9) |
 | `controller` | `"auto"`, `"custom"` or object | `"auto"` | Controller generation (section 3.4) |
 | `transformer` | `"auto"`, `"custom"` | `"auto"` | `custom` skips the API Resource |
 | `request` | `"auto"`, `"custom"` | `"auto"` | `custom` skips the FormRequest |
@@ -123,6 +125,8 @@ Field properties:
 | `label` | Translation key override |
 | `hidden` | Excluded from serialisation (`$hidden`) and from the read `Shape`, still writable |
 | `cast` | Overrides the inferred Eloquent cast, for example `hashed` or `encrypted` |
+| `belongsTo` | For `foreignId`: the name of the implied `belongsTo` relation (`reviewed_by` with `"belongsTo": "reviewer"`), or `false` for none (section 3.3) |
+| `inResource` | `false` leaves the column out of the API resource body and the read `Shape`; it stays in the related form (a loaded relation) and, unlike `hidden`, is not in `$hidden` |
 | `renamedFrom` | The field's previous name; read only by `udo migrate` (section 8) |
 | `validation` | Escape hatches: `backend` and `frontend` extra rules, and `skip.backend` / `skip.frontend` to drop a derived rule |
 | `ui` | `widget`, `help`, `placeholder`, `format` hints |
@@ -135,6 +139,20 @@ whose name ends in `_id`. The method name is the camelCase field name without
 model comes from the singular of the `references` table, or from the field
 name when `references` is absent. Declared relationship names are camelCased
 the same way.
+
+A field's `belongsTo` facet names the implied relation when the key does not
+give it (`"created_by": { "type": "foreignId", "references": "users.id",
+"belongsTo": "creator" }`, which a key not ending in `_id` needs to imply a
+relation at all), or drops it (`"belongsTo": false`). It renames the
+relation, never the target, which still comes from `references`. Every
+generator reads the one relation list (`modelRelations` in
+`src/utils/doc.ts`): implied relations in field order, then declared ones in
+declaration order. A relation key may not repeat a field, append, resource
+field or `id`/timestamp key.
+
+A `morphTo` may list every model that can be its parent in `models`
+(`"models": ["Article", "Video"]`), which types it on the frontend as
+`ArticleRelated | VideoRelated | null`; without `models` it is `unknown`.
 
 Declared relationships (`relationships.{name}`):
 
@@ -263,6 +281,72 @@ afterwards, for example a `handle` with `format: "slug"`.
 `app/Casts/UdoDay.php` (regenerated, not the developer's), so the day leaves
 as a bare `YYYY-MM-DD` on every serialisation path (WIRE section 6.2).
 
+### 3.8 Type-only descriptions
+
+Some models belong to someone else: a framework package (authentication,
+billing, tokens) or the app owns the table, the model and usually the
+endpoints. They still appear in the frontend, as relation targets above all.
+Describe one with `"typeOnly": true`:
+
+```jsonc
+{
+  "udoVersion": 1,
+  "resource": "User",
+  "typeOnly": true,
+  "fields": {
+    "name": { "type": "string" },
+    "email_verified_at": { "type": "timestamp", "nullable": true },
+    "password": { "type": "string", "hidden": true }
+  },
+  "resourceFields": { "is_admin": { "type": "boolean" } }
+}
+```
+
+`udo gen` on it writes `{fe}/udo/{R}.ts` (types only: `Shape`, `Related`,
+`Relations`, `Model`, nothing that reaches a bundle) and refreshes the
+manifests, and nothing else on any backend: no migration, model, request,
+resource, controller, factory, route, URPC client or snapshot. `udo migrate`
+refuses it. Fields describe the columns as the API sends them; `hidden`
+columns may be listed (they stay out of every type) or left out. `appends`,
+`resourceFields`, `relationships`, `belongsTo` and `inResource` work as on a
+full UDO. It may not declare `controller`, `transformer`, `request`,
+`factory`, `writes`, `routeKey`, `reference`, `tenant`, `indexes`, `views` or
+`nav`, which only drive backend or scaffold artifacts; facets that only drive
+validation or migrations (`required`, `max`, `unique`, `onDelete`, ...) are
+accepted and ignored, so dropping `typeOnly` later promotes it to a full UDO
+without rewriting its fields, and its module path does not change.
+
+### 3.9 Resource fields
+
+A resource field is a value the API resource sends that the model does not
+have: not a column and not an accessor, and never in the related form.
+Typical ones read the request (`can_edit` for the signed-in user) or summarise
+other rows (`open_count`). Each is declared with a value type
+(`UdoValue`), sent after the appends and before the timestamps:
+
+| Value | Form |
+| --- | --- |
+| scalar | `{ "type": "<any primitive but foreignId>", "values"?: [...], "nullable"?: true }` |
+| list | `{ "type": "list", "of": <value>, "nullable"?: true }` |
+| object | `{ "type": "object", "fields": { "<key>": <value>, ... }, "nullable"?: true }`, keys in the order sent |
+
+```jsonc
+"resourceFields": {
+  "can_edit": { "type": "boolean" },
+  "next_review_on": { "type": "date", "nullable": true },
+  "watchers": {
+    "type": "list",
+    "of": { "type": "object", "fields": { "id": { "type": "integer" }, "since_on": { "type": "date" } } }
+  }
+}
+```
+
+The frontend types and read schemas include them in `Shape`. Each backend's
+generated resource gets their values from a hook the developer writes (being
+built per backend); with `transformer: "custom"` they describe what the
+hand-written resource must send. PUDO, GUDO and RUDO accept shorthands (a bare
+type) that normalise to this form.
+
 ## 4. Derivations
 
 These mappings are shared by the backend and frontend adapters so that both
@@ -292,7 +376,13 @@ the backend. `format` adds `email`, `url`, `uuid`, `ip` or a slug regex.
 
 `DayString` is a bare `YYYY-MM-DD`; `InstantString` is a full ISO instant. They
 are separate types so that a day-only value is never parsed as an instant on
-the client.
+the client. `created_at`, `updated_at` and `deleted_at` are `InstantString`.
+
+The read side (`Shape`, `Related`, `readSchema`, `relatedSchema`) types a
+value truthfully: a nullable key is always present with `T | null`, `json` is
+`unknown`, and a read schema checks type and format only, never the
+write-side facets (`min`, `max`, `required`, `length`, `format: email`), since
+stored data may predate a facet.
 
 ## 5. Project config
 
@@ -334,6 +424,26 @@ The backend adapter for every UDO in the project: `laravel` (the default),
 `udo gen-preview` and `udo migrate` overrides it. The value is checked
 against the registered backends when it is used; an unknown name is an error
 that lists the known ones.
+
+### 5.4 `frontend`
+
+Settings every frontend target shares.
+
+- `modelTypes`: the combined model-types file (section 6.3). `{ path?,
+  nullable? }`, or `false` to write none. `path` is relative to the frontend
+  root, default `udo/model-types.ts`; an app replacing a laravel-typegen file
+  sets it to the old path (`types/model.ts`) so every import keeps working.
+  `nullable: "optional"` is a compatibility mode: each `{R}` export types a
+  nullable key as the typegen did, `key?: T`, through `NullAsOptional`;
+  `{R}Related`, `{R}Relations` and the modules stay truthful.
+- `dates`: `"strict"` (default) or `"loose"`. Loose makes `DayString` and
+  `InstantString` plain `string` in `wire-types.ts` and nowhere else, for an
+  app whose fixtures are loosely typed; the read schemas still check the
+  formats at run time.
+
+```jsonc
+{ "frontend": { "modelTypes": { "path": "types/model.ts" }, "dates": "strict" } }
+```
 
 ## 6. Generators ("adapters")
 
@@ -399,15 +509,45 @@ keep Laravel's own serialisation (docs/WIRE.md section 5.3). The extension
 
 | Artifact | Path | Mode |
 | --- | --- | --- |
-| ts-module | `{fe}/udo/{R}.ts` | regenerated |
+| ts-module | `{fe}/udo/{R}.ts` | regenerated (also for a type-only description) |
+| wire-types | `{fe}/udo/wire-types.ts` | regenerated (also for a type-only description) |
 | urpc-runtime | `{fe}/lib/urpc/client.ts` | scaffold-once |
 | urpc-resource | `{fe}/udo/{R}.urpc.ts` | regenerated |
 | manifest | `{fe}/udo/index.ts` | regenerated from the directory contents |
 | urpc-manifest | `{fe}/udo/urpc.ts` | regenerated from the directory contents |
+| model-types | `{fe}/udo/model-types.ts` (`frontend.modelTypes.path`) | regenerated from the directory contents |
 
 The TS module exports `fields` (metadata), `createSchema`, `updateSchema`
-(`createSchema.partial()`), `Create`, `Update`, `Shape`, `DayString`,
-`InstantString`, `endpoint` (`/api/{table-kebab}`), `queryKey` and `labelKey`.
+(`createSchema.partial()`), `Create`, `Update`, the read types, the read
+schemas, `DayString` and `InstantString` (re-exported from `wire-types.ts`),
+`endpoint` (`/api/{table-kebab}`), `queryKey` and `labelKey`. A row crosses the
+wire in two forms (docs/WIRE.md 5.2 and 5.3), and the read types give both:
+
+- `Shape`: the resource body without relations: `id`, every field that is not
+  `hidden` and not `inResource: false` in UDO order, every append that is not
+  `inResource: false`, every resource field, then `created_at` and
+  `updated_at` (`InstantString`).
+- `Related`: the row as another resource loads it, Eloquent's `toArray()`:
+  `id`, every field that is not `hidden` (`inResource: false` ones included),
+  the timestamps, `deleted_at` with `softDeletes`, then every append. No
+  resource fields.
+- `Relations`: one required key per relation (section 3.3), typed as the
+  target's `Related`: `T | null` for a `belongsTo` or `hasOne` (a filtered
+  parent loads as null), `T[]` for `hasMany` and `morphMany`,
+  `(T & { pivot: { {r}_id: number; {t}_id: number } })[]` for
+  `belongsToMany`. Targets are imported by path (`import type`), so a module
+  depends on its own UDO alone; `udo gen` warns when a target has no module
+  yet. A related object carries no relation keys of its own.
+- `Model = Shape & Partial<Relations>`: a body with whichever relations were
+  loaded. `Loaded<Model, 'tags'>` makes named relations present.
+- `readSchema` and `relatedSchema`: Zod checks of `Shape` and `Related`, not
+  strict (a key the type does not know passes).
+
+`wire-types.ts` holds `DayString`, `InstantString`, `Loaded` and
+`NullAsOptional` once for the directory. A module is a file named after its
+resource (`^[A-Z][A-Za-z0-9]*\.ts$`); `index.ts` lists full modules only, and
+the model-types file re-exports every module's `Model` as `{R}`, `Related` as
+`{R}Related` and `Relations` as `{R}Relations`, in UTF-16 order, types only.
 Under a closed write policy the write schemas and types are omitted. With a
 `routeKey` it also exports `routeKey`, the key is `readonly` in `Shape`, and
 `updateSchema` omits it (`createSchema.omit({ key: true }).partial()`); an
@@ -446,7 +586,20 @@ name a `base` layer it builds on (both built-in targets use the shared
   `enabled(ctx)` (false leaves it out of the plan);
 - `custom`: `emit(ctx, helpers)` plans its own actions, for create-once
   files, directory manifests and patches. `helpers.writeIfNeeded` keeps
-  `--dry-run` and `UNCHANGED` reporting consistent.
+  `--dry-run` and `UNCHANGED` reporting consistent; `helpers.read` and
+  `helpers.list` see a file or directory as the run leaves it (planned writes
+  included), which is how a directory manifest stays right under `--dry-run`
+  and `udo check`.
+
+Any artifact may also say:
+
+- `appliesTo`: `'resource'` (default), `'typeOnly'` or `'both'`, the
+  documents it runs for. A type-only description skips both backend stages;
+  `ts-module`, `wire-types` and the manifests are `'both'`.
+- `check`: whether `udo check` compares its output. Default true for
+  `regenerate`, false for `scaffold-once` and `custom`; a custom artifact whose
+  output is a function of the UDOs (a manifest, a routes block, a registry)
+  opts in. Create-once migrations and snapshots are history and stay out.
 
 `ctx` carries the UDO, the project config, the project root, the frontend
 directory, the run clock and the force/dry-run flags. The orchestrator owns
@@ -558,7 +711,22 @@ and writes nothing.
 | `udo validate <path>` | Parse and validate a UDO |
 | `udo gen <path>` | Generate every artifact (`--out`, `--dry-run`, `--force`, `--force-scaffold`, `--backend <name>`, `--target react\|autoform`, `--no-react-page`, `--frontend-root`) |
 | `udo gen-preview <path> -a <artifact>` | Render one artifact to stdout (`--out`, `--backend <name>`) |
-| `udo migrate <path>` | Emit the backend's schema-change migration from the snapshot diff (`--out`, `--dry-run`, `--backend <name>`) |
+| `udo migrate <path>` | Emit the backend's schema-change migration from the snapshot diff (`--out`, `--dry-run`, `--backend <name>`). Refuses a type-only description |
+| `udo check <paths...>` | Check every regenerated file is fresh; writes nothing (`--out`, `--frontend-root`, `--target`, `--backend <name>`, `--no-react-page`, `--frontend-only`) |
 
 `--backend` defaults to the project config's `backend` (section 5.3), else
 `laravel`.
+
+`udo check` takes UDO files or directories (top level only, skipping
+`.snapshots`, `config.json` and files no reader claims). It parses every file
+first, plans each exactly as `udo gen` would (dry, with a fixed clock), then
+the directory manifests once, and compares every artifact whose `check` is
+on (section 6.6) with the disk. A file that would be written, patched or
+deleted is stale and is printed with a unified diff; so is a module in the
+udo directory that no checked UDO describes, when a directory was given. A
+relation to a model no checked UDO describes, and a resource name that
+collides in the combined file (`{Other}Related`), are errors. Exit 0 when
+everything is fresh, 1 when anything is stale or unresolved, 2 on bad input
+(unreadable config, unparsable UDO, unknown backend or target).
+`--frontend-only` compares the frontend files alone. In CI:
+`udo check udo/ --frontend-root frontend`.

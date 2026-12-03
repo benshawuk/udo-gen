@@ -1,6 +1,6 @@
 # Model types: udo-gen as the single source of frontend model types
 
-Status: specced, needs rulings R-MT.1 to R-MT.6 (recommended defaults given).
+Status: chunk 1 built on the recommended defaults of R-MT.1 to R-MT.6; chunks 2 to 5 to come.
 Written against `main` at `3a8ce75`. Absorbs spec 10 (timestamps as
 `InstantString`).
 

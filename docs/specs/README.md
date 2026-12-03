@@ -26,8 +26,8 @@ the recommended default unless Ben has ruled otherwise.
 | 07 | Factories: nullable `date`/`time`, exclusive column groups | friction 5 (residual) | specced, needs rulings R7.1, R7.2 | [07-factory-and-exclusive-columns.md](07-factory-and-exclusive-columns.md) |
 | 08 | `udo gen <dir>` in foreign-key order | "went well" workaround | specced, needs ruling R8.1 | [08-batch-gen.md](08-batch-gen.md) |
 | 09 | Frontend defaults in `udo/config.json` | friction 6 (residual) | specced | [09-frontend-config-defaults.md](09-frontend-config-defaults.md) |
-| 10 | `created_at`/`updated_at` typed `InstantString` | friction 4 (residual) | specced; absorbed by model-types | [10-timestamp-shape-types.md](10-timestamp-shape-types.md) |
-| - | Model types: relations, related form, resource fields, type-only descriptions, `udo check` | (Ben) | specced, needs rulings R-MT.1 to R-MT.6 | [model-types.md](model-types.md) |
+| 10 | `created_at`/`updated_at` typed `InstantString` | friction 4 (residual) | absorbed by model-types; done in its chunk 1 | [10-timestamp-shape-types.md](10-timestamp-shape-types.md) |
+| - | Model types: relations, related form, resource fields, type-only descriptions, `udo check` | (Ben) | chunk 1 built (schema, authoring, TS generator, `udo check`, golden, contract helper) on the recommended defaults of R-MT.1 to R-MT.6; chunks 2 to 5 (per-backend resources and live contracts, acceptance) to come | [model-types.md](model-types.md) |
 
 ## Already fixed (no spec)
 

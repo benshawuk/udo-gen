@@ -136,6 +136,7 @@ property it writes is in the right-hand column.
 | Go | PUDO | Document |
 | --- | --- | --- |
 | `r.Name("Widget")` | `$resource` | `resource` (defaults to the file name) |
+| `r.TypeOnly()` | `$typeOnly = true` | `typeOnly: true` (a type-only description: frontend types only) |
 | `r.Table("products")` | `$table` | `table` |
 | `r.Timestamps(false)` | `$timestamps = false` | `timestamps: false` |
 | `r.SoftDeletes()` | `$softDeletes = true` | `softDeletes: true` |
@@ -151,6 +152,9 @@ property it writes is in the right-hand column.
 | `r.Nav().Section("Content").Icon("newspaper").Order(20)` | `$nav` | `nav` |
 | `r.Append("has_password", gudo.TypeBoolean)` | `$appends` | `appends.has_password: {type}` |
 | `r.Append("display_name", gudo.TypeString).Nullable()` | `$appends` array form | `appends.display_name: {type, nullable: true}` |
+| `r.Append("tier", gudo.TypeString).Values("a", "b").NotInResource()` | `$appends` array form | `appends.tier: {type, values, inResource: false}` |
+| `r.ResourceField("can_edit", gudo.TypeBoolean)` | `$resourceFields` | `resourceFields.can_edit: {type}` |
+| `r.ResourceField("plan", gudo.TypeString).Values("free", "team").Nullable()` | `$resourceFields` array form | `resourceFields.plan: {type, values, nullable: true}` |
 | `r.Fields()` | `fields(Blueprint $table)` | `fields`, `indexes` |
 | `r.Relations()` | `relationships(Relations $relations)` | `relationships` |
 | `r.Views()` | `views(Views $views)` | `views` |
@@ -189,6 +193,8 @@ Declaring a field twice is an error reported at the second declaration's line.
 | `.Label("key")` | `label` |
 | `.Hidden()` | `hidden` |
 | `.Cast("encrypted")` | `cast` |
+| `.BelongsTo("reviewer")`, `.NoBelongsTo()` (foreignId only) | `belongsTo: "reviewer"`, `belongsTo: false` |
+| `.NotInResource()` | `inResource: false` |
 | `.RenamedFrom("old_name")` | `renamedFrom` |
 | `.BackendRules(r...)`, `.FrontendRules(r...)` | `validation.backend`, `validation.frontend` |
 | `.SkipBackendRules(r...)`, `.SkipFrontendRules(r...)` | `validation.skip.backend`, `validation.skip.frontend` |
@@ -198,8 +204,28 @@ Declaring a field twice is an error reported at the second declaration's line.
 
 `HasOne(name, model)`, `HasMany`, `BelongsToMany`, `MorphMany`, `MorphTo`,
 each returning a `*gudo.Relation` with `.ForeignKey(col)`, `.LocalKey(col)`,
-`.Pivot(table)` and `.MorphName(name)`. There is no `BelongsTo`: it is
-inferred from `ForeignID(...).References(...)`.
+`.Pivot(table)`, `.MorphName(name)` and, for a `MorphTo`, `.Models(names...)`
+(every possible parent, for the frontend type). There is no `BelongsTo`: it
+is inferred from `ForeignID(...).References(...)`, and named with
+`.BelongsTo(name)` on the field.
+
+### Values (`gudo.Value`)
+
+A resource field's type is a `gudo.Value`: any `gudo.Type` except
+`TypeForeignID`, `gudo.ListOf(v)` (a list of `v`), or
+`gudo.ObjectOf(func(o *gudo.ValueFields) { ... })`, whose `o.Field(name, v)`
+declares each key in the order it is sent and returns a builder with
+`.Nullable()` and `.Values(...)`:
+
+```go
+r.ResourceField("watchers", gudo.ListOf(gudo.ObjectOf(func(o *gudo.ValueFields) {
+	o.Field("id", gudo.TypeInteger)
+	o.Field("since_on", gudo.TypeDate).Nullable()
+})))
+```
+
+`.Values` on a list or an object, a foreign id as a value, and an object with
+no fields are errors reported at the line that made them.
 
 ### Views (`v := r.Views()`)
 

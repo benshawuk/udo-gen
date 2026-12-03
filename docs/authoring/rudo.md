@@ -123,6 +123,7 @@ keys than the equivalent PUDO one. Key order follows PUDO's.
 | --- | --- |
 | `Resource::new()` | `udoVersion: 1`, `resource` from the file name |
 | `.resource("Name")` | `resource` |
+| `.type_only()` | `typeOnly: true` (a type-only description: frontend types only) |
 | `.table("products")` | `table` |
 | `.timestamps(false)` | `timestamps: false` |
 | `.soft_deletes()` | `softDeletes: true` |
@@ -138,6 +139,11 @@ keys than the equivalent PUDO one. Key order follows PUDO's.
 | `.nav(Nav::new().section(..).icon(..).order(..))` | `nav` |
 | `.append("is_ready", Type::Boolean)` | `appends.is_ready: {type}` |
 | `.append_nullable("display_name", Type::String)` | `appends.display_name: {type, nullable: true}` |
+| `.append_values("tier", Type::String, ["a", "b"])` | `appends.tier: {type, values}` |
+| `.append_not_in_resource("score", Type::Integer)` | `appends.score: {type, inResource: false}` |
+| `.append_with("tier", Append::new(Type::String).values(["a"]).nullable().not_in_resource())` | any mix of the append facets |
+| `.resource_field("can_edit", Type::Boolean)` | `resourceFields.can_edit: {type}` |
+| `.resource_field("roles", Value::list(Type::String))` | `resourceFields.roles: {type: "list", of}` |
 | `.fields(\|t\| { ... })` | `fields`, `indexes` |
 | `.relationships(\|r\| { ... })` | `relationships` |
 | `.views(\|v\| { ... })` | `views` |
@@ -179,6 +185,8 @@ Also:
 | `.display_field("name")` | `displayField` |
 | `.label("key")` | `label` |
 | `.cast("encrypted")` | `cast` |
+| `.belongs_to("reviewer")`, `.no_belongs_to()` (foreign id only) | `belongsTo: "reviewer"`, `belongsTo: false` |
+| `.not_in_resource()` | `inResource: false` |
 | `.renamed_from("old_name")` | `renamedFrom` |
 | `.backend_rules([..])` `.frontend_rules([..])` | `validation.backend`, `validation.frontend` |
 | `.skip_backend([..])` `.skip_frontend([..])` | `validation.skip.backend`, `validation.skip.frontend` |
@@ -191,8 +199,21 @@ slices.
 
 `r.has_one(name, Model)`, `r.has_many`, `r.belongs_to_many`, `r.morph_many`,
 `r.morph_to`, each returning `&mut Relation` with `.foreign_key(..)`,
-`.local_key(..)`, `.pivot(..)`, `.morph_name(..)`. There is no `belongs_to`:
-it is inferred from `foreign_id(..).references(..)`.
+`.local_key(..)`, `.pivot(..)`, `.morph_name(..)` and, for a `morph_to`,
+`.models([..])` (every possible parent, for the frontend type). There is no
+`belongs_to` relation method: it is inferred from
+`foreign_id(..).references(..)`, and named with `.belongs_to(..)` on the field.
+
+### `Value` (resource field types)
+
+A resource field takes anything `Into<Value>`: a `Type` (any but
+`ForeignId`), `Value::list(v)`, `Value::object(|o| { o.field("id",
+Type::Integer); })` (keys in the order sent), or `Value::enumeration(["free",
+"team"])` (strings give a `string`, whole numbers an `integer`, others a
+`float`). Chain `.nullable()` on any of them, and `.values([..])` on a scalar
+(`Value::from(Type::Integer).values([1, 2])`). `rudo::Scalar` is the field
+`default` value type, which was called `Value` before resource fields took
+the name.
 
 ### `Views` (`v` in `.views`)
 

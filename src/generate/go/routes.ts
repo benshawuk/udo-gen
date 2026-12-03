@@ -52,13 +52,17 @@ export interface Middleware {
 
 /**
  * A `routes.middleware` entry as Laravel Go middleware. Laravel's `auth`
- * guards (`auth`, `auth:sanctum`, `auth:api`, ...) become auth.Authenticate,
- * which answers 401 on API routes; an entry written as a Go expression (it
- * holds `{` or `(`) is used verbatim, its package imported when it is one of
- * the framework's.
+ * guards (`auth`, `auth:sanctum`, `auth:api`, ...) become auth.Via with the
+ * request guard in udogen/hooks (hooks.User): Laravel Go has no session on
+ * API routes and no built-in token guard, so the app says how an API client
+ * signs in, and a request it can't sign in answers 401. An entry written as
+ * a Go expression (it holds `{` or `(`) is used verbatim, its package
+ * imported when it is one of the framework's.
  */
-export function goMiddleware(entry: string): Middleware {
-  if (entry === 'auth' || entry.startsWith('auth:')) return { expr: 'auth.Authenticate{}', imports: ['go.laravel.com/auth'] };
+export function goMiddleware(entry: string, module = 'app'): Middleware {
+  if (entry === 'auth' || entry.startsWith('auth:')) {
+    return { expr: 'auth.Via(hooks.User)', imports: ['go.laravel.com/auth', `${module}/udogen/hooks`] };
+  }
   if (/[{(]/.test(entry)) {
     const pkg = /^([a-z]\w*)\./.exec(entry)?.[1];
     const framework = ['auth', 'middleware', 'rate', 'session', 'cookie'];
@@ -251,7 +255,7 @@ export function patchRoutes(existing: string, doc: UdoDocument, config: ProjectC
   }
 
   const declared = config?.routes?.middleware;
-  const middleware = declared === undefined ? null : declared.map(goMiddleware);
+  const middleware = declared === undefined ? null : declared.map((m) => goMiddleware(m, module));
   const entries = block ? parseEntries(block.text) : [];
   const entry: Entry = { resource: doc.resource, lines: resourceCall(doc, router, alias, '').map((l) => l.trim()) };
   const at = entries.findIndex((e) => e.resource === doc.resource);

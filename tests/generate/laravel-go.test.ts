@@ -876,6 +876,31 @@ describe('laravel-go backend: model types (docs/specs/model-types.md 8.2)', () =
     expect(fields).toMatch(/import \(\n\t"errors"\n\t"time"\n\n\t"go.laravel.com\/date"\n\t"go.laravel.com\/web"\n\n\t"app\/models"\n\)/);
   });
 
+  it('refuses two object values that derive one struct name with different fields, and shares one shape', async () => {
+    const clash: UdoDocument = {
+      udoVersion: 1,
+      resource: 'Widget',
+      fields: { name: { type: 'string' } },
+      resourceFields: {
+        owner_address: { type: 'object', fields: { line1: { type: 'string' } } },
+        owner: { type: 'object', fields: { address: { type: 'object', fields: { city: { type: 'string' } } } } },
+      },
+    };
+    await expect(gen(clash, skeleton())).rejects.toThrow(
+      /The Go struct widgetOwnerAddress is needed by the Widget resource field owner_address and by the Widget resource field owner\.address, with different fields/,
+    );
+    const same: UdoDocument = {
+      ...clash,
+      resourceFields: {
+        owner_address: { type: 'object', fields: { city: { type: 'string' } } },
+        owner: { type: 'object', fields: { address: { type: 'object', fields: { city: { type: 'string' } } } } },
+      },
+    };
+    const root = skeleton();
+    await gen(same, root);
+    expect(read(root, 'handlers/widgets/resource_udo.go').match(/type widgetOwnerAddress struct/g)).toHaveLength(1);
+  });
+
   it('prints the hook to add when the UDO gains a resource field, and names one no longer called', async () => {
     const root = skeleton();
     const doc: UdoDocument = { udoVersion: 1, resource: 'Widget', fields: { name: { type: 'string' } }, resourceFields: { can_edit: { type: 'boolean' } } };

@@ -248,10 +248,15 @@ export const laravelRustAdapter: Adapter = {
       mode: 'scaffold-once',
       path: (ctx) => join(ctx.root, 'src/http/handlers', `${r(ctx).module}_fields.rs`),
       render: (ctx) => renderFields(ctx.doc, ctx.config),
-      optOut: (ctx) => (Object.keys(ctx.doc.resourceFields ?? {}).length === 0 ? 'no resourceFields in UDO' : null),
+      optOut: (ctx) =>
+        (ctx.doc.transformer ?? 'auto') === 'custom'
+          ? 'transformer: "custom" in UDO (the hand-written resource sends the resource fields)'
+          : Object.keys(ctx.doc.resourceFields ?? {}).length === 0
+            ? 'no resourceFields in UDO'
+            : null,
       warning(ctx) {
         const path = join(ctx.root, 'src/http/handlers', `${r(ctx).module}_fields.rs`);
-        if (Object.keys(ctx.doc.resourceFields ?? {}).length === 0 || !existsSync(path)) return undefined;
+        if (r(ctx).resourceFields.length === 0 || !existsSync(path)) return undefined;
         const missing = missingFieldHooks(ctx.doc, readFileSync(path, 'utf8'), ctx.config);
         if (missing.length === 0) return undefined;
         return (

@@ -1022,6 +1022,17 @@ describe('laravel-rust: model types (resource fields, inResource, related form, 
     expect(handlers).not.toMatch(/resource\((row|&record)\)/);
   });
 
+  it('scaffolds no hook under transformer: "custom", where the hand-written resource sends the fields', async () => {
+    const root = freshProject();
+    const actions = await gen({ ...mt('Project'), transformer: 'custom' }, root);
+    expect(actions.find((a) => a.artifact === 'rust-fields')?.kind).toBe('SKIP-OPTED-OUT');
+    expect(existsSync(join(root, 'src/http/handlers/projects_fields.rs'))).toBe(false);
+    expect(readFileSync(join(root, 'src/http/handlers/mod.rs'), 'utf8')).not.toContain('projects_fields');
+    const custom = renderHandlersExtension({ ...mt('Project'), transformer: 'custom' });
+    expect(custom).not.toContain('field_can_edit');
+    expect(custom).not.toMatch(/async fn resource\b/);
+  });
+
   it('scaffolds a hook per resource field that answers not_written, and lists the ones a file lacks', () => {
     const fields = renderFields(mt('Project'));
     expectTidy(fields);
@@ -1030,7 +1041,6 @@ describe('laravel-rust: model types (resource fields, inResource, related form, 
     expect(fields).toContain('use crate::http::handlers::generated::projects_resource::ProjectWatchers;');
     // Date is in a signature; nothing only a struct uses is imported.
     expect(fields).toContain('use laravel::time::civil::Date;');
-    expect(renderFields({ ...mt('Project'), transformer: 'custom' })).toContain('use crate::http::handlers::projects::ProjectWatchers;');
     expect(missingFieldHooks(mt('Project'), fields)).toEqual([]);
     const without = fields.replace(/pub async fn field_watchers[\s\S]*$/, '');
     expect(missingFieldHooks(mt('Project'), without)).toEqual([

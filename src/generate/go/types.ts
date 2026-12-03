@@ -342,17 +342,23 @@ export function goValue(value: UdoValue, name: string, of: string, structs: GoVa
   if (value.type === 'object') {
     const struct: GoValueStruct = { name, of, fields: [], pointer: false };
     const existing = structs.find((s) => s.name === name);
-    const target = existing ?? struct;
     if (!existing) structs.push(struct);
     const imports: string[] = [];
-    if (!existing) {
-      for (const [key, inner] of Object.entries((value as UdoObjectValue).fields)) {
-        const go = goName(key);
-        const t = goValue(inner, `${name}${go}`, `${of}.${key}`, structs);
-        imports.push(...t.imports);
-        struct.fields.push({ key, go, type: t.type, encode: t.encode(`v.${go}`) });
-      }
+    for (const [key, inner] of Object.entries((value as UdoObjectValue).fields)) {
+      const go = goName(key);
+      const t = goValue(inner, `${name}${go}`, `${of}.${key}`, structs);
+      imports.push(...t.imports);
+      struct.fields.push({ key, go, type: t.type, encode: t.encode(`v.${go}`) });
     }
+    // Two object values can derive one struct name (`owner_address` and
+    // `owner.address`). Reusing the first struct for a different shape would
+    // send the wrong keys, so that is an error; the same shape is shared.
+    if (existing && JSON.stringify(existing.fields) !== JSON.stringify(struct.fields)) {
+      throw new Error(
+        `The Go struct ${name} is needed by ${existing.of} and by ${of}, with different fields; rename one of them.`,
+      );
+    }
+    const target = existing ?? struct;
     if (nullable) {
       target.pointer = true;
       return { type: `*${name}`, func: `(*${name}).udoJSONOrNull`, encode: (e) => `${e}.udoJSONOrNull()`, imports };

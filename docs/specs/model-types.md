@@ -355,7 +355,9 @@ summarise other rows (`open_count`). It is declared with its type; the
 generated resource calls a hook for its value (section 8).
 
 A resource with `transformer: "custom"` may declare resource fields too. They
-then only describe what the hand-written resource must send.
+then only describe what the hand-written resource must send: no backend
+scaffolds or calls a hook for them (no PHP base method, Go `fields.go` or
+Rust `{table}_fields.rs`).
 
 ### 5.5 `inResource: false`
 

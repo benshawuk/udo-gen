@@ -23,7 +23,7 @@ which re-export the generated items and add to them. The two never share a file.
 | `rust-migration` | `database/migrations/{stamp}_create_{table}_table.rs` | create-once (`--force` re-emits in place), plus `udo/.snapshots/{R}.snapshot.json` |
 | `rust-input` | `src/http/handlers/generated/{table}_input.rs` | regenerate (`request: "custom"` opts out) |
 | `rust-resource` | `src/http/handlers/generated/{table}_resource.rs` | regenerate (`transformer: "custom"` opts out) |
-| `rust-fields` | `src/http/handlers/{table}_fields.rs` | scaffold-once, only when the UDO declares `resourceFields` |
+| `rust-fields` | `src/http/handlers/{table}_fields.rs` | scaffold-once, only when the UDO declares `resourceFields` (`transformer: "custom"` opts out) |
 | `rust-handlers-base` | `src/http/handlers/generated/{table}.rs` | regenerate (`controller: "custom"` opts out) |
 | `rust-handlers` | `src/http/handlers/{table}.rs` | scaffold-once (`controller: "custom"` opts out) |
 | `rust-modules` | `src/lib.rs`, `src/udo/mod.rs`, `src/models/mod.rs`, `src/http/handlers/mod.rs` | idempotent patch |

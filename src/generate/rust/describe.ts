@@ -533,9 +533,13 @@ export function describe(doc: UdoDocument, config?: ProjectConfig): RustResource
     };
   });
 
-  const resourceFields = Object.entries(doc.resourceFields ?? {}).map(([name, value]) =>
-    describeResourceField(doc.resource, name, value),
-  );
+  // A custom transformer is written by hand: the declared resource fields then only describe
+  // what it must send (docs/specs/model-types.md 5.4), so no hook is scaffolded or called, as on
+  // the other backends.
+  const resourceFields =
+    (doc.transformer ?? 'auto') === 'custom'
+      ? []
+      : Object.entries(doc.resourceFields ?? {}).map(([name, value]) => describeResourceField(doc.resource, name, value));
 
   const controller = doc.controller ?? 'auto';
   const options: Exclude<UdoDocument['controller'], string | undefined> | Record<string, never> =

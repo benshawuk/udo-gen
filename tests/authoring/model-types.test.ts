@@ -4,6 +4,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseUdoFile, validateDocument } from '../../src/parse.js';
+import { documentWarnings } from '../../src/authoring/result.js';
 import type { UdoDocument } from '../../src/types.js';
 
 /**
@@ -367,5 +368,41 @@ describe('model types: schema and semantic checks', () => {
         `/resource: '${name}' would share a file with a generated manifest in the udo directory; choose another name`,
       ]);
     }
+  });
+
+  it('rejects a resource named after a shared export of the combined model-types file', () => {
+    for (const name of ['Loaded', 'DayString', 'InstantString', 'NullAsOptional']) {
+      expect(errorsOf({ ...base(), resource: name })).toEqual([
+        `/resource: '${name}' is a shared export of the combined model-types file; choose another name`,
+      ]);
+    }
+  });
+
+  it('rejects a relation name that would override an Eloquent Model method, in any case', () => {
+    expect(errorsOf(base({ relationships: { query: { type: 'hasMany', model: 'Thing' } } }))).toEqual([
+      "/relationships/query: the relation name 'query' would override Eloquent's own Model::query(); choose another name",
+    ]);
+    expect(errorsOf(base({ relationships: { get_key: { type: 'hasOne', model: 'Thing' } } }))).toEqual([
+      "/relationships/get_key: the relation name 'getKey' would override Eloquent's own Model::getKey(); choose another name",
+    ]);
+    expect(errorsOf(base({}, { made_by: { type: 'foreignId', belongsTo: 'refresh' } }))).toEqual([
+      "/fields/made_by/belongsTo: the relation name 'refresh' would override Eloquent's own Model::refresh(); choose another name",
+    ]);
+    for (const name of ['delete', 'save', 'fresh', 'update', 'push', 'touch', 'load']) {
+      expect(errorsOf(base({ relationships: { [name]: { type: 'hasMany', model: 'Thing' } } }))).toHaveLength(1);
+    }
+    expect(errorsOf(base({ relationships: { queries: { type: 'hasMany', model: 'Thing' } } }))).toEqual([]);
+  });
+
+  it('requires a hashed field to be hidden, and warns about a visible encrypted one', () => {
+    expect(errorsOf(base({}, { pin: { type: 'string', cast: 'hashed' } }))).toEqual([
+      '/fields/pin: a hashed field must be hidden: true, or its hash is sent by the resource and in every related object (inResource: false only drops it from the resource)',
+    ]);
+    expect(errorsOf(base({}, { pin: { type: 'string', cast: 'hashed', inResource: false } }))).toHaveLength(1);
+    expect(errorsOf(base({}, { pin: { type: 'string', cast: 'hashed', hidden: true } }))).toEqual([]);
+    expect(errorsOf(base({}, { note: { type: 'text', cast: 'encrypted' } }))).toEqual([]);
+    expect(documentWarnings(base({}, { note: { type: 'text', cast: 'encrypted' }, data: { type: 'json', cast: 'encrypted:array', hidden: true } }))).toEqual([
+      '/fields/note: an encrypted field that is not hidden is sent decrypted by the resource and in every related object; mark it hidden: true unless clients must read it (inResource: false only drops it from the resource, not from related objects)',
+    ]);
   });
 });

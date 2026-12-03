@@ -345,8 +345,10 @@ function describeColumn(resource: string, name: string, field: UdoField, serverM
     cast,
     enumType,
     invalid,
-    // The framework refuses to serialise a hash or a ciphertext, so the model never writes them;
-    // the resource still reads a visible encrypted column back decrypted, as Laravel does.
+    // The framework's own serde skips a hash or a ciphertext, but the generated resource and
+    // related form (render.ts) write every column that is not hidden, as Laravel's toArray()
+    // does: a visible encrypted column goes out decrypted, a hashed one as the hash. Validation
+    // therefore requires hashed fields to be hidden and warns about visible encrypted ones.
     hidden: field.hidden === true,
     inResource: field.hidden !== true && field.inResource !== false,
     serverManaged: serverManaged.has(name),

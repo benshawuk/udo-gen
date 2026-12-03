@@ -136,6 +136,9 @@ export function routeKeyProblems(doc: UdoDocument): string[] {
       if (field.unique !== true) problems.push(`/routeKey: '${key}' must be unique: true`);
       if (field.nullable === true) problems.push(`/routeKey: '${key}' must not be nullable`);
       if (field.hidden === true) problems.push(`/routeKey: '${key}' must not be hidden: clients address rows by it`);
+      if (field.inResource === false) {
+        problems.push(`/routeKey: '${key}' must be sent by the resource (not inResource: false): clients address rows by it`);
+      }
       if (field.format === 'reference') {
         const reach = Math.max(REFERENCE_MIN_MAX, (doc.reference?.prefix?.length ?? 0) + 12);
         if (field.max !== undefined && field.max < reach) {
@@ -185,9 +188,60 @@ function typeOnlyProblems(document: unknown): string[] {
 
 /**
  * Resource names that would share a file with a manifest in the udo
- * directory on a case-insensitive disk (`Index.ts` and `index.ts`).
+ * directory on a case-insensitive disk (`Index.ts` and `index.ts`), or
+ * collide with a shared export of the combined model-types file
+ * (`Loaded`, `DayString`, `InstantString`, `NullAsOptional`).
  */
-export const RESERVED_RESOURCE_NAMES = ['Index', 'Urpc', 'WireTypes', 'ModelTypes'] as const;
+export const RESERVED_RESOURCE_NAMES = [
+  'Index',
+  'Urpc',
+  'WireTypes',
+  'ModelTypes',
+  'Loaded',
+  'DayString',
+  'InstantString',
+  'NullAsOptional',
+] as const;
+
+/** Names a manifest owns in the udo directory, as opposed to a resource's own module. */
+const MANIFEST_NAMES = new Set(['Index', 'Urpc', 'WireTypes', 'ModelTypes']);
+
+/**
+ * Public methods (and a few properties) of `Illuminate\Database\Eloquent\Model`
+ * that a relation method of the same name would override in the generated
+ * model base. PHP method names are case-insensitive, so these are compared
+ * in lower case.
+ */
+export const RESERVED_RELATION_NAMES = [
+  'append', 'attributes', 'attributesToArray', 'casts', 'connection', 'create', 'decrement', 'delete',
+  'deleteQuietly', 'destroy', 'exists', 'fill', 'forceDelete', 'forceFill', 'fresh', 'getAttribute',
+  'getAttributes', 'getChanges', 'getDirty', 'getKey', 'getKeyName', 'getOriginal', 'getRelation',
+  'getRelations', 'getRouteKey', 'getRouteKeyName', 'getTable', 'increment', 'is', 'isClean', 'isDirty',
+  'isNot', 'jsonSerialize', 'load', 'loadCount', 'loadMissing', 'loadMorph', 'makeHidden', 'makeVisible',
+  'newInstance', 'newQuery', 'only', 'pivot', 'push', 'query', 'refresh', 'relations', 'relationLoaded',
+  'replicate', 'resolveRouteBinding', 'restore', 'save', 'saveQuietly', 'setAttribute', 'setRelation',
+  'table', 'toArray', 'toJson', 'touch', 'trashed', 'unsetRelation', 'update', 'updateQuietly',
+  'wasChanged', 'with', 'without',
+] as const;
+
+const RESERVED_RELATIONS = new Set(RESERVED_RELATION_NAMES.map((n) => n.toLowerCase()));
+
+/**
+ * Advice the schema does not enforce: an `encrypted` cast on a field that is
+ * not `hidden` is sent decrypted in the resource and in every related form.
+ * Printed by `udo gen` and `udo validate`; it does not stop generation.
+ */
+export function documentWarnings(doc: UdoDocument): string[] {
+  const warnings: string[] = [];
+  for (const [name, field] of Object.entries(doc.fields)) {
+    if (field.cast !== undefined && field.cast.startsWith('encrypted') && field.hidden !== true) {
+      warnings.push(
+        `/fields/${name}: an ${field.cast} field that is not hidden is sent decrypted by the resource and in every related object; mark it hidden: true unless clients must read it (inResource: false only drops it from the resource, not from related objects)`,
+      );
+    }
+  }
+  return warnings;
+}
 
 /**
  * What the schema cannot say about the model-type facets: `belongsTo` only on
@@ -200,10 +254,17 @@ export function modelTypeProblems(doc: UdoDocument): string[] {
   const problems: string[] = [];
   if ((RESERVED_RESOURCE_NAMES as readonly string[]).includes(doc.resource)) {
     problems.push(
-      `/resource: '${doc.resource}' would share a file with a generated manifest in the udo directory; choose another name`,
+      MANIFEST_NAMES.has(doc.resource)
+        ? `/resource: '${doc.resource}' would share a file with a generated manifest in the udo directory; choose another name`
+        : `/resource: '${doc.resource}' is a shared export of the combined model-types file; choose another name`,
     );
   }
   for (const [name, field] of Object.entries(doc.fields)) {
+    if (field.cast === 'hashed' && field.hidden !== true) {
+      problems.push(
+        `/fields/${name}: a hashed field must be hidden: true, or its hash is sent by the resource and in every related object (inResource: false only drops it from the resource)`,
+      );
+    }
     if (field.belongsTo !== undefined && field.type !== 'foreignId') {
       problems.push(`/fields/${name}/belongsTo: only a foreignId implies a belongsTo relation`);
     }
@@ -211,6 +272,16 @@ export function modelTypeProblems(doc: UdoDocument): string[] {
   for (const [name, rel] of Object.entries(doc.relationships ?? {})) {
     if (rel.models !== undefined && rel.type !== 'morphTo') {
       problems.push(`/relationships/${name}/models: only a morphTo can list its possible parents`);
+    }
+  }
+  for (const rel of modelRelations(doc)) {
+    if (RESERVED_RELATIONS.has(rel.key.toLowerCase())) {
+      const where = rel.kind === 'belongsTo' && doc.fields[rel.declaredAs]
+        ? `/fields/${rel.declaredAs}/belongsTo`
+        : `/relationships/${rel.declaredAs}`;
+      problems.push(
+        `${where}: the relation name '${rel.key}' would override Eloquent's own Model::${rel.key}(); choose another name`,
+      );
     }
   }
 

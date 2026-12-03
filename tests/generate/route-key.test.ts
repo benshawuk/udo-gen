@@ -66,6 +66,15 @@ describe('routeKey validation', () => {
     ]);
   });
 
+  it('rejects a key the resource does not send, whether hidden or inResource: false', () => {
+    expect(problems({ ...base, routeKey: 'a', fields: { a: { type: 'string', unique: true, required: true, inResource: false } } })).toEqual([
+      "/routeKey: 'a' must be sent by the resource (not inResource: false): clients address rows by it",
+    ]);
+    expect(problems({ ...base, routeKey: 'a', fields: { a: { type: 'string', unique: true, required: true, hidden: true } } })).toEqual([
+      "/routeKey: 'a' must not be hidden: clients address rows by it",
+    ]);
+  });
+
   it('needs a client-chosen key to be required, and an issued key to have room for the reference', () => {
     expect(problems({ ...base, routeKey: 'a', fields: { a: { type: 'string', unique: true } } })).toEqual([
       "/routeKey: 'a' is chosen by the client, so it must be required: true",

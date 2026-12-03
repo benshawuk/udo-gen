@@ -3,6 +3,7 @@ import { Command } from 'commander';
 import kleur from 'kleur';
 import { gudoSetupHint } from './generate/go/names.js';
 import { parseUdoFile } from './parse.js';
+import { documentWarnings } from './authoring/result.js';
 import { loadProjectConfig, type ProjectConfig } from './config.js';
 import { defaultTable } from './utils/naming.js';
 import { planAndGenerate, planMigration, type PlannedAction } from './generate/index.js';
@@ -55,6 +56,7 @@ program
       const fieldCount = Object.keys(result.document.fields).length;
       const relCount = Object.keys(result.document.relationships ?? {}).length;
       console.log(`  ${kleur.dim(`${fieldCount} field(s), ${relCount} relationship(s)`)}`);
+      for (const warning of documentWarnings(result.document)) console.log(`${kleur.yellow('!')} ${warning}`);
       process.exit(0);
     }
 
@@ -209,6 +211,7 @@ program
     for (const action of plan) {
       if (action.warning) console.log(`${kleur.yellow('!')} ${action.warning}`);
     }
+    for (const warning of documentWarnings(result.document)) console.log(`${kleur.yellow('!')} ${warning}`);
     if (backend.name === 'laravel-go') {
       const hint = gudoSetupHint(options.out, path);
       if (hint) console.log(`${kleur.yellow('!')} ${hint}`);

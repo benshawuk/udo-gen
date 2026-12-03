@@ -586,8 +586,6 @@ describe('laravel-rust review: casts (hashed, encrypted)', () => {
     expect(resource).not.toMatch(/"password"|"pin"|"api_token"/);
     expect(resource).toContain('json!(record.note.as_deref())');
     expect(resource).toContain('wire::optional_decrypted_json(&record.preferences)');
-    const visible: UdoDocument = { udoVersion: 1, resource: 'Key', fields: { secret: { type: 'string', required: true, cast: 'hashed' } } };
-    expect(renderResource(visible)).toContain('json!(record.secret.as_str())');
   });
 
   it('stores encrypted values in text columns', () => {

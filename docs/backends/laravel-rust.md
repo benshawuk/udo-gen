@@ -23,6 +23,7 @@ which re-export the generated items and add to them. The two never share a file.
 | `rust-migration` | `database/migrations/{stamp}_create_{table}_table.rs` | create-once (`--force` re-emits in place), plus `udo/.snapshots/{R}.snapshot.json` |
 | `rust-input` | `src/http/handlers/generated/{table}_input.rs` | regenerate (`request: "custom"` opts out) |
 | `rust-resource` | `src/http/handlers/generated/{table}_resource.rs` | regenerate (`transformer: "custom"` opts out) |
+| `rust-fields` | `src/http/handlers/{table}_fields.rs` | scaffold-once, only when the UDO declares `resourceFields` |
 | `rust-handlers-base` | `src/http/handlers/generated/{table}.rs` | regenerate (`controller: "custom"` opts out) |
 | `rust-handlers` | `src/http/handlers/{table}.rs` | scaffold-once (`controller: "custom"` opts out) |
 | `rust-modules` | `src/lib.rs`, `src/udo/mod.rs`, `src/models/mod.rs`, `src/http/handlers/mod.rs` | idempotent patch |
@@ -32,6 +33,14 @@ which re-export the generated items and add to them. The two never share a file.
 | `rust-migration-alter` | `database/migrations/{stamp}_{change}.rs` | written by `udo migrate` |
 
 The frontend files are the shared TS layer's, exactly as with the PHP backend.
+
+A type-only description (`typeOnly: true`, docs/specs/model-types.md) writes no Rust at all: no
+model, migration, resource, handlers or routes, and no module lines. Its model is the app's own
+(the skeleton's auth `User`, say). A generated relation that targets it needs two things from
+that hand-written model: `impl TenantScope for {Model} {}` (the scaffolded hooks already have it
+for the skeleton's `User`), and, for the related form the types promise, a
+`#[serde(into = "crate::udo::runtime::RelatedForm")]` with its own `From<{Model}> for RelatedForm`
+(below). Without the second, a loaded relation is the model's derived `Serialize`.
 
 Before it writes anything, the first artifact (`rust-preflight`) checks what would stop the run
 part-way and fails with a message instead: an unsupported `cast`, a tenant key or `ownedBy`
@@ -59,6 +68,13 @@ file stays (the developer's handler module may still re-export it) and the warni
   that validates the request must call `crate::udo::runtime::validate(&request, Some(tenant))`,
   not `request.validate()`: only `validate` hands the tenant to the tenant-scoped parent rules
   (which otherwise refuse with a 500, below) and lists the errors in UDO order.
+- **Resource fields.** A UDO with `resourceFields` gets `src/http/handlers/{table}_fields.rs`,
+  written once, with one `pub async fn field_{name}(record: &{R}, request: &Request) ->
+  laravel::Result<{type}>` per field, each answering a 500 through `wire::not_written` until you
+  return the value. The generated resource calls each by name and binds the result to its type,
+  so a hook of the wrong type, or a field added to the UDO later without its hook, is a compile
+  error; `udo gen` also warns with the signature of every hook the file lacks. The module is
+  declared in `src/http/handlers/mod.rs` by `rust-modules`.
 - **Factory states.** Add an `impl {R}Factory { pub fn ... }` block in the model's own file.
 - **Inputs and resource.** With `request: "custom"` or `transformer: "custom"` the generated
   handlers import `Store{R}`/`Update{R}` or `resource` from `src/http/handlers/{table}.rs`
@@ -125,7 +141,8 @@ you derive `Authenticatable` elsewhere. The scaffolded `src/udo/hooks.rs` implem
 Any other cast, a hashed or encrypted field that is `unique`, indexed, has a `default` or
 `values`, and a cast on the wrong type, is a generation error. The framework never serialises a
 `PasswordHash` or an `Encrypted` (the model field is `#[serde(skip)]`), so such a column is absent
-from a related object even when it is visible on the resource itself. Encryption uses `APP_KEY`
+from the model's derived `Serialize`; the related form (below) writes a visible one as the
+resource does, the hash or the decrypted value. Encryption uses `APP_KEY`
 (and `APP_PREVIOUS_KEYS` to read), hashing the configured bcrypt rounds (`BCRYPT_ROUNDS`).
 
 Further rules, in Laravel's order (WIRE section 8.1): `format` (`email`, `url`, `uuid`, `ip`,
@@ -151,15 +168,35 @@ managed columns (the tenant key, `ownedBy`) are not fields at all, so the framew
 with every other unknown key. The framework's `TrimStrings` and `ConvertEmptyStringsToNull` run
 on JSON bodies too.
 
-The resource (`resource(&R) -> Map`) writes `id`, the non-hidden fields in UDO order, the appends
-(calling the accessor), `created_at`/`updated_at`, then each relation whose `try_loaded()` is
-`Some`, keyed by its camelCase name. `serde_json` keeps insertion order (the framework enables
-`preserve_order`). A related object is the related model's own `Serialize`: its columns minus
-hidden ones, with `serialize_with` helpers that print a `date` as a bare day and instants in the
-WIRE instant format, decimals at scale and JSON as PHP decodes it.
+The resource (`resource(&R) -> Map`) writes `id`, the fields in UDO order that are neither
+`hidden` nor `inResource: false`, the appends that are not `inResource: false` (calling the
+accessor), the resource fields, `created_at`/`updated_at`, then each relation whose
+`try_loaded()` is `Some`, keyed by its camelCase name. `serde_json` keeps insertion order (the
+framework enables `preserve_order`).
+
+With `resourceFields` the resource is
+`pub async fn resource(record: &{R}, request: &Request) -> laravel::Result<Map<String, Value>>`
+and the handlers await it per row. Each value comes from its hook (above) and is written through
+the runtime's `ToWire`: `bool`, `i64` (integers, numeric enums), `f64`, `String` (the string
+types, `uuid`, `time`, `decimal`, string enums), `Date` as a bare day, `Timestamp` in the WIRE
+instant format, `serde_json::Value` (`json`), `Vec<T>` and `Option<T>`. An `object` value is a
+struct the resource file declares, `{R}{Field}` (`ProjectWatchers`, nested objects append their
+own names), whose `ToWire` writes its keys in declared order. Without resource fields the
+resource keeps its synchronous `resource(&R) -> Map` signature.
+
+A related object (WIRE 5.3) is the related model's related form, Eloquent's `toArray()`: `id`,
+every column but the hidden ones (`inResource: false` ones included), the timestamps,
+`deleted_at` with soft deletes, then every append; never resource fields. The generated model
+carries `#[serde(into = "crate::udo::runtime::RelatedForm")]` and a generated
+`impl From<{R}> for RelatedForm` that writes those keys with the same encoders as the resource, so
+`json!(model)` and every loaded relation are the related form. A `belongsToMany` row also carries
+its `pivot` object, `{"{own}_id": parent id, "{target}_id": row id}` (`wire::with_pivot`).
 
 Relations: every `foreignId` ending in `_id` gives `#[belongs_to] {name}: BelongsTo<M>`
-(`BelongsTo<Option<M>>` when nullable; the framework insists on the match); `hasOne`, `hasMany` and `belongsToMany` map to
+(`BelongsTo<Option<M>>` when nullable; the framework insists on the match). A `belongsTo` facet
+renames the relation (`"belongsTo": "reviewer"` on `reviewed_by` gives
+`#[belongs_to(foreign_key = "reviewed_by")] reviewer`, keyed `reviewer` in the resource and named
+so in `eagerLoad`), and `belongsTo: false` declares none; `hasOne`, `hasMany` and `belongsToMany` map to
 `#[has_one]`, `#[has_many]` and `#[belongs_to_many(table = "pivot")]`. `morphTo` and `morphMany`
 are not generated (a UDO does not declare the morph columns or the parent models the framework
 needs); the model says so in its doc comment. A self `hasMany` whose default key column is
@@ -393,6 +430,10 @@ Live means the generated server, on both PostgreSQL and MariaDB. Unit means
 | WIRE-29 | Passed | Live: `route key: a numeric id answers 404`, `route key: update by numeric id answers 404`, `route key: another tenant's reference answers 404`, `route key: a soft-deleted reference answers 404`, `issued prefix: a numeric id answers 404` |
 | WIRE-30 | Passed | Live: `route key: store issues the next reference`, `issued prefix: store numbers across the table`, `route key: update ignores a sent reference` |
 | WIRE-31 | Passed | Live: 8 parallel stores for one tenant and 8 for the table-locked `Invoice`, on PostgreSQL and MariaDB, issue unique, consecutive numbers |
+| WIRE-32 | Passed | Live (model-types contract): `can_edit`, `next_review_on` and `watchers` (objects with bare `since_on` days) after the appends, before `created_at`, on show, index, store |
+| WIRE-33 | Passed | Live (model-types contract): `internal_note` absent from every `Project` body and present in the related projects of `GET /api/companies/acme` |
+| WIRE-34 | Passed | Live (model-types contract): related projects carry `display_name` and `deleted_at`, no resource fields; the strict related schemas reject an extra key |
+| WIRE-35 | Passed | Live (model-types contract): `reviewed_by` with `"belongsTo": "reviewer"` loads as `reviewer` (`null`) |
 | WIRE-27 | Passed | Live: the generated `Project.urpc.ts` and `lib/urpc/client.ts`, unchanged, run `list`, `listPage`, `listAll`, `get`, `create`, `update`, `remove`; every read body has a `DayString` `starts_on` and `InstantString` timestamps. The transport is set with `configureUrpc` to an absolute base URL that unwraps `data`, as an app wires it |
 
 ### Known differences from the PHP backend
@@ -407,8 +448,8 @@ Live means the generated server, on both PostgreSQL and MariaDB. Unit means
   (`string` and `in`).
 - UUIDs read back lower case (PostgreSQL and MariaDB store them natively); Laravel on MySQL keeps
   the case sent.
-- A related object carries no appends of the related model (Laravel's `toArray()` includes them),
-  and no `hashed` or `encrypted` column even when that column is not `hidden`.
+- Keys of a nested relation inside a related object are not written (the related form has no
+  relation keys); WIRE 11 leaves them outside the contract.
 - `binary` columns are not writable through the API; `morphTo` and `morphMany` relations are not
   generated.
 - 404 messages are `Not Found.` and never name a model.
@@ -456,3 +497,18 @@ the pristine `laravel-rust` skeleton, PostgreSQL on 127.0.0.1 for role `benshaw`
    a `foreignId` renamed and then dropped (foreign keys dropped first); `udo gen`, rebuilds,
    migrates both databases again and reads a row back;
 7. stops the servers, drops both databases and removes the work directory.
+
+The same run then checks the model types (docs/specs/model-types.md section 11,
+`tests/backends/rust/model-types-live.ts`): it generates `tests/fixtures/model-types/` (four UDOs
+and the type-only `User`) into a second copy of the skeleton, proves a second `udo gen` changes
+nothing and the generated code is `cargo fmt` clean, then writes what the app would: its own
+`User` (the skeleton's, plus `last_seen_at`, the `avatar_url` append and its `RelatedForm`), a
+`GET /api/me` endpoint, the `display_name` append, the resource field hooks and the
+`project_tag` pivot table. After `cargo build` and `cargo clippy --all-targets -- -D warnings`, on
+each database (`udo_rust_mt_<pid>`) it seeds two users, a company, two tags, a live project and a
+soft-deleted one, and captures the project's show (with `company`, `owner`, a `null` `reviewer`
+and `tags` with pivots), each index row, a store, the company's show (with `projects`) and the
+user endpoint, plus the related objects inside them. `checkBodies`
+(`tests/support/model-contract.ts`) holds each to the strict read schema and to the generated
+TypeScript type, with its negative controls; a body corrupted on purpose (a tag without its pivot,
+a resource field on a related user) must fail.

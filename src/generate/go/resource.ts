@@ -1,9 +1,9 @@
 import type { ProjectConfig } from '../../config.js';
 import type { PrimitiveType, UdoDocument, UdoField } from '../../types.js';
 import { ownedByColumn, serverManagedColumns, tenantColumn, tenantParentValidation } from '../../utils/doc.js';
-import { deriveBelongsTo, snakeToCamel, snakeToPascal, singularize } from '../../utils/naming.js';
-import { goName, goNameFromCamel, goSnake, handlerPackage, modelFile, routeParam, routePath, tableOf } from './names.js';
-import { goType, modelPointer, type GoType } from './types.js';
+import { deriveBelongsTo, pascalToSnake, snakeToCamel, snakeToPascal, singularize } from '../../utils/naming.js';
+import { goName, goNameFromCamel, goSnake, handlerPackage, modelFile, routeParam, routePath, tableOf, type ModelInfo } from './names.js';
+import { goType, modelPointer, STRING_TYPES, type GoType } from './types.js';
 
 /**
  * Everything the laravel-go artifacts need to know about one UDO, worked out
@@ -21,6 +21,8 @@ export interface GoField {
   modelType: string;
   hidden: boolean;
   serverManaged: boolean;
+  /** The UDO cast udo gen applies itself: hashed on write, or encrypted at rest. */
+  cast: 'hashed' | 'encrypted' | null;
 }
 
 export interface GoRelation {
@@ -35,6 +37,14 @@ export interface GoRelation {
   tag: string;
   /** For an implied belongsTo, the foreign key field. */
   foreignKey?: string;
+  /** The related model's table. */
+  table: string;
+  /** The related model's soft deletes, when no scope= option already applies them (the handlers filter). */
+  filterDeleted: boolean;
+  /** The related model's tenant column, when it has one: the handlers keep the current tenant's rows. */
+  tenantColumn: string | null;
+  /** For a belongsToMany: the element type that carries the pivot keys (WIRE section 5.3). */
+  pivot?: { type: string; parentColumn: string; relatedColumn: string; parentGo: string; relatedGo: string };
 }
 
 export interface SkippedRelation {
@@ -65,6 +75,10 @@ export interface GoResource {
   eagerLoad: GoRelation[];
   /** eagerLoad entries that name no relation this model has. */
   skippedEagerLoad: string[];
+  /** Plan warnings: relations and eager loads left out, appended values with no method. */
+  warnings: string[];
+  /** The table of each model under models/, for a parent's soft deletes. */
+  models: Map<string, ModelInfo>;
   timestamps: boolean;
   softDeletes: boolean;
   tenant: string | null;
@@ -81,6 +95,38 @@ function controllerKnobs(doc: UdoDocument) {
   return { eagerLoad: c.eagerLoad ?? [], defaultSort: c.defaultSort ?? null, pageSize: c.pageSize ?? 25 };
 }
 
+/** The Eloquent cast each UDO type already gets, which the Go types carry. */
+function naturalCast(field: UdoField): string[] {
+  const t = field.type;
+  if (['string', 'text', 'mediumText', 'longText', 'uuid', 'time', 'binary'].includes(t)) return ['string'];
+  if (t === 'date') return ['date', 'immutable_date'];
+  if (t === 'dateTime' || t === 'timestamp') return ['datetime', 'immutable_datetime'];
+  if (t === 'boolean') return ['boolean', 'bool'];
+  if (t === 'json') return ['array', 'json'];
+  if (t === 'decimal') return [`decimal:${field.scale ?? 2}`];
+  if (t === 'float' || t === 'double') return ['float', 'double', 'real'];
+  return ['integer', 'int'];
+}
+
+/**
+ * The cast udo gen must apply for a field's `cast`, null when the Go type
+ * already behaves so. `hashed` and `encrypted` are applied (on string
+ * columns); any other cast would be silently ignored, storing or answering
+ * something other than PHP does, so it stops generation.
+ */
+export function castOf(resource: string, name: string, field: UdoField): 'hashed' | 'encrypted' | null {
+  const cast = field.cast;
+  if (cast === undefined || naturalCast(field).includes(cast)) return null;
+  const stringy = STRING_TYPES.includes(field.type);
+  if ((cast === 'hashed' || cast === 'encrypted') && stringy) return cast;
+  throw new Error(
+    `${resource}.${name}: cast '${cast}' is not supported by the laravel-go backend` +
+      ((cast === 'hashed' || cast === 'encrypted') && !stringy ? ` on a ${field.type} field (only string and text types)` : '') +
+      `. It supports 'hashed' and 'encrypted' on string and text fields, and the cast each type already has (${naturalCast(field).join(', ')}). ` +
+      'Remove the cast, or generate this resource with request: "custom" and transformer: "custom" and apply it by hand.',
+  );
+}
+
 function appendGoType(type: PrimitiveType, nullable: boolean): string {
   let base: string;
   if (['string', 'text', 'mediumText', 'longText', 'uuid', 'time'].includes(type)) base = 'string';
@@ -91,22 +137,53 @@ function appendGoType(type: PrimitiveType, nullable: boolean): string {
   return nullable ? `*${base}` : base;
 }
 
+/** What this resource's own model will hold once generated, as scanModels would read it. */
+export function ownModelInfo(doc: UdoDocument): ModelInfo {
+  const columns = new Set(['id', ...Object.keys(doc.fields)]);
+  if (doc.timestamps ?? true) columns.add('created_at').add('updated_at');
+  if (doc.softDeletes) columns.add('deleted_at');
+  const methods = new Set(['TableName', 'MarshalJSON']);
+  if (doc.softDeletes) methods.add(SOFT_DELETE_SCOPE);
+  return { name: doc.resource, table: tableOf(doc), columns, morphTo: new Set(), methods };
+}
+
+/** The scope method a udo-gen model with soft deletes declares, named in relation tags. */
+export const SOFT_DELETE_SCOPE = 'WithoutTrashed';
+
 /**
- * @param models Go model types that exist in the app (see knownModels); a
- * relation is declared only when its model is among them or is this one.
+ * @param scanned The models in the app (see scanModels); a relation is
+ * declared only when its model is among them or is this one.
  */
 export function buildGoResource(
   doc: UdoDocument,
   config: ProjectConfig | undefined,
   module: string,
-  models: Set<string>,
+  scanned: Map<string, ModelInfo>,
 ): GoResource {
   const serverManaged = serverManagedColumns(doc, config);
   const tenant = tenantColumn(doc, config);
+  const tenantKey = tenant ?? (doc.tenant === false ? null : (config?.tenant?.key ?? null));
   const knobs = controllerKnobs(doc);
-  const exists = (model: string) => model === doc.resource || models.has(model);
+  const models = new Map(scanned);
+  models.set(doc.resource, ownModelInfo(doc));
+  const exists = (model: string) => models.has(model);
+  const rerun = (model: string) =>
+    `no Go model ${model} under models/ yet; generate the ${model} UDO, then run \`udo gen\` on ${doc.resource} again`;
+  /** Tag options and handler filters that keep a related model's hidden rows out, as its global scopes do in PHP. */
+  const visibility = (model: string, options: string[]) => {
+    const info = models.get(model)!;
+    const softDeletes = info.columns.has('deleted_at');
+    const scoped = softDeletes && info.methods.has(SOFT_DELETE_SCOPE);
+    if (scoped) options.push(`scope=${SOFT_DELETE_SCOPE}`);
+    return {
+      table: info.table,
+      filterDeleted: softDeletes && !scoped,
+      tenantColumn: tenantKey && info.columns.has(tenantKey) ? tenantKey : null,
+    };
+  };
 
   const fields: GoField[] = Object.entries(doc.fields).map(([name, field]) => {
+    const cast = castOf(doc.resource, name, field);
     const type = goType(field);
     const pointer = modelPointer(field);
     return {
@@ -118,6 +195,7 @@ export function buildGoResource(
       modelType: `${pointer ? '*' : ''}${type.model}`,
       hidden: field.hidden === true,
       serverManaged: serverManaged.has(name),
+      cast,
     };
   });
   const fieldNames = new Set(fields.map((f) => f.go));
@@ -137,13 +215,14 @@ export function buildGoResource(
     const inferred = deriveBelongsTo(f.name, f.field.references);
     if (!inferred) continue;
     if (!exists(inferred.model)) {
-      skippedRelations.push({ key: inferred.relationName, reason: `no Go model ${inferred.model} under models/` });
+      skippedRelations.push({ key: inferred.relationName, reason: rerun(inferred.model) });
       continue;
     }
     const go = goNameFromCamel(inferred.relationName);
     const ownerKey = f.field.references?.split('.')[1];
     const options = [`foreign_key=${f.name}`];
     if (ownerKey && ownerKey !== 'id') options.push(`owner_key=${ownerKey}`);
+    const seen = visibility(inferred.model, options);
     take({
       key: inferred.relationName,
       go,
@@ -152,6 +231,7 @@ export function buildGoResource(
       many: false,
       tag: `belongs_to,${options.join(',')}`,
       foreignKey: f.name,
+      ...seen,
     });
   }
 
@@ -162,12 +242,24 @@ export function buildGoResource(
       continue;
     }
     if (!exists(rel.model)) {
-      skippedRelations.push({ key, reason: `no Go model ${rel.model} under models/` });
+      skippedRelations.push({ key, reason: rerun(rel.model) });
+      continue;
+    }
+    const morphName = rel.morphName ?? name;
+    if (rel.type === 'morphMany' && !models.get(rel.model)!.morphTo.has(morphName)) {
+      // Laravel Go panics on a morph_many whose related model has no matching
+      // morph_to field, and udo gen never writes one (a morphTo is an
+      // interface the developer declares on a hand-written model).
+      skippedRelations.push({
+        key,
+        reason: `a morphMany needs a morph_to field named ${goName(morphName)} on ${rel.model}, which udo gen never writes; declare both by hand`,
+      });
       continue;
     }
     const go = goNameFromCamel(key);
     const options: string[] = [];
     let kind: string;
+    let pivot: GoRelation['pivot'];
     switch (rel.type) {
       case 'hasOne':
       case 'hasMany':
@@ -175,15 +267,28 @@ export function buildGoResource(
         if (rel.foreignKey) options.push(`foreign_key=${rel.foreignKey}`);
         if (rel.localKey) options.push(`local_key=${rel.localKey}`);
         break;
-      case 'belongsToMany':
+      case 'belongsToMany': {
         kind = 'belongs_to_many';
         if (rel.pivot) options.push(`table=${rel.pivot}`);
+        // Laravel's and Laravel Go's pivot key names: each model in snake_case with _id.
+        const parentColumn = `${pascalToSnake(doc.resource)}_id`;
+        const relatedColumn = `${pascalToSnake(rel.model)}_id`;
+        pivot = {
+          type: `${doc.resource}${go}Row`,
+          parentColumn,
+          relatedColumn,
+          parentGo: goName(parentColumn),
+          relatedGo: goName(relatedColumn) === goName(parentColumn) ? `Related${goName(relatedColumn)}` : goName(relatedColumn),
+        };
+        if (relatedColumn === parentColumn) options.push(`parent_column=${parentColumn}`);
         break;
+      }
       case 'morphMany':
         kind = 'morph_many';
-        options.push(`name=${rel.morphName ?? name}`);
+        options.push(`name=${morphName}`);
         break;
     }
+    const seen = visibility(rel.model, options);
     take({
       key,
       go,
@@ -191,6 +296,8 @@ export function buildGoResource(
       model: rel.model,
       many: rel.type !== 'hasOne',
       tag: [kind, ...options].join(','),
+      ...seen,
+      ...(pivot ? { pivot } : {}),
     });
   }
 
@@ -200,6 +307,16 @@ export function buildGoResource(
     const rel = relations.find((r) => r.key === entry || r.key === snakeToCamel(entry));
     if (rel) eagerLoad.push(rel);
     else skippedEagerLoad.push(entry);
+  }
+
+  const warnings: string[] = [];
+  for (const sk of skippedRelations) warnings.push(`${doc.resource}: relation ${sk.key} left out: ${sk.reason}.`);
+  for (const entry of skippedEagerLoad) {
+    const why = skippedRelations.find((sk) => sk.key === entry || sk.key === snakeToCamel(entry));
+    warnings.push(
+      `${doc.resource}: eagerLoad '${entry}' left out, so index and show answer without it` +
+        (why ? ` until the relation is declared (see above).` : `: the UDO declares no relation of that name.`),
+    );
   }
 
   const appends: GoAppend[] = Object.entries(doc.appends ?? {}).map(([name, a]) => ({
@@ -230,6 +347,8 @@ export function buildGoResource(
     appends,
     eagerLoad,
     skippedEagerLoad,
+    warnings,
+    models,
     timestamps: doc.timestamps ?? true,
     softDeletes: doc.softDeletes ?? false,
     tenant,

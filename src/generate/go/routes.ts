@@ -1,7 +1,7 @@
 import type { ProjectConfig } from '../../config.js';
 import type { UdoDocument } from '../../types.js';
 import { alignKeyValues, goString, handlerPackage, routeParam, routePath } from './names.js';
-import { funcBody } from './source.js';
+import { codeOnly, funcBody } from './source.js';
 
 /**
  * The routes/api.go patch: one sentinel-delimited block at the end of
@@ -75,19 +75,13 @@ export function goMiddleware(entry: string, module = 'app'): Middleware {
   );
 }
 
-function resourceCall(doc: UdoDocument, router: string, alias: string, indent: string): string[] {
-  const writes = (doc.writes ?? 'open') === 'open';
-  const actions: [string, string][] = [
-    ['Index', `${alias}.Index`],
-    ['Show', `${alias}.Show`],
-  ];
-  if (writes) actions.push(['Store', `${alias}.Store`], ['Update', `${alias}.Update`], ['Destroy', `${alias}.Destroy`]);
-  actions.push(['Parameter', goString(routeParam(doc))]);
-  return [
-    `${indent}${router}.Resource(${goString(routePath(doc))}, routing.Resource{`,
-    ...alignKeyValues(actions, `${indent}\t`),
-    `${indent}})`,
-  ];
+/**
+ * The route registration for a resource: its generated handler package's
+ * Resource(), which carries the actions the UDO's writes policy routes, so
+ * this line never changes when the policy does.
+ */
+function resourceCall(doc: UdoDocument, router: string, alias: string): string {
+  return `${router}.Resource(${goString(routePath(doc))}, ${alias}.Resource())`;
 }
 
 interface Entry {
@@ -95,25 +89,40 @@ interface Entry {
   lines: string[];
 }
 
+/** The entries of the managed block, each running from its sentinel until its parentheses balance. */
 function parseEntries(block: string): Entry[] {
   const entries: Entry[] = [];
   let current: Entry | null = null;
+  let depth = 0;
   for (const line of block.split('\n')) {
     const match = /^\s*\/\/ >>> udo-gen:([A-Z][A-Za-z0-9]*)\s*$/.exec(line);
     if (match) {
       current = { resource: match[1]!, lines: [] };
       entries.push(current);
+      depth = 0;
       continue;
     }
     const trimmed = line.trim();
     if (!current || trimmed === '') continue;
     current.lines.push(trimmed);
-    if (trimmed === '})') current = null;
+    const code = codeOnly(trimmed);
+    depth += (code.match(/\(/g) ?? []).length - (code.match(/\)/g) ?? []).length;
+    if (depth <= 0) current = null;
   }
   return entries;
 }
 
-function renderBlock(entries: Entry[], middleware: Middleware[] | null, router: string): string[] {
+const IMPORTS_MARKER = '// udo-gen imports:';
+
+/** The imports udo-gen added for the block, as its marker line records them. */
+function trackedImports(block: string | null): Set<string> | null {
+  if (block === null) return new Set();
+  const line = block.split('\n').find((l) => l.trim().startsWith(IMPORTS_MARKER));
+  if (!line) return null;
+  return new Set([...line.matchAll(/"([^"]+)"/g)].map((m) => m[1]!));
+}
+
+function renderBlock(entries: Entry[], middleware: Middleware[] | null, router: string, tracked: string[] = []): string[] {
   const grouped = middleware !== null && middleware.length > 0;
   const indent = grouped ? '\t\t' : '\t';
   const inner = grouped ? 'route' : router;
@@ -121,14 +130,15 @@ function renderBlock(entries: Entry[], middleware: Middleware[] | null, router: 
   entries.forEach((e, i) => {
     if (i > 0) body.push('');
     body.push(`${indent}${SENTINEL}${e.resource}`);
-    for (const line of e.lines) {
-      const depth = line.startsWith('}') || line.endsWith('{') ? 0 : 1;
+    for (const [n, line] of e.lines.entries()) {
+      const depth = n === 0 || line.startsWith('}') ? 0 : 1;
       const text = line.replace(/^\w+\.Resource\(/, `${inner}.Resource(`).replace(/^(\S+:)\s+/, (_, k: string) => `${k} `);
       body.push(`${indent}${'\t'.repeat(depth)}${text}`);
     }
   });
   const aligned = realign(body);
   const out = HEADER.map((h) => `\t${h}`);
+  if (tracked.length > 0) out.push(`\t${IMPORTS_MARKER} ${[...tracked].sort().map(goString).join(' ')}`);
   if (grouped) {
     out.push(`\t${router}.Middleware(${middleware.map((m) => m.expr).join(', ')}).Group(func(route *routing.Router) {`);
     out.push(...aligned);
@@ -234,12 +244,51 @@ export interface RoutesPatch {
   warning?: string;
 }
 
+/** The import spec lines of the file's import block, with the package name each makes visible. */
+function importSpecs(contents: string): { line: string; path: string; name: string }[] {
+  const block = /^import \(\n([\s\S]*?)\n\)\n/m.exec(contents);
+  const single = /^import ((\w+ )?"[^"]+")\n/m.exec(contents);
+  const lines = block ? block[1]!.split('\n') : single ? [single[1]!] : [];
+  return lines
+    .map((line) => /^\s*(?:([\w.]+)\s+)?"([^"]+)"\s*$/.exec(line))
+    .filter((m): m is RegExpExecArray => m !== null)
+    .map((m) => ({ line: m[0], path: m[2]!, name: m[1] ?? m[2]!.split('/').pop()! }));
+}
+
+/** Remove import paths whose package the file no longer uses; blank and dot imports are never touched. */
+function removeUnusedImports(contents: string, candidates: Set<string>): string {
+  const block = /^import \(\n([\s\S]*?)\n\)\n/m.exec(contents);
+  if (!block) return contents;
+  const code = codeOnly(contents.slice(0, block.index) + contents.slice(block.index + block[0].length));
+  const drop = importSpecs(contents).filter(
+    (spec) => candidates.has(spec.path) && spec.name !== '_' && spec.name !== '.' && !new RegExp(`\\b${escape(spec.name)}\\.`).test(code),
+  );
+  if (drop.length === 0) return contents;
+  const kept = block[1]!
+    .split('\n')
+    .filter((line) => !drop.some((d) => d.line === line))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .replace(/^\n+|\n+$/g, '');
+  return `${contents.slice(0, block.index)}import (\n${kept}\n)\n${contents.slice(block.index + block[0].length)}`;
+}
+
+/** Imports udo-gen may have added to a block written before it recorded them. */
+function legacyAddable(path: string, module: string): boolean {
+  return (
+    path.startsWith(`${module}/handlers/`) ||
+    path === `${module}/udogen/hooks` ||
+    ['auth', 'middleware', 'rate', 'session', 'cookie'].some((p) => path === `go.laravel.com/${p}`)
+  );
+}
+
 export function patchRoutes(existing: string, doc: UdoDocument, config: ProjectConfig | undefined, module: string): RoutesPatch {
-  if (doc.controller === 'custom') {
-    return { contents: existing, changed: false, reason: 'controller: "custom" - routes not registered' };
-  }
+  const custom = doc.controller === 'custom';
   const fn = /^func API\((\w+) \*routing\.Router/m.exec(existing);
-  if (!fn) throw new Error('routes/api.go has no `func API(route *routing.Router, ...)` to register routes in.');
+  if (!fn) {
+    if (custom) return { contents: existing, changed: false, reason: 'controller: "custom" - routes not registered' };
+    throw new Error('routes/api.go has no `func API(route *routing.Router, ...)` to register routes in.');
+  }
   const router = fn[1]!;
   const alias = handlerAlias(doc);
   const path = routePath(doc);
@@ -251,43 +300,77 @@ export function patchRoutes(existing: string, doc: UdoDocument, config: ProjectC
       ? { start: startAt, end: existing.indexOf('\n', endMarker) + 1, text: existing.slice(startAt, existing.indexOf('\n', endMarker) + 1) }
       : null;
   const outside = block ? existing.slice(0, block.start) + existing.slice(block.end) : existing;
-  if (outside.includes(`.Resource(${goString(path)}`)) {
+  if (!custom && outside.includes(`.Resource(${goString(path)}`)) {
     return { contents: existing, changed: false, reason: 'Route already registered outside the managed block; left where it is.' };
   }
 
   const declared = config?.routes?.middleware;
   const middleware = declared === undefined ? null : declared.map((m) => goMiddleware(m, module));
   const entries = block ? parseEntries(block.text) : [];
-  const entry: Entry = { resource: doc.resource, lines: resourceCall(doc, router, alias, '').map((l) => l.trim()) };
   const at = entries.findIndex((e) => e.resource === doc.resource);
-  if (at === -1) entries.push(entry);
-  else entries[at] = entry;
-
-  const rendered = `${renderBlock(entries, middleware, router).join('\n')}\n`;
-  let contents: string;
-  if (block) {
-    if (rendered === block.text) {
-      return { contents: existing, changed: false, reason: 'Route already present in the managed block' };
-    }
-    contents = existing.slice(0, block.start) + rendered + existing.slice(block.end);
+  if (custom) {
+    // controller: "custom" takes the resource out of the block; its own
+    // routes are the developer's to register.
+    if (at === -1) return { contents: existing, changed: false, reason: 'controller: "custom" - routes not registered' };
+    entries.splice(at, 1);
   } else {
-    const body = funcBody(existing, 'API', 'routes/api.go');
-    if (!body) throw new Error('routes/api.go: could not find the end of func API.');
-    const hasBody = existing.slice(body.open + 1, body.close).trim().length > 0;
-    let before = existing.slice(0, body.close).replace(/[ \t]*$/, '');
-    if (!before.endsWith('\n')) before += '\n';
-    contents = `${before}${hasBody ? '\n' : ''}${rendered}${existing.slice(body.close)}`;
+    const entry: Entry = { resource: doc.resource, lines: [resourceCall(doc, router, alias)] };
+    if (at === -1) entries.push(entry);
+    else entries[at] = entry;
   }
 
-  const imports = [
-    { path: `${module}/handlers/${handlerPackage(doc)}`, alias: alias !== handlerPackage(doc) ? alias : undefined },
-    { path: 'go.laravel.com/routing' },
-    ...(middleware ?? []).flatMap((m) => m.imports.map((p) => ({ path: p }))),
-  ];
-  contents = addImports(contents, imports, module);
+  const splice = (rendered: string, from: string): string => {
+    const current = from.indexOf(`\t${BLOCK_START}`);
+    if (current !== -1) {
+      const end = from.indexOf('\n', from.indexOf(BLOCK_END, current)) + 1;
+      return from.slice(0, current) + rendered + from.slice(end);
+    }
+    const body = funcBody(from, 'API', 'routes/api.go');
+    if (!body) throw new Error('routes/api.go: could not find the end of func API.');
+    const hasBody = from.slice(body.open + 1, body.close).trim().length > 0;
+    let before = from.slice(0, body.close).replace(/[ \t]*$/, '');
+    if (!before.endsWith('\n')) before += '\n';
+    return `${before}${hasBody ? '\n' : ''}${rendered}${from.slice(body.close)}`;
+  };
+
+  // The imports every entry and the middleware need. An entry names its
+  // handler package by the alias it was imported under.
+  const present = importSpecs(existing);
+  const needed = new Map<string, string | undefined>();
+  if (!custom) needed.set(`${module}/handlers/${handlerPackage(doc)}`, alias !== handlerPackage(doc) ? alias : undefined);
+  for (const e of entries) {
+    if (e.resource === doc.resource) continue;
+    const used = /\b(\w+)\.(?:Resource\(\)|Index\b)/.exec(e.lines.join(' '))?.[1];
+    const spec = present.find((p) => p.name === used);
+    if (spec) needed.set(spec.path, spec.name !== spec.path.split('/').pop() ? spec.name : undefined);
+  }
+  needed.set('go.laravel.com/routing', undefined);
+  for (const m of middleware ?? []) for (const p of m.imports) needed.set(p, undefined);
+
+  const before = new Set(present.map((p) => p.path));
+  const recorded = trackedImports(block?.text ?? null);
+  let contents = splice(`${renderBlock(entries, middleware, router).join('\n')}\n`, existing);
+  contents = addImports(
+    contents,
+    [...needed].map(([p, a]) => ({ path: p, alias: a })),
+    module,
+  );
+  const added = [...needed.keys()].filter((p) => !before.has(p));
+  const candidates = new Set(
+    recorded ?? [...before].filter((p) => legacyAddable(p, module)),
+  );
+  contents = removeUnusedImports(contents, new Set([...candidates].filter((p) => !needed.has(p))));
+  const after = new Set(importSpecs(contents).map((p) => p.path));
+  const tracked = [...new Set([...(recorded ?? []), ...added])].filter((p) => after.has(p));
+  contents = splice(`${renderBlock(entries, middleware, router, tracked).join('\n')}\n`, contents);
+
+  if (contents === existing) {
+    return { contents: existing, changed: false, reason: custom ? 'controller: "custom" - routes not registered' : 'Route already present in the managed block' };
+  }
   return {
     contents,
-    changed: contents !== existing,
-    warning: declared === undefined ? NO_MIDDLEWARE_WARNING : undefined,
+    changed: true,
+    reason: custom ? `controller: "custom" - ${doc.resource} taken out of the managed block` : undefined,
+    warning: declared === undefined && !custom ? NO_MIDDLEWARE_WARNING : undefined,
   };
 }

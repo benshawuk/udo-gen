@@ -1,24 +1,17 @@
 // Package <%= it.r.pkg %> answers /api/<%= it.r.routePath %>.
 //
-// udo gen wrote this file once and never touches it again: it is yours. Each
-// action calls the generated one in <%= it.r.pkg %>_udo.go, which udo gen rewrites,
-// so replace a body here to change what an action does.
+// udo gen wrote this file once and never touches it again: it is yours. The
+// routes and the generated actions live in <%= it.r.pkg %>_udo.go, which udo gen
+// rewrites. To change what an action does, set its field of Override from an
+// init function here, for example
+//
+//	func init() {
+//		Override.Show = func(r *web.Request) *web.Response {
+//			// checks of your own, then the generated action:
+//			return udoShow(r)
+//		}
+//	}
+//
+// The generated helpers (udoQuery, udoFind, the resource encoder) stay
+// available to an override.
 package <%= it.r.pkg %>
-
-import "go.laravel.com/web"
-
-// Index lists <%= it.r.table %>, a page at a time.
-func Index(r *web.Request) *web.Response { return udoIndex(r) }
-
-// Show answers one <%= it.r.resource %>.
-func Show(r *web.Request) *web.Response { return udoShow(r) }
-<% if (it.writes) { %>
-// Store creates a <%= it.r.resource %>.
-func Store(r *web.Request) *web.Response { return udoStore(r) }
-
-// Update changes a <%= it.r.resource %>, for PUT and PATCH alike.
-func Update(r *web.Request) *web.Response { return udoUpdate(r) }
-
-// Destroy deletes a <%= it.r.resource %>.
-func Destroy(r *web.Request) *web.Response { return udoDestroy(r) }
-<% } %>

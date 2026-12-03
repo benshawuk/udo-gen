@@ -40,7 +40,9 @@ export type ActionKind =
   | 'SKIP-OPTED-OUT'
   | 'SKIP-MIGRATION-PRESENT'
   | 'PATCH'
-  | 'SKIP-PATCH-PRESENT';
+  | 'SKIP-PATCH-PRESENT'
+  /** A machine-owned file the UDO no longer calls for, removed (custom artifacts only). */
+  | 'DELETE';
 
 export interface PlannedAction {
   artifact: string;

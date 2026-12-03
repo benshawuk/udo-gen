@@ -66,6 +66,20 @@ const text: GoType = {
 
 export function goType(field: UdoField): GoType {
   const t = field.type;
+  if (STRING_TYPES.includes(t) && field.cast === 'encrypted') {
+    // Laravel's encrypted cast: the column holds the value encrypted with
+    // the application key; the model holds it in plain text.
+    return {
+      model: 'crypt.Encrypted[string]',
+      modelImport: 'go.laravel.com/crypt',
+      encode: (e) => `udogen.String(${e}.Value)`,
+      encodePtr: runtime('SecretPtr'),
+      form: 'string',
+      formImport: 'go.laravel.com/crypt',
+      typeRule: 'string',
+      toModel: (e) => `crypt.NewEncrypted(*${e})`,
+    };
+  }
   if (STRING_TYPES.includes(t)) return text;
   if (isInteger(t)) {
     return {

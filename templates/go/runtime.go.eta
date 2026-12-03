@@ -13,6 +13,7 @@ package udogen
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"database/sql/driver"
 	"encoding/json"
@@ -22,6 +23,7 @@ import (
 	"math"
 	"math/big"
 	"net/http"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -29,8 +31,10 @@ import (
 	"time"
 
 	"go.laravel.com/auth"
+	"go.laravel.com/crypt"
 	"go.laravel.com/date"
 	"go.laravel.com/db"
+	"go.laravel.com/hash"
 	"go.laravel.com/numeric"
 	"go.laravel.com/schema"
 	"go.laravel.com/validation"
@@ -104,6 +108,15 @@ func StringPtr(s *string) []byte {
 	}
 
 	return String(*s)
+}
+
+// SecretPtr encodes a nullable encrypted column's plain value.
+func SecretPtr(s *crypt.Encrypted[string]) []byte {
+	if s == nil {
+		return Null()
+	}
+
+	return String(s.Value)
 }
 
 // Int encodes an integer.
@@ -696,8 +709,10 @@ func (arrayRule) Validate(_ context.Context, f validation.Field) error {
 	return &validation.Failure{Rule: "array"}
 }
 
-// ExistsInTenant checks a parent key through the parent's tenancy: the row
-// must exist in table, and, when table has the tenant column, belong to the
+// ExistsInTenant checks a parent key through the parent's tenancy and soft
+// deletes, as the PHP form request's query through the parent model does:
+// the row must exist in table, not be soft-deleted when table has a
+// deleted_at column, and, when table has the tenant column, belong to the
 // current tenant. A parent in another tenant fails as a missing one does,
 // with "The selected :attribute is invalid.".
 func ExistsInTenant(table, column, tenantColumn string, tenant any) validation.Rule {
@@ -717,6 +732,13 @@ func (e existsInTenant) Validate(ctx context.Context, f validation.Field) error 
 	}
 	if scoped {
 		query = query.Where(e.tenantColumn, "=", e.tenant)
+	}
+	trashable, err := hasColumn(ctx, e.table, "deleted_at")
+	if err != nil {
+		return err
+	}
+	if trashable {
+		query = query.WhereNull("deleted_at")
 	}
 	found, err := query.Exists(ctx)
 	if err != nil {
@@ -771,17 +793,15 @@ func bindable(value any) any {
 	return value
 }
 
-// Many encodes a loaded to-many relation, [] when it holds nothing.
+// Many encodes a loaded to-many relation, [] when it holds nothing, each
+// related row as Related encodes it.
 func Many[T any](items []T) []byte {
-	if len(items) == 0 {
-		return []byte("[]")
-	}
-	encoded, err := json.Marshal(items)
-	if err != nil {
-		return []byte("[]")
+	encoded := make([][]byte, len(items))
+	for i := range items {
+		encoded[i] = Related(&items[i])
 	}
 
-	return encoded
+	return List(encoded)
 }
 
 // One encodes a loaded to-one relation, null when there is no related row.
@@ -789,12 +809,168 @@ func One[T any](item *T) []byte {
 	if item == nil {
 		return Null()
 	}
-	encoded, err := json.Marshal(item)
+
+	return Related(item)
+}
+
+// Related encodes a related row as Eloquent's toArray() does (docs/WIRE.md
+// section 5.3). A model udo gen wrote has its own MarshalJSON, which is used.
+// Any other model, such as the skeleton's User, is encoded field by field:
+// each exported column under its json name (its column name when it has
+// none), json:"-" fields left out, a time.Time as a WIRE instant, a date as
+// midnight UTC, a decimal as its text, and a relation only when it was
+// loaded.
+func Related(v any) []byte {
+	rv := reflect.ValueOf(v)
+	for rv.Kind() == reflect.Pointer || rv.Kind() == reflect.Interface {
+		if rv.IsNil() {
+			return Null()
+		}
+		if marshaler, ok := rv.Interface().(json.Marshaler); ok && rv.Elem().Kind() == reflect.Struct && !special(rv.Elem().Type()) {
+			encoded, err := marshaler.MarshalJSON()
+			if err != nil {
+				return Null()
+			}
+
+			return encoded
+		}
+		rv = rv.Elem()
+	}
+	if rv.Kind() != reflect.Struct || special(rv.Type()) {
+		return relatedValue(rv)
+	}
+	if rv.CanAddr() {
+		if marshaler, ok := rv.Addr().Interface().(json.Marshaler); ok {
+			if encoded, err := marshaler.MarshalJSON(); err == nil {
+				return encoded
+			}
+		}
+	}
+	o := NewObject()
+	relatedFields(o, rv)
+
+	return o.Bytes()
+}
+
+// WithPivot adds a belongsToMany row's pivot object to the related row's
+// encoding (docs/WIRE.md section 5.3).
+func WithPivot(row, pivot []byte) []byte {
+	if len(row) < 2 || row[len(row)-1] != '}' {
+		return row
+	}
+	out := bytes.Clone(row[:len(row)-1])
+	if len(row) > 2 {
+		out = append(out, ',')
+	}
+	out = append(out, String("pivot")...)
+	out = append(out, ':')
+	out = append(out, pivot...)
+
+	return append(out, '}')
+}
+
+var (
+	timeType    = reflect.TypeFor[time.Time]()
+	dateType    = reflect.TypeFor[date.Date]()
+	decimalType = reflect.TypeFor[numeric.Decimal]()
+	jsonType    = reflect.TypeFor[JSON]()
+	clockType   = reflect.TypeFor[TimeOfDay]()
+)
+
+// special reports whether t is a value type Related encodes itself rather
+// than as an object of fields.
+func special(t reflect.Type) bool {
+	return t == timeType || t == dateType || t == decimalType
+}
+
+func relatedFields(o *Object, rv reflect.Value) {
+	t := rv.Type()
+	for i := range t.NumField() {
+		f, fv := t.Field(i), rv.Field(i)
+		if !f.IsExported() {
+			continue
+		}
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		if name == "-" {
+			continue
+		}
+		relation := f.Tag.Get("model")
+		if f.Anonymous && name == "" && relation == "" {
+			for fv.Kind() == reflect.Pointer {
+				if fv.IsNil() {
+					break
+				}
+				fv = fv.Elem()
+			}
+			if fv.Kind() == reflect.Struct && !special(fv.Type()) {
+				relatedFields(o, fv)
+			}
+			continue
+		}
+		if name == "" {
+			column, _, _ := strings.Cut(f.Tag.Get("db"), ",")
+			if column == "-" {
+				continue
+			}
+			name = cmp.Or(column, db.ColumnName(f.Name))
+		}
+		switch {
+		case relation == "join":
+			o.Raw(name, Related(fv.Interface()))
+		case relation != "":
+			switch {
+			case fv.Kind() == reflect.Slice && fv.Len() > 0:
+				items := make([][]byte, fv.Len())
+				for j := range items {
+					items[j] = Related(fv.Index(j).Addr().Interface())
+				}
+				o.Raw(name, List(items))
+			case fv.Kind() == reflect.Pointer && !fv.IsNil():
+				o.Raw(name, Related(fv.Interface()))
+			}
+		default:
+			if encoded, ok := relatedColumn(fv); ok {
+				o.Raw(name, encoded)
+			}
+		}
+	}
+}
+
+// relatedColumn encodes one column of a related row, and reports false for
+// a value that refuses to be encoded, such as a crypt.Encrypted.
+func relatedColumn(fv reflect.Value) ([]byte, bool) {
+	for fv.Kind() == reflect.Pointer {
+		if fv.IsNil() {
+			return Null(), true
+		}
+		fv = fv.Elem()
+	}
+	switch fv.Type() {
+	case timeType:
+		return Instant(fv.Interface().(time.Time)), true
+	case dateType:
+		return DayInstant(fv.Interface().(date.Date)), true
+	case decimalType:
+		return String(fv.Interface().(numeric.Decimal).String()), true
+	case jsonType:
+		return JSONValue(fv.Interface().(JSON)), true
+	case clockType:
+		return Clock(fv.Interface().(TimeOfDay)), true
+	}
+	encoded, err := json.Marshal(fv.Interface())
 	if err != nil {
-		return Null()
+		return nil, false
 	}
 
-	return encoded
+	return encoded, true
+}
+
+func relatedValue(rv reflect.Value) []byte {
+	if encoded, ok := relatedColumn(rv); ok {
+		return encoded
+	}
+
+	return Null()
 }
 
 // Deref returns what p points at, or nil, for a db.Values entry.
@@ -804,6 +980,34 @@ func Deref[T any](p *T) any {
 	}
 
 	return *p
+}
+
+// Hash is Laravel's hashed cast for a value being stored: a bcrypt hash with
+// the application's rounds, and a value that already is a bcrypt hash kept as
+// it is.
+func Hash(ctx context.Context, value string) (string, error) {
+	if bcryptHash.MatchString(value) {
+		return value, nil
+	}
+
+	return hash.Make(ctx, value)
+}
+
+var bcryptHash = regexp.MustCompile(`^\$2[aby]\$[0-9]{2}\$[./A-Za-z0-9]{53}$`)
+
+var (
+	factoryPassword     string
+	factoryPasswordOnce sync.Once
+)
+
+// FactoryPassword is the bcrypt hash of "password", for factories filling a
+// hashed column, as Laravel's UserFactory does.
+func FactoryPassword() string {
+	factoryPasswordOnce.Do(func() {
+		factoryPassword, _ = hash.Hasher{Rounds: hash.MinRounds}.Make("password")
+	})
+
+	return factoryPassword
 }
 
 // Clip shortens text to at most n characters, for factory values that must

@@ -147,7 +147,11 @@ describe('laravel-go backend: the wire fixture (docs/WIRE.md)', () => {
   it('encodes the resource keys in the order of the show exchange (WIRE-06, WIRE-10)', async () => {
     const root = await wire();
     const resource = read(root, 'handlers/projects/resource_udo.go');
-    const keys = [...resource.matchAll(/o\.(?:Raw|Value)\("([a-z_]+|[a-z][A-Za-z]*)"/g)].map((m) => m[1]);
+    const appended = [...read(root, 'models/project_udo.go').matchAll(/\t\to\.Value\("([a-z_]+)"/g)].map((m) => m[1]);
+    const keys = resource
+      .split('\n')
+      .flatMap((l) => (l.includes('m.UdoAppends(o)') ? appended : [/o\.(?:Raw|Value)\("([a-z_]+|[a-z][A-Za-z]*)"/.exec(l)?.[1]]))
+      .filter((k) => k !== undefined);
     const exchanges = JSON.parse(read(repo, 'tests/fixtures/wire/exchanges.json')) as {
       name: string;
       response: { body?: { data: Record<string, unknown> } };
@@ -167,7 +171,7 @@ describe('laravel-go backend: the wire fixture (docs/WIRE.md)', () => {
     expect(resource).toContain('o.Raw("daily_standup", udogen.ClockPtr(m.DailyStandup))');
     expect(resource).toContain('o.Raw("settings", udogen.JSONValue(m.Settings))');
     expect(resource).toContain('o.Raw("active", udogen.BoolPtr(m.Active))');
-    expect(resource).toContain('o.Value("display_name", m.DisplayName())');
+    expect(resource).toContain('m.UdoAppends(o)');
   });
 
   it('declares the model with db tags, defaults and the loaded relation', async () => {
@@ -177,7 +181,7 @@ describe('laravel-go backend: the wire fixture (docs/WIRE.md)', () => {
     expect(model).toMatch(/Client +\*Client +`json:"client,omitzero" model:"belongs_to,foreign_key=client_id"`/);
     expect(model).toContain('func (Project) TableName() string {\n\treturn "projects"\n}');
     expect(model).toContain('o.Raw("starts_on", udogen.DayInstant(m.StartsOn))');
-    expect(model).toContain('organisation: no Go model Organisation under models/.');
+    expect(model).toContain('organisation: no Go model Organisation under models/ yet');
   });
 
   it('builds the FormRequest rules in order, server-managed keys left out (WIRE-17, 20, 21, 23, 26)', async () => {
@@ -203,7 +207,8 @@ describe('laravel-go backend: the wire fixture (docs/WIRE.md)', () => {
     expect(handlers).toContain('row.OrganisationID = tenant');
     expect(handlers).toContain('row.OwnerID = user');
     expect(handlers).toContain('const udoPerPage = 2');
-    expect(handlers).toContain('.With("client").OrderByDesc("starts_on").Limit(udoPerPage)');
+    expect(handlers).toContain('udoWith(r, query).OrderByDesc("starts_on").Limit(udoPerPage)');
+    expect(handlers).toContain('\treturn query.\n\t\tWith("client")\n}');
     expect(handlers).toContain('db.Values{"deleted_at": udogen.Now(r)}');
     expect(handlers).toContain('udogen.Message(http.StatusOK, "Project deleted.")');
   });
@@ -247,7 +252,8 @@ describe('laravel-go backend: write modes and patches', () => {
     const root = skeleton();
     await gen(load(wireUdo), root, WIRE_CONFIG);
     expect(read(root, 'models/project.go')).toContain('func (m Project) DisplayName() string {');
-    expect(read(root, 'handlers/projects/projects.go')).toContain('func Store(r *web.Request) *web.Response { return udoStore(r) }');
+    expect(read(root, 'models/project_udo.go')).toContain('if a, ok := any(m).(udoProjectDisplayName); ok {');
+    expect(read(root, 'handlers/projects/projects.go')).toContain('Override.Show = func(r *web.Request) *web.Response {');
   });
 
   it('keeps the create migration once and registers it', async () => {
@@ -290,11 +296,10 @@ describe('laravel-go backend: write modes and patches', () => {
     const root = skeleton();
     await gen(load(join(corpusDir, 'Ledger.udo.json')), root);
     const routes = read(root, 'routes/api.go');
-    expect(routes).toContain('route.Resource("ledgers", routing.Resource{');
-    expect(routes).toMatch(/Index: +ledgers\.Index,\n\t\tShow: +ledgers\.Show,\n\t\tParameter: "ledger",/);
-    expect(routes).not.toContain('Store');
-    expect(read(root, 'handlers/ledgers/ledgers_udo.go')).not.toContain('udoStore');
-    expect(read(root, 'handlers/ledgers/ledgers.go')).not.toContain('Store');
+    expect(routes).toContain('route.Resource("ledgers", ledgers.Resource())');
+    const handlers = read(root, 'handlers/ledgers/ledgers_udo.go');
+    expect(handlers).toMatch(/return routing\.Resource\{\n\t\tIndex: +udoAction\(&Override\.Index, udoIndex\),\n\t\tShow: +udoAction\(&Override\.Show, udoShow\),\n\t\tParameter: "ledger",\n\t\}/);
+    expect(handlers).toContain('func udoStore(r *web.Request) *web.Response {');
   });
 
   it('omits the timestamps when the UDO turns them off (WIRE-07)', async () => {
@@ -330,7 +335,7 @@ describe('laravel-go backend: routes/api.go', () => {
   it('warns without routes.middleware, and takes a Go expression verbatim', () => {
     const bare = patchRoutes(DEFAULT_API_ROUTES, doc('Widget'), {}, 'app');
     expect(bare.warning).toMatch(/outside every middleware group/);
-    expect(bare.contents).toMatch(/\troute\.Resource\("widgets", routing\.Resource\{/);
+    expect(bare.contents).toContain('\troute.Resource("widgets", widgets.Resource())');
     const expr = patchRoutes(DEFAULT_API_ROUTES, doc('Widget'), { routes: { middleware: ['middleware.Throttle{}'] } }, 'app');
     expect(expr.contents).toContain('route.Middleware(middleware.Throttle{}).Group(');
     expect(expr.contents).toContain('"go.laravel.com/middleware"');
@@ -349,7 +354,7 @@ describe('laravel-go backend: routes/api.go', () => {
   it('aliases a handler package that would shadow an import', () => {
     const result = patchRoutes(DEFAULT_API_ROUTES, doc('Config', { table: 'config' }), {}, 'app');
     expect(result.contents).toContain('confighandlers "app/handlers/config"');
-    expect(result.contents).toContain('confighandlers.Index');
+    expect(result.contents).toContain('confighandlers.Resource()');
   });
 });
 
@@ -553,5 +558,190 @@ describe('laravel-go backend: review fixes, models, forms and migrations', () =>
       '2026_12_03_101500_create_children_table.go',
       '2026_12_03_101501_create_others_table.go',
     ]);
+  });
+});
+
+describe('laravel-go backend: review fixes, relations, handlers and routes', () => {
+  const tenantConfig: ProjectConfig = { tenant: { key: 'organisation_id' } };
+  const parent: UdoDocument = {
+    udoVersion: 1,
+    resource: 'Squad',
+    softDeletes: true,
+    controller: { mode: 'auto', eagerLoad: ['members', 'badges', 'client'] },
+    fields: {
+      organisation_id: { type: 'foreignId', required: true, references: 'organisations.id' },
+      client_id: { type: 'foreignId', nullable: true, references: 'clients.id' },
+      name: { type: 'string', required: true },
+    },
+    relationships: {
+      members: { type: 'hasMany', model: 'Member' },
+      badges: { type: 'belongsToMany', model: 'Badge', pivot: 'badge_squad' },
+    },
+  };
+  const member: UdoDocument = {
+    udoVersion: 1,
+    resource: 'Member',
+    softDeletes: true,
+    fields: {
+      organisation_id: { type: 'foreignId', required: true, references: 'organisations.id' },
+      squad_id: { type: 'foreignId', nullable: true, references: 'squads.id' },
+      lead_id: { type: 'foreignId', nullable: true, references: 'clients.id' },
+    },
+  };
+  const badge: UdoDocument = { udoVersion: 1, resource: 'Badge', fields: { name: { type: 'string' } } };
+  const handClient = 'package models\n\ntype Client struct {\n\tID             int64      `json:"id"`\n\tOrganisationID int64      `json:"organisation_id"`\n\tDeletedAt      *time.Time `json:"deleted_at"`\n}\n';
+
+  it('warns for every relation and eager load left out until the related UDO is generated (finding 5)', async () => {
+    const root = skeleton();
+    const plan = await gen(parent, root, tenantConfig);
+    const warning = plan.find((a) => a.artifact === 'go-model')!.warning!;
+    expect(warning).toContain('Squad: relation members left out: no Go model Member under models/ yet; generate the Member UDO, then run `udo gen` on Squad again.');
+    expect(warning).toContain("Squad: eagerLoad 'badges' left out, so index and show answer without it until the relation is declared");
+  });
+
+  it("loads relations through the related model's soft deletes and tenancy, and checks parents likewise (finding 2)", async () => {
+    const root = skeleton();
+    writeFileSync(join(root, 'models/client.go'), handClient);
+    await gen(member, root, tenantConfig);
+    await gen(badge, root, tenantConfig);
+    await gen(parent, root, tenantConfig);
+    const plan = await gen(member, root, tenantConfig);
+    expect(plan.find((a) => a.artifact === 'go-model')!.warning).not.toMatch(/relation (squad|lead) /);
+    const squad = read(root, 'models/squad_udo.go');
+    expect(squad).toMatch(/Members +\[\]Member +`json:"members,omitzero" model:"has_many,scope=WithoutTrashed"`/);
+    expect(squad).toContain('func (Squad) WithoutTrashed(q *model.Builder[Squad]) *model.Builder[Squad] {\n\treturn q.WhereNull("squads.deleted_at")\n}');
+    const handlers = read(root, 'handlers/squads/squads_udo.go');
+    expect(handlers).toContain('\ttenant, hasTenant := hooks.CurrentTenant(r)');
+    expect(handlers).toContain('WithQuery("members", func(q *model.Builder[models.Member]) *model.Builder[models.Member] {\n\t\t\tif !hasTenant {');
+    expect(handlers).toContain('\t\t\treturn q.WhereEq("members.organisation_id", tenant)');
+    expect(handlers).toContain('\t\t\tq = q.WhereNull("clients.deleted_at")');
+    expect(handlers).toContain('\t\tWith("badges")');
+    expect(read(root, 'models/member_udo.go')).toContain('model:"belongs_to,foreign_key=squad_id,scope=WithoutTrashed"');
+    const forms = read(root, 'handlers/members/forms_udo.go');
+    expect(forms).toContain('udogen.ExistsInTenant("squads", "id", "organisation_id", tenant)');
+    const untenanted = skeleton();
+    writeFileSync(join(untenanted, 'models/client.go'), handClient);
+    await gen(member, untenanted, {});
+    expect(read(untenanted, 'handlers/members/forms_udo.go')).toContain('rule.Exists("clients", "id").Where("deleted_at", nil)');
+    expect(read(repo, 'templates/go/runtime.go.eta')).toMatch(/trashable, err := hasColumn\(ctx, e\.table, "deleted_at"\)[\s\S]*query = query\.WhereNull\("deleted_at"\)/);
+  });
+
+  it('carries the pivot keys on a belongsToMany row and encodes foreign models as WIRE 5.3 says (finding 7)', async () => {
+    const root = skeleton();
+    await gen(badge, root, tenantConfig);
+    await gen(parent, root, tenantConfig);
+    const squad = read(root, 'models/squad_udo.go');
+    expect(squad).toMatch(/Badges +\[\]SquadBadgesRow +`json:"badges,omitzero" model:"belongs_to_many,table=badge_squad"`/);
+    expect(squad).toContain('type SquadBadgesRow struct {\n\tBadge\n\tPivot struct {\n\t\tSquadID int64 `json:"squad_id" db:"squad_id"`\n\t\tBadgeID int64 `json:"badge_id" db:"badge_id"`\n\t} `json:"pivot" model:"join"`\n}');
+    expect(squad).toContain('return udogen.WithPivot(udogen.Related(&m.Badge), udogen.Related(&m.Pivot)), nil');
+    expect(read(root, 'udogen/udogen_udo.go')).toContain('func Related(v any) []byte {');
+  });
+
+  it('leaves out a morphMany whose child declares no morph_to, and warns about its eager load (finding 3)', async () => {
+    const root = skeleton();
+    await gen(load(join(corpusDir, 'Comment.udo.json')), root);
+    const company: UdoDocument = { ...load(join(corpusDir, 'Company.udo.json')), controller: { mode: 'auto', eagerLoad: ['comments'] } };
+    const plan = await gen(company, root);
+    expect(read(root, 'models/company_udo.go')).not.toContain('morph_many');
+    const warning = plan.find((a) => a.artifact === 'go-model')!.warning!;
+    expect(warning).toContain('Company: relation comments left out: a morphMany needs a morph_to field named Commentable on Comment');
+    expect(warning).toContain("Company: eagerLoad 'comments' left out");
+    expect(read(root, 'handlers/companies/companies_udo.go')).not.toContain('udoWith');
+  });
+
+  it('keeps building when writes or appends change after the first run (finding 6)', async () => {
+    const root = skeleton();
+    const open = load(wireUdo);
+    await gen(open, root, WIRE_CONFIG);
+    const scaffold = read(root, 'handlers/projects/projects.go');
+    expect(scaffold).not.toMatch(/^func /m);
+    await gen({ ...open, writes: 'readonly' }, root, WIRE_CONFIG);
+    const handlers = read(root, 'handlers/projects/projects_udo.go');
+    expect(handlers).toContain('func udoStore(r *web.Request) *web.Response {');
+    expect(handlers).not.toContain('udoAction(&Override.Store, udoStore)');
+    expect(read(root, 'routes/api.go')).toContain('route.Resource("projects", projects.Resource())');
+    expect(read(root, 'handlers/projects/projects.go')).toBe(scaffold);
+    const plan = await gen({ ...open, appends: { ...open.appends, shout: { type: 'string' } } }, root, WIRE_CONFIG);
+    expect(plan.find((a) => a.artifact === 'go-model')!.warning).toContain(
+      'Project: the appended value shout answers null until models/project.go declares\n    func (m Project) Shout() string {',
+    );
+    expect(read(root, 'models/project_udo.go')).toContain('if a, ok := any(m).(udoProjectShout); ok {');
+  });
+
+  it('names the change when a handler scaffold predates Override (finding 6)', async () => {
+    const root = skeleton();
+    mkdirSync(join(root, 'handlers/projects'), { recursive: true });
+    writeFileSync(
+      join(root, 'handlers/projects/projects.go'),
+      'package projects\n\nimport "go.laravel.com/web"\n\nfunc Index(r *web.Request) *web.Response { return udoIndex(r) }\n\nfunc Store(r *web.Request) *web.Response { return udoStore(r) }\n',
+    );
+    const plan = await gen(load(wireUdo), root, WIRE_CONFIG);
+    expect(plan.find((a) => a.artifact === 'go-handlers')!.warning).toMatch(/its Index, Store are no longer routed\. Move any changed body into an Override field/);
+  });
+
+  it('removes the imports it added once the middleware no longer needs them (finding 10)', () => {
+    const widget: UdoDocument = { udoVersion: 1, resource: 'Widget', fields: { name: { type: 'string' } } };
+    const authed = patchRoutes(DEFAULT_API_ROUTES, widget, { routes: { middleware: ['auth'] } }, 'app').contents;
+    expect(authed).toContain('"go.laravel.com/auth"');
+    const bare = patchRoutes(authed, widget, {}, 'app').contents;
+    expect(bare).not.toContain('"go.laravel.com/auth"');
+    expect(bare).not.toContain('"app/udogen/hooks"');
+    expect(bare).toContain('"app/handlers/widgets"');
+    // A block written before imports were recorded: an unused one udo-gen could have added goes too.
+    const legacy = authed.replace(/\t\/\/ udo-gen imports:.*\n/, '');
+    expect(patchRoutes(legacy, widget, {}, 'app').contents).not.toContain('"go.laravel.com/auth"');
+    // An import the developer uses elsewhere stays.
+    const used = authed.replace('func API(', 'var _ = auth.Via\n\nfunc API(');
+    expect(patchRoutes(used, widget, {}, 'app').contents).toContain('"go.laravel.com/auth"');
+  });
+
+  it('takes a controller: "custom" resource out of the routes and removes its stale handlers (finding 16)', async () => {
+    const root = skeleton();
+    const doc = load(wireUdo);
+    await gen(doc, root, WIRE_CONFIG);
+    const plan = await gen({ ...doc, controller: 'custom' }, root, WIRE_CONFIG);
+    expect(plan.find((a) => a.artifact === 'go-handlers')!.kind).toBe('DELETE');
+    expect(existsSync(join(root, 'handlers/projects/projects_udo.go'))).toBe(false);
+    expect(existsSync(join(root, 'handlers/projects/projects.go'))).toBe(true);
+    const routes = read(root, 'routes/api.go');
+    expect(routes).not.toContain('projects.Resource()');
+    expect(routes).not.toContain('"app/handlers/projects"');
+
+    const kept = skeleton();
+    await gen(doc, kept, WIRE_CONFIG);
+    writeFileSync(join(kept, 'handlers/projects/projects.go'), 'package projects\n\nfunc init() { Override.Show = udoIndex }\n');
+    const plan2 = await gen({ ...doc, controller: 'custom' }, kept, WIRE_CONFIG);
+    expect(plan2.find((a) => a.artifact === 'go-handlers')!.warning).toMatch(/still uses Override/);
+    expect(existsSync(join(kept, 'handlers/projects/projects_udo.go'))).toBe(true);
+  });
+
+  it('hashes a hashed field and encrypts an encrypted one, and refuses any other cast (finding 18)', async () => {
+    const root = skeleton();
+    await gen(
+      {
+        udoVersion: 1,
+        resource: 'Account',
+        fields: {
+          password: { type: 'string', required: true, cast: 'hashed', hidden: true },
+          token: { type: 'text', nullable: true, cast: 'encrypted' },
+          flag: { type: 'boolean', cast: 'boolean' },
+        },
+      },
+      root,
+    );
+    const model = read(root, 'models/account_udo.go');
+    expect(model).toMatch(/Token +\*crypt\.Encrypted\[string\] +`json:"token" db:"token"`/);
+    expect(model).toContain('o.Raw("token", udogen.SecretPtr(m.Token))');
+    const forms = read(root, 'handlers/accounts/forms_udo.go');
+    expect(forms).toContain('\tif v := f.Password; v != nil {\n\t\thashed, err := udogen.Hash(r, *v)');
+    expect(forms).toContain('\t\tm.Token = new(crypt.NewEncrypted(*v))');
+    expect(forms).toContain('\t\t\thashed, err := udogen.Hash(r, *v)\n\t\t\tif err != nil {\n\t\t\t\treturn nil, err');
+    expect(forms).toContain('\t\t\tvalues["token"] = crypt.NewEncrypted(*v)');
+    expect(read(root, 'database/factories/account_udo.go')).toContain('m.Password = udogen.FactoryPassword()');
+    for (const cast of ['array', 'encrypted:array', 'hashed']) {
+      await expect(
+        gen({ udoVersion: 1, resource: 'Bad', fields: { n: { type: 'integer', cast } } }, skeleton()),
+      ).rejects.toThrow(new RegExp(`Bad\\.n: cast '${cast.replace(/[.:]/g, '.')}' is not supported by the laravel-go backend`));
+    }
   });
 });

@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { Eta } from 'eta';
 import type { UdoField } from '../../types.js';
 import { alignFields, alignKeyValues, goString, importBlock } from './names.js';
-import { localName, type GoField, type GoResource } from './resource.js';
+import { localName, SOFT_DELETE_SCOPE, type GoField, type GoResource } from './resource.js';
 import { goLiteral, hasDefault, isNumeric, STRING_TYPES } from './types.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -53,7 +53,7 @@ export function renderModel(r: GoResource): string {
 
   const relations = r.relations.map((rel) => ({
     name: rel.go,
-    type: rel.many ? `[]${rel.model}` : `*${rel.model}`,
+    type: rel.many ? `[]${rel.pivot?.type ?? rel.model}` : `*${rel.model}`,
     tag: `json:"${rel.key},omitzero" model:"${rel.tag}"`,
   }));
 
@@ -79,6 +79,64 @@ export function renderModel(r: GoResource): string {
   lines.push(`\treturn ${goString(r.table)}`);
   lines.push('}');
   lines.push('');
+  if (r.softDeletes) {
+    imports.add('go.laravel.com/model');
+    lines.push(`// ${SOFT_DELETE_SCOPE} keeps the ${r.table} rows that are not soft-deleted. A relation to`);
+    lines.push(`// ${r.resource} names it in its scope option, so a related ${r.resource} that was`);
+    lines.push("// deleted is left out, as Eloquent's SoftDeletes scope leaves it out.");
+    lines.push(`func (${r.resource}) ${SOFT_DELETE_SCOPE}(q *model.Builder[${r.resource}]) *model.Builder[${r.resource}] {`);
+    lines.push(`\treturn q.WhereNull(${goString(`${r.table}.deleted_at`)})`);
+    lines.push('}');
+    lines.push('');
+  }
+  if (r.appends.length > 0) {
+    for (const a of r.appends) {
+      lines.push(`// ${appendInterface(r, a)} is what ${r.resource}'s ${a.go} method, in ${r.modelFile}.go, satisfies.`);
+      lines.push(`type ${appendInterface(r, a)} interface {`);
+      lines.push(`\t${a.go}() ${a.returnType}`);
+      lines.push('}');
+      lines.push('');
+    }
+    lines.push('// UdoAppends adds the appended values to o, each from its method in');
+    lines.push(`// ${r.modelFile}.go. A value whose method is missing is null, so the app still`);
+    lines.push('// builds when the UDO gains an append; `udo gen` warns until the method exists.');
+    lines.push(`func (m *${r.resource}) UdoAppends(o *udogen.Object) {`);
+    for (const a of r.appends) {
+      lines.push(`\tif a, ok := any(m).(${appendInterface(r, a)}); ok {`);
+      lines.push(`\t\to.Value(${goString(a.name)}, a.${a.go}())`);
+      lines.push('\t} else {');
+      lines.push(`\t\to.Raw(${goString(a.name)}, udogen.Null())`);
+      lines.push('\t}');
+    }
+    lines.push('}');
+    lines.push('');
+  }
+  for (const rel of r.relations) {
+    if (!rel.pivot) continue;
+    const p = rel.pivot;
+    lines.push(`// ${p.type} is a ${rel.model} reached through ${r.resource}'s ${rel.key}, with the`);
+    lines.push('// two pivot keys of its join row (docs/WIRE.md section 5.3).');
+    lines.push(`type ${p.type} struct {`);
+    lines.push(`\t${rel.model}`);
+    lines.push('\tPivot struct {');
+    lines.push(
+      ...alignFields(
+        [
+          { name: p.parentGo, type: 'int64', tag: `json:"${p.parentColumn}" db:"${p.parentColumn}"` },
+          { name: p.relatedGo, type: 'int64', tag: `json:"${p.relatedColumn}" db:"${p.relatedColumn}"` },
+        ],
+        '\t\t',
+      ),
+    );
+    lines.push('\t} `json:"pivot" model:"join"`');
+    lines.push('}');
+    lines.push('');
+    lines.push(`// MarshalJSON encodes the ${rel.model} as it encodes alone, with its pivot object.`);
+    lines.push(`func (m ${p.type}) MarshalJSON() ([]byte, error) {`);
+    lines.push(`\treturn udogen.WithPivot(udogen.Related(&m.${rel.model}), udogen.Related(&m.Pivot)), nil`);
+    lines.push('}');
+    lines.push('');
+  }
   lines.push(`// MarshalJSON encodes a ${r.resource} as Eloquent's toArray() does, which is how`);
   lines.push('// it appears when another resource loads it as a relation (docs/WIRE.md');
   lines.push('// section 5.3): every column but the hidden ones, dates as instants, then the');
@@ -95,7 +153,7 @@ export function renderModel(r: GoResource): string {
     lines.push('\to.Raw("updated_at", udogen.InstantPtr(m.UpdatedAt))');
   }
   if (r.softDeletes) lines.push('\to.Raw("deleted_at", udogen.InstantPtr(m.DeletedAt))');
-  for (const a of r.appends) lines.push(`\to.Value(${goString(a.name)}, m.${a.go}())`);
+  if (r.appends.length > 0) lines.push('\tm.UdoAppends(o)');
   for (const rel of r.relations) {
     if (rel.many) {
       lines.push(`\tif len(m.${rel.go}) > 0 {`);
@@ -125,6 +183,11 @@ function encodeField(f: GoField, row: string, toArray: boolean): string {
   return enc(expr, f.field);
 }
 
+/** The unexported interface an appended value's method satisfies. */
+function appendInterface(r: GoResource, a: { go: string }): string {
+  return `udo${r.resource}${a.go}`;
+}
+
 export function renderModelExtension(r: GoResource): string {
   return renderTemplate('model-extension.go.eta', { r });
 }
@@ -150,7 +213,7 @@ export function renderResource(r: GoResource): string {
     if (f.hidden) continue;
     lines.push(`\to.Raw(${goString(f.name)}, ${encodeField(f, 'm', false)})`);
   }
-  for (const a of r.appends) lines.push(`\to.Value(${goString(a.name)}, m.${a.go}())`);
+  if (r.appends.length > 0) lines.push('\tm.UdoAppends(o)');
   if (r.timestamps) {
     lines.push('\to.Raw("created_at", udogen.InstantPtr(m.CreatedAt))');
     lines.push('\to.Raw("updated_at", udogen.InstantPtr(m.UpdatedAt))');
@@ -321,7 +384,9 @@ function fieldRules(f: GoField, r: GoResource, update: boolean): RuleSet {
   const references = field.type === 'foreignId' && typeof field.references === 'string' ? field.references.split('.') : null;
   const scoped = r.scopeParents && references !== null;
   if (references && !scoped && references[0] && references[1]) {
-    add('exists', `rule.Exists(${goString(references[0])}, ${goString(references[1])})`);
+    const parent = [...r.models.values()].find((m) => m.table === references[0]);
+    const trashed = parent?.columns.has('deleted_at') ? '.Where("deleted_at", nil)' : '';
+    add('exists', `rule.Exists(${goString(references[0])}, ${goString(references[1])})${trashed}`);
   }
 
   let ownUnique = field.unique === true;
@@ -438,7 +503,7 @@ export function renderForms(r: GoResource): string {
       let usesR = false;
       for (const f of writable) {
         const lines = fillField(f, f.field.required === true);
-        if (lines.some((l) => l.includes('udogen.InputJSON(r'))) usesR = true;
+        if (lines.some((l) => /udogen\.(InputJSON|Hash)\(r/.test(l))) usesR = true;
         if (lines.some((l) => l.includes('udogen.'))) imports.add(`${r.module}/udogen`);
         body.push(...lines);
       }
@@ -455,7 +520,7 @@ export function renderForms(r: GoResource): string {
       let usesR = false;
       for (const f of writable) {
         const lines = valueField(f);
-        if (lines.some((l) => l.includes('udogen.InputJSON(r'))) usesR = true;
+        if (lines.some((l) => /udogen\.(InputJSON|Hash)\(r/.test(l))) usesR = true;
         if (lines.some((l) => l.includes('udogen.'))) imports.add(`${r.module}/udogen`);
         body.push(...lines);
       }
@@ -475,6 +540,16 @@ function isIdentity(f: GoField): boolean {
 
 function fillField(f: GoField, required: boolean): string[] {
   const out: string[] = [];
+  if (f.cast === 'hashed') {
+    out.push(required ? `\tif v := f.${f.go}; v != nil {` : `\tif v, ok := f.${f.go}.Get(); ok && v != nil {`);
+    out.push(`\t\thashed, err := udogen.Hash(r, *v)`);
+    out.push('\t\tif err != nil {');
+    out.push('\t\t\treturn err');
+    out.push('\t\t}');
+    out.push(`\t\tm.${f.go} = ${f.pointer ? '&hashed' : 'hashed'}`);
+    out.push('\t}');
+    return out;
+  }
   if (f.field.type === 'json') {
     const present = required ? `f.${f.go} != nil` : `_, ok := f.${f.go}.Get(); ok`;
     out.push(`\tif ${present} {`);
@@ -502,6 +577,19 @@ function fillField(f: GoField, required: boolean): string[] {
 function valueField(f: GoField): string[] {
   const out: string[] = [];
   const key = goString(f.name);
+  if (f.cast === 'hashed') {
+    out.push(`\tif v, ok := f.${f.go}.Get(); ok {`);
+    out.push(`\t\tvalues[${key}] = nil`);
+    out.push('\t\tif v != nil {');
+    out.push(`\t\t\thashed, err := udogen.Hash(r, *v)`);
+    out.push('\t\t\tif err != nil {');
+    out.push('\t\t\t\treturn nil, err');
+    out.push('\t\t\t}');
+    out.push(`\t\t\tvalues[${key}] = hashed`);
+    out.push('\t\t}');
+    out.push('\t}');
+    return out;
+  }
   if (f.field.type === 'json') {
     out.push(`\tif _, ok := f.${f.go}.Get(); ok {`);
     out.push(`\t\traw, _, err := udogen.InputJSON(r, ${key})`);
@@ -530,7 +618,9 @@ function valueField(f: GoField): string[] {
 export function renderHandlers(r: GoResource): string {
   const imports = new Set<string>([
     'net/http',
+    'go.laravel.com/db',
     'go.laravel.com/model',
+    'go.laravel.com/routing',
     'go.laravel.com/web',
     `${r.module}/models`,
     `${r.module}/udogen`,
@@ -541,8 +631,56 @@ export function renderHandlers(r: GoResource): string {
   const tenantField = r.tenant ? r.fields.find((f) => f.name === r.tenant) : undefined;
   const ownerField = r.ownedBy ? r.fields.find((f) => f.name === r.ownedBy) : undefined;
   if (tenantField || ownerField) imports.add(`${r.module}/udogen/hooks`);
-  const eager = r.eagerLoad.map((rel) => goString(rel.loadName));
+  const eager = r.eagerLoad;
   const L: string[] = [];
+
+  const actions = writes ? ['Index', 'Show', 'Store', 'Update', 'Destroy'] : ['Index', 'Show'];
+  L.push(`// Override replaces generated actions. Set its fields from an init function in`);
+  L.push(`// ${r.pkg}.go, for example`);
+  L.push('//');
+  L.push('//\tfunc init() {');
+  L.push('//\t\tOverride.Store = func(r *web.Request) *web.Response {');
+  L.push('//\t\t\t// checks of your own, then the generated action:');
+  L.push('//\t\t\treturn udoStore(r)');
+  L.push('//\t\t}');
+  L.push('//\t}');
+  L.push('//');
+  L.push('// A nil field keeps the generated action. Every action has a field and a');
+  L.push("// generated udo function whatever the UDO's writes policy, so changing the");
+  L.push('// policy never breaks the build; only the routes follow it.');
+  L.push('var Override struct {');
+  L.push('\tIndex, Show, Store, Update, Destroy web.Handler');
+  L.push('}');
+  L.push('');
+  L.push(`// Resource is the route.Resource routes/api.go registers for /api/${r.routePath}:`);
+  L.push(
+    writes
+      ? '// index, show, store, update and destroy (the UDO\'s writes is open), each'
+      : `// index and show only (the UDO's writes is ${r.writes}), each`,
+  );
+  L.push('// answering through its Override when one is set.');
+  L.push('func Resource() routing.Resource {');
+  L.push('\treturn routing.Resource{');
+  L.push(
+    ...alignKeyValues(
+      [...actions.map((a): [string, string] => [a, `udoAction(&Override.${a}, udo${a})`]), ['Parameter', goString(r.routeParam)]],
+      '\t\t',
+    ),
+  );
+  L.push('\t}');
+  L.push('}');
+  L.push('');
+  L.push('// udoAction answers through the override, when set, else the generated action.');
+  L.push('func udoAction(override *web.Handler, generated web.Handler) web.Handler {');
+  L.push('\treturn func(r *web.Request) *web.Response {');
+  L.push('\t\tif *override != nil {');
+  L.push('\t\t\treturn (*override)(r)');
+  L.push('\t\t}');
+  L.push('');
+  L.push('\t\treturn generated(r)');
+  L.push('\t}');
+  L.push('}');
+  L.push('');
 
   L.push(`// udoPerPage is the index page size (the UDO's pageSize).`);
   L.push(`const udoPerPage = ${r.pageSize}`);
@@ -593,10 +731,47 @@ export function renderHandlers(r: GoResource): string {
   L.push('}');
   L.push('');
 
+  if (eager.length > 0) {
+    const tenantNeeded = eager.some((rel) => rel.tenantColumn !== null);
+    if (tenantNeeded) imports.add(`${r.module}/udogen/hooks`);
+    L.push("// udoWith eager-loads the UDO's eagerLoad relations for index and show. A");
+    L.push("// related model's soft-deleted rows and other tenants' rows are left out, as");
+    L.push("// its global scopes leave them out in PHP (a soft-deleting udo-gen model");
+    L.push(`// does it through its ${SOFT_DELETE_SCOPE} scope, named in the relation's tag).`);
+    L.push(`func udoWith(r *web.Request, query *model.Builder[${M}]) *model.Builder[${M}] {`);
+    if (tenantNeeded) L.push('\ttenant, hasTenant := hooks.CurrentTenant(r)');
+    else L.push('\t_ = r');
+    L.push('');
+    L.push('\treturn query.');
+    eager.forEach((rel, i) => {
+      const end = i === eager.length - 1 ? '' : '.';
+      if (!rel.filterDeleted && rel.tenantColumn === null) {
+        L.push(`\t\tWith(${goString(rel.loadName)})${end}`);
+        return;
+      }
+      const B = `*model.Builder[models.${rel.model}]`;
+      L.push(`\t\tWithQuery(${goString(rel.loadName)}, func(q ${B}) ${B} {`);
+      if (rel.filterDeleted) L.push(`\t\t\tq = q.WhereNull(${goString(`${rel.table}.deleted_at`)})`);
+      if (rel.tenantColumn !== null) {
+        L.push('\t\t\tif !hasTenant {');
+        L.push('\t\t\t\treturn q.WhereRaw("1 = 0")');
+        L.push('\t\t\t}');
+        L.push('');
+        L.push(`\t\t\treturn q.WhereEq(${goString(`${rel.table}.${rel.tenantColumn}`)}, tenant)`);
+      } else {
+        L.push('');
+        L.push('\t\t\treturn q');
+      }
+      L.push(`\t\t})${end}`);
+    });
+    L.push('}');
+    L.push('');
+  }
+
   const order = r.defaultSort
     ? `.${r.defaultSort.desc ? 'OrderByDesc' : 'OrderBy'}(${goString(r.defaultSort.column)})`
     : '';
-  const withCall = eager.length > 0 ? `.With(${eager.join(', ')})` : '';
+  const withQuery = (q: string) => (eager.length > 0 ? `udoWith(r, ${q})` : q);
   L.push(`// udoIndex lists ${r.table} a page at a time, as Laravel's paginated resource`);
   L.push('// collection does (docs/WIRE.md section 7).');
   L.push('func udoIndex(r *web.Request) *web.Response {');
@@ -612,7 +787,7 @@ export function renderHandlers(r: GoResource): string {
   L.push('\titems := [][]byte{}');
   L.push('\tif offset, ok := udogen.Offset(page, udoPerPage); ok {');
   L.push('\t\tquery, _ = udoQuery(r)');
-  L.push(`\t\trows, err := query${withCall}${order}.Limit(udoPerPage).Offset(offset).Get(r)`);
+  L.push(`\t\trows, err := ${withQuery('query')}${order}.Limit(udoPerPage).Offset(offset).Get(r)`);
   L.push('\t\tif err != nil {');
   L.push('\t\t\treturn udogen.Fail(err)');
   L.push('\t\t}');
@@ -627,15 +802,32 @@ export function renderHandlers(r: GoResource): string {
 
   L.push(`// udoShow answers one ${r.resource}, with its eager-loaded relations.`);
   L.push('func udoShow(r *web.Request) *web.Response {');
-  L.push(`\trow, fail := udoFind(r${eager.length > 0 ? `, ${eager.join(', ')}` : ''})`);
-  L.push('\tif fail != nil {');
-  L.push('\t\treturn fail');
-  L.push('\t}');
+  if (eager.length > 0) {
+    L.push(`\tid, ok := udogen.RouteKey(r, ${goString(r.routeParam)})`);
+    L.push('\tif !ok {');
+    L.push('\t\treturn udogen.NotFound()');
+    L.push('\t}');
+    L.push('\tquery, fail := udoQuery(r)');
+    L.push('\tif fail != nil {');
+    L.push('\t\treturn fail');
+    L.push('\t}');
+    L.push('\trow, err := udoWith(r, query).WhereEq("id", id).First(r)');
+    L.push('\tif err != nil {');
+    L.push('\t\treturn udogen.Fail(err)');
+    L.push('\t}');
+  } else {
+    L.push('\trow, fail := udoFind(r)');
+    L.push('\tif fail != nil {');
+    L.push('\t\treturn fail');
+    L.push('\t}');
+  }
   L.push('');
   L.push(`\treturn udogen.Item(http.StatusOK, ${fn}(&row, true))`);
   L.push('}');
 
-  if (writes) {
+  {
+    // Generated whatever writes says, so an override that calls one keeps
+    // building when the policy changes; the routes decide what is reachable.
     const names = formNames(r);
     L.push('');
     L.push(`// udoStore validates and stores a new ${r.resource}, answering 201 with the row`);
@@ -699,10 +891,10 @@ export function renderHandlers(r: GoResource): string {
     L.push('\t\treturn fail');
     L.push('\t}');
     if (r.softDeletes) {
-      imports.add('go.laravel.com/db');
       L.push('\tif err := model.Update(r, &row, db.Values{"deleted_at": udogen.Now(r)}); err != nil {');
     } else {
       L.push('\tif err := model.Delete(r, &row); err != nil {');
+      imports.delete('go.laravel.com/db');
     }
     L.push('\t\treturn udogen.Fail(err)');
     L.push('\t}');
@@ -724,7 +916,7 @@ function assignKey(f: GoField, variable: string): string {
 }
 
 export function renderHandlerScaffold(r: GoResource): string {
-  return renderTemplate('handlers.go.eta', { r, writes: r.writes === 'open' });
+  return renderTemplate('handlers.go.eta', { r });
 }
 
 export function renderHooks(module: string): string {
@@ -747,7 +939,14 @@ export function renderFactory(r: GoResource, factories: Set<string>): string {
       else unset.push(f.name);
       continue;
     }
-    const value = fakeValue(f, imports, r);
+    let value = fakeValue(f, imports, r);
+    if (f.cast === 'hashed') {
+      imports.add(`${r.module}/udogen`);
+      value = 'udogen.FactoryPassword()';
+    } else if (f.cast === 'encrypted') {
+      imports.add('go.laravel.com/crypt');
+      value = `crypt.NewEncrypted(${value})`;
+    }
     body.push(`\tm.${f.go} = ${value}`);
   }
   L.push(`// ${r.resource} makes a ${r.resource} with fake values for the columns that have no`);

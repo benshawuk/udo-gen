@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { UdoDocument } from '../../types.js';
 import { defaultTable, pascalToSnake, singularize } from '../../utils/naming.js';
+import { matchingBracket } from './source.js';
 
 /**
  * Naming for the laravel-go backend: Go identifiers from UDO snake_case
@@ -127,7 +128,84 @@ export function goModule(root: string): string {
 
 /** Every `type X struct` declared under `models/`, so relations name only models that exist. */
 export function knownModels(root: string): Set<string> {
-  return declared(join(root, 'models'), /^type\s+([A-Z]\w*)\s+struct\b/gm);
+  return new Set(scanModels(root).keys());
+}
+
+/** What udo gen needs to know about a model already in the app. */
+export interface ModelInfo {
+  name: string;
+  /** Its table: TableName's literal, else Laravel Go's plural snake_case of the type. */
+  table: string;
+  /** Its column fields, by column name. */
+  columns: Set<string>;
+  /** Its morph_to relation fields, by snake_case name (the morph name). */
+  morphTo: Set<string>;
+  /** The methods declared on it anywhere under models/. */
+  methods: Set<string>;
+}
+
+/**
+ * Every struct type declared under `models/` (test files aside), read well
+ * enough to tell which columns and methods a related model has: a relation
+ * to it can then honour its soft deletes and tenancy, and an appended value
+ * can be checked for its method.
+ */
+export function scanModels(root: string): Map<string, ModelInfo> {
+  const dir = join(root, 'models');
+  const models = new Map<string, ModelInfo>();
+  if (!existsSync(dir)) return models;
+  const texts = readdirSync(dir)
+    .filter((f) => f.endsWith('.go') && !f.endsWith('_test.go'))
+    .sort()
+    .map((f) => readFileSync(join(dir, f), 'utf8'));
+  for (const text of texts) {
+    for (const match of text.matchAll(/^type\s+([A-Z]\w*)\s+struct\s*\{/gm)) {
+      const name = match[1]!;
+      const open = match.index + match[0].length - 1;
+      let body: string;
+      try {
+        body = text.slice(open + 1, matchingBracket(text, open));
+      } catch {
+        continue;
+      }
+      const columns = new Set<string>();
+      const morphTo = new Set<string>();
+      for (const raw of codeOnlyLines(body)) {
+        const field = /^([A-Z]\w*)\s+[^`]+?\s*(`[^`]*`)?$/.exec(raw);
+        if (!field) continue;
+        const tag = field[2] ?? '';
+        const relation = /model:"([^"]*)"/.exec(tag)?.[1];
+        if (relation !== undefined) {
+          if (relation.split(',')[0] === 'morph_to') morphTo.add(goSnake(field[1]!));
+          continue;
+        }
+        const column = /db:"([^"]*)"/.exec(tag)?.[1]?.split(',')[0];
+        if (column === '-') continue;
+        columns.add(column || goSnake(field[1]!));
+      }
+      models.set(name, { name, table: defaultTable(name), columns, morphTo, methods: new Set() });
+    }
+  }
+  for (const text of texts) {
+    for (const match of text.matchAll(/^func\s*\(\s*\w*\s*\*?\s*([A-Z]\w*)\s*\)\s*([A-Z]\w*)\s*\(/gm)) {
+      const info = models.get(match[1]!);
+      if (!info) continue;
+      info.methods.add(match[2]!);
+      if (match[2] === 'TableName') {
+        const literal = /^\)\s*string\s*\{\s*return\s+"([^"]+)"/.exec(text.slice(match.index + match[0].length));
+        if (literal) info.table = literal[1]!;
+      }
+    }
+  }
+  return models;
+}
+
+/** The lines of a struct body, comments removed and strings kept, trimmed. */
+function codeOnlyLines(body: string): string[] {
+  return body
+    .split('\n')
+    .map((l) => l.replace(/\/\/.*$/, '').trim())
+    .filter((l) => l.length > 0);
 }
 
 /** Every `var X = factory.New` declared under `database/factories/`. */

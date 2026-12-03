@@ -17,8 +17,8 @@ import { defaultHeaders, replay, runSql, seedSql, send, type Driver, type Replay
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const repoRoot = resolve(here, '..', '..', '..');
-const devHome = process.env.UDO_GEN_DEV_HOME ?? join(homedir(), '.cache', 'udo-gen-dev');
-const skeleton = join(devHome, 'laravel-rust');
+export const devHome = process.env.UDO_GEN_DEV_HOME ?? join(homedir(), '.cache', 'udo-gen-dev');
+export const skeleton = join(devHome, 'laravel-rust');
 const passwordFile = join(devHome, 'mariadb-udo-verify.pw');
 
 export const toolchainEnv = (): NodeJS.ProcessEnv => {
@@ -135,28 +135,28 @@ export interface LiveReport {
   replays: Record<Driver, ReplayResult[]>;
 }
 
-function run(cmd: string, args: string[], cwd: string, env: NodeJS.ProcessEnv): { ok: boolean; out: string } {
+export function run(cmd: string, args: string[], cwd: string, env: NodeJS.ProcessEnv): { ok: boolean; out: string } {
   const res = spawnSync(cmd, args, { cwd, env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   return { ok: res.status === 0, out: `${res.stdout ?? ''}${res.stderr ?? ''}` };
 }
 
-function udo(args: string[]): { ok: boolean; out: string } {
+export function udo(args: string[]): { ok: boolean; out: string } {
   return run(join(repoRoot, 'node_modules', '.bin', 'tsx'), [join(repoRoot, 'src', 'cli.ts'), ...args], repoRoot, process.env);
 }
 
-const mariadbPassword = () => readFileSync(passwordFile, 'utf8').trim();
+export const mariadbPassword = () => readFileSync(passwordFile, 'utf8').trim();
 
-function databaseUrl(driver: Driver, database: string): string {
+export function databaseUrl(driver: Driver, database: string): string {
   return driver === 'postgres'
     ? `postgres://${process.env.USER ?? 'postgres'}@127.0.0.1/${database}`
     : `mariadb://udo_verify:${encodeURIComponent(mariadbPassword())}@127.0.0.1:3306/${database}`;
 }
 
-function sqlEnv(driver: Driver): NodeJS.ProcessEnv {
+export function sqlEnv(driver: Driver): NodeJS.ProcessEnv {
   return driver === 'mariadb' ? { ...process.env, MYSQL_PWD: mariadbPassword() } : process.env;
 }
 
-function createDatabase(driver: Driver, database: string): void {
+export function createDatabase(driver: Driver, database: string): void {
   if (driver === 'postgres') {
     execFileSync('dropdb', ['--if-exists', '-h', '127.0.0.1', database], { stdio: 'ignore' });
     execFileSync('createdb', ['-h', '127.0.0.1', database]);
@@ -174,7 +174,7 @@ export function dropDatabase(driver: Driver, database: string): void {
   }
 }
 
-function appEnv(driver: Driver, database: string): NodeJS.ProcessEnv {
+export function appEnv(driver: Driver, database: string): NodeJS.ProcessEnv {
   return {
     ...toolchainEnv(),
     APP_ENV: 'local',
@@ -192,7 +192,7 @@ function appEnv(driver: Driver, database: string): NodeJS.ProcessEnv {
   };
 }
 
-async function waitFor(port: number, ms = 20000): Promise<void> {
+export async function waitFor(port: number, ms = 20000): Promise<void> {
   const until = Date.now() + ms;
   for (;;) {
     try {
@@ -205,11 +205,11 @@ async function waitFor(port: number, ms = 20000): Promise<void> {
   }
 }
 
-function binary(app: string): string {
+export function binary(app: string): string {
   return join(app, 'target', 'debug', 'laravel-rust-skeleton');
 }
 
-async function serve(app: string, driver: Driver, database: string, port: number): Promise<ChildProcess> {
+export async function serve(app: string, driver: Driver, database: string, port: number): Promise<ChildProcess> {
   const child = spawn(binary(app), ['serve', '--host', '127.0.0.1', '--port', String(port)], {
     cwd: app,
     env: appEnv(driver, database),

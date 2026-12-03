@@ -214,7 +214,13 @@ plus every one of its `$appends` (`inResource: false` ones included), with
 its casts applied, and never its resource fields: a `date` column is a bare day (section
 6.2), and every other date-cast column (`datetime`, `created_at`,
 `updated_at`, `deleted_at`) is an instant in the section 6.3 format. A `belongsToMany` row
-also carries a `pivot` object holding the two pivot keys. The order of keys
+also carries a `pivot` object: the two pivot keys (each model's snake_case
+name with `_id`, integers), then every pivot column the relation's UDO
+declares, encoded by its type as section 6.1 says (a `date` bare, a
+`boolean` `true`/`false` on every database, a `decimal` as text, an enum as
+its value), then `created_at` and `updated_at` as section 6.3 instants when
+the pivot declares timestamps. A pivot whose relation declares only its
+table carries the two keys alone. The order of keys
 inside a related object is not part of the contract, and nor are the keys of
 a relation nested inside a related object (PHP snake-cases them, Go
 camel-cases them; the generated controllers load one level).
@@ -818,6 +824,12 @@ corpus, checked by each live suite's model-types contract step)
   `Project.owner`).
 - [ ] WIRE-35 A relation named by `belongsTo` loads and is sent under that
   name (`Project.reviewer`, from `reviewed_by`).
+- [ ] WIRE-36 A `belongsToMany` row's `pivot` carries the two keys, the
+  declared pivot columns encoded by type (a bare day, a real boolean on
+  MariaDB too, an enum value) and, when declared, the timestamps as
+  instants (`Project.tags[].pivot`: `role`, `added_on`, `pinned`,
+  `created_at`, `updated_at`); the pivot table comes from the generated
+  pivot migration.
 
 **Frontends**
 

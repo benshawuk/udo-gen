@@ -95,6 +95,14 @@ Master task list. Near-term goal: open-source the repo on GitHub.
       polymorphic resource exists in the examples. Moved out of the Article tour
       into a Comment snippet with the morph columns; a `morphName` that differs
       from the relation name is now passed to `morphTo()`.
+- [x] Pivot columns on `belongsToMany` (the model-types pivot gap): declared
+      inline in all four formats, typed on the `pivot` object, loaded and
+      encoded by the PHP (generated Pivot class), Go (join-row struct) and Rust
+      (`#[join_row]`) backends, with a create-once pivot migration on all three;
+      live on PostgreSQL and MariaDB. See docs/SPEC.md 3.3.
+- [ ] Spec 01's remainder: writing pivot rows (`sync` payload or endpoint),
+      `udo migrate` for pivot tables, custom pivot keys (and so pivot columns
+      on a model related to itself).
 
 ## Docs / examples
 

@@ -3,8 +3,9 @@
 Status: built. All five chunks (schema, authoring, TS generator, `udo check`
 and golden; the PHP, Go and Rust resources with their live contracts; and
 acceptance in a consuming app) are done on the recommended defaults of
-R-MT.1 to R-MT.6. Pivot columns beyond the two keys (with a pivot migration)
-are a follow-up, with spec 01.
+R-MT.1 to R-MT.6. Pivot columns beyond the two keys, and the pivot
+migration, are built too (section 4.2 and spec 01's inline declaration): the
+last parity gap with a hand-patched `model.ts` is closed.
 Written against `main` at `3a8ce75`. Absorbs spec 10 (timestamps as
 `InstantString`).
 
@@ -50,7 +51,8 @@ that real responses match the types.
 - Typing nested relations inside a related object (section 4.3).
 - Anything in the `autoform` target, which is being rewritten. Its artifacts
   simply do not run for a type-only description.
-- Pivot columns beyond the two keys (spec 01 owns pivots).
+- Writing pivot data (attach or sync with values from a request), which is
+  spec 01's write path. Reading pivot columns is in scope (section 4.2).
 
 ## 2. Background: the two wire forms of a row
 
@@ -174,7 +176,7 @@ time. Seed such rows with their timestamps, or backfill them.
 | implied `belongsTo` | `belongsTo` name, else the camelCase field name without `_id` | `TRelated \| null` |
 | `hasOne` | camelCase relation name | `TRelated \| null` |
 | `hasMany`, `morphMany` | camelCase relation name | `TRelated[]` |
-| `belongsToMany` | camelCase relation name | `(TRelated & { pivot: { {r}_id: number; {t}_id: number } })[]` |
+| `belongsToMany` | camelCase relation name | `(TRelated & { pivot: { {r}_id: number; {t}_id: number; ...columns; ...timestamps } })[]` |
 | `morphTo` with `models` | camelCase relation name | `ARelated \| BRelated \| null` |
 | `morphTo` without `models` | camelCase relation name | `unknown` |
 
@@ -184,7 +186,47 @@ soft-deleted or out-of-tenant parent loads as `null` (WIRE 5.3).
 Pivot keys are each model's snake_case name with `_id` (`project_id`,
 `tag_id`), as WIRE 5.3 and the Go backend already have them. When the two
 coincide (a model related to itself), the pivot is typed
-`{ [key: string]: number }`.
+`{ [key: string]: number }`, and may declare no columns.
+
+A `belongsToMany` whose `pivot` is the object form declares the pivot's own
+columns and timestamps (spec 01):
+
+```jsonc
+"tags": {
+  "type": "belongsToMany",
+  "model": "Tag",
+  "pivot": {
+    "table": "project_tag",
+    "columns": {
+      "role": { "type": "string", "values": ["lead", "member"], "default": "member" },
+      "added_on": { "type": "date" },
+      "pinned": { "type": "boolean", "default": false }
+    },
+    "timestamps": true
+  }
+}
+```
+
+Each column is a field definition of any type but `foreignId`, typed exactly
+as a field of that type is (WIRE 6): `role: 'lead' | 'member'`,
+`added_on: DayString`, `pinned: boolean`, then `created_at` and
+`updated_at` as `InstantString` when `timestamps` is true. The pivot object
+lists the two keys, the columns in declared order, then the timestamps. A
+column may not be named after a key, `id`, `created_at`, `updated_at`,
+`deleted_at` or `pivot`, and may not carry `hidden`, `inResource`,
+`belongsTo`, `references`, `onDelete`, `renamedFrom` or `format`.
+
+Each side types what its own declaration loads: a side that names the table
+bare (`"pivot": "project_tag"`) loads, and is typed with, the two keys only.
+Declare the columns on the side whose frontend reads them, or on both.
+
+Every backend loads and encodes the columns: PHP through a generated `Pivot`
+class (`app/Models/Generated/{Owner}{Relation}Pivot.php`) whose casts the
+relation uses (`->using(...)->withPivot(...)->withTimestamps()`), since
+Eloquent casts no pivot column itself and MariaDB would send a boolean as
+`0`/`1`; Go through a named join-row struct with its own `MarshalJSON`; Rust
+through a `#[join_row]` struct the framework's eager loader fills, so the
+pivot columns come from the same batched query as the related rows.
 
 ### 4.3 Nested relations are not typed
 
@@ -577,7 +619,19 @@ projects`), `Note` (a `morphTo notable` with `models: ["Project"]`), the
     }
   },
   "relationships": {
-    "tags": { "type": "belongsToMany", "model": "Tag", "pivot": "project_tag" },
+    "tags": {
+      "type": "belongsToMany",
+      "model": "Tag",
+      "pivot": {
+        "table": "project_tag",
+        "columns": {
+          "role": { "type": "string", "values": ["lead", "member"], "default": "member" },
+          "added_on": { "type": "date" },
+          "pinned": { "type": "boolean", "default": false }
+        },
+        "timestamps": true
+      }
+    },
     "notes": { "type": "morphMany", "model": "Note", "morphName": "notable" }
   },
   "controller": { "mode": "auto", "eagerLoad": ["company", "owner", "reviewer", "tags"] }
@@ -677,7 +731,7 @@ export type Relations = {
   company: CompanyRelated | null;
   owner: UserRelated | null;
   reviewer: UserRelated | null;
-  tags: (TagRelated & { pivot: { project_id: number; tag_id: number } })[];
+  tags: (TagRelated & { pivot: { project_id: number; tag_id: number; role: 'lead' | 'member'; added_on: DayString; pinned: boolean; created_at: InstantString; updated_at: InstantString } })[];
   notes: NoteRelated[];
 };
 
@@ -834,7 +888,14 @@ class Project extends Resource
 
     public function relationships(Relations $relations): void
     {
-        $relations->belongsToMany('tags', 'Tag')->pivot('project_tag');
+        $relations->belongsToMany('tags', 'Tag')
+            ->pivot('project_tag')
+            ->pivotColumns(function (Blueprint $t) {
+                $t->enum('role', ['lead', 'member'])->default('member');
+                $t->date('added_on');
+                $t->boolean('pinned')->default(false);
+            })
+            ->pivotTimestamps();
         $relations->morphMany('notes', 'Note', 'notable');
     }
 
@@ -916,7 +977,11 @@ func Project(r *gudo.Resource) {
 	})))
 
 	rel := r.Relations()
-	rel.BelongsToMany("tags", "Tag").Pivot("project_tag")
+	rel.BelongsToMany("tags", "Tag").Pivot("project_tag").PivotColumns(func(t *gudo.Blueprint) {
+		t.Enum("role", "lead", "member").Default("member")
+		t.Date("added_on")
+		t.Boolean("pinned").Default(false)
+	}).PivotTimestamps()
 	rel.MorphMany("notes", "Note").MorphName("notable")
 
 	r.Controller(gudo.AutoController().EagerLoad("company", "owner", "reviewer", "tags"))
@@ -1203,7 +1268,8 @@ and MariaDB, under the existing `UDO_LIVE_PHP`, `UDO_LIVE_GO` and
 
 **Scenario** (identical on every backend): two users (the type-only `User`;
 each harness supplies the hand-written model and table, as a real app
-would), a company, a project with two tags, a null reviewer, a null
+would), a company, a project with two tags (each pivot row with a `role`,
+an `added_on` day, a `pinned` flag and timestamps), a null reviewer, a null
 `due_at`, a `settings` value holding an empty object at depth, a budget, a
 start day and an `internal_note`. The harness writes the resource-field
 hooks (`can_edit` true for the owner, two `watchers` with `since_on` days,
@@ -1213,7 +1279,7 @@ hooks (`can_edit` true for the owner, two `watchers` with `since_on` days,
 
 | Body | Form | Proves |
 | --- | --- | --- |
-| `GET /api/projects/{reference}` | `Project` with `company`, `owner`, `reviewer` (`null`), `tags` with pivots | resource fields, `inResource` absent, relation keys and related forms, `UserRelated` without resource fields |
+| `GET /api/projects/{reference}` | `Project` with `company`, `owner`, `reviewer` (`null`), `tags` with pivots | resource fields, `inResource` absent, relation keys and related forms, `UserRelated` without resource fields, pivot columns typed (a bare day, a real boolean on MariaDB, an enum, the timestamps) |
 | `GET /api/projects` page 1, each row | `Project` | the same per index row |
 | `POST /api/projects` | `Project` (no relations) | store body, issued reference |
 | `GET /api/companies/{code}` | `Company` with `projects` | `ProjectRelated`: `internal_note`, `deleted_at` and `display_name` present, no resource fields |

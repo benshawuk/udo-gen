@@ -84,6 +84,7 @@ its underscores removed (`projects`, `orderitems`).
 | `go-handlers-extension` | `handlers/{pkg}/{pkg}.go` | scaffold-once; `controller: "custom"` opts out | `controller-extension` |
 | `go-fields` | `handlers/{pkg}/fields.go` | scaffold-once, only with `resourceFields`; `transformer: "custom"` opts out; warns with the hooks to add | `{R}Resource` over `{R}ResourceBase` |
 | `go-routes` | `routes/api.go` | idempotent sentinel-delimited patch (finalize) | `routes` |
+| `go-pivot-migration` | `database/migrations/{ts}_create_{pivot}_table.go`, plus `migrations.go` | create-once (custom), once both tables have a create migration; see docs/SPEC.md 3.3 | `pivot-migration` |
 | `go-migration-change` | `database/migrations/{ts}_{change}.go`, plus `migrations.go` | written by `udo migrate` | `migration-alter` |
 
 There is no `lang` artifact: Laravel Go ships Laravel's English validation
@@ -270,7 +271,11 @@ a relation to a model that is not in `models/` would not compile.
 - A `belongsToMany` relation's element type is a generated
   `{Resource}{Relation}Row`, the related model plus its join row, so each
   related row carries the WIRE 5.3 `pivot` object with the two pivot keys
-  (`{parent}_id`, `{related}_id`).
+  (`{parent}_id`, `{related}_id`). When the UDO declares pivot columns or
+  timestamps, the join row is a named `{Resource}{Relation}Pivot` struct
+  holding them too, typed as model fields of their type are, with a
+  `MarshalJSON` that encodes each by type (a `date.Date` bare, a `*bool`
+  as `true`/`false`, the timestamps as instants), after the two keys.
 - A related object is encoded by `udogen.Related`: a udo-gen model's own
   `MarshalJSON`, written as Eloquent's `toArray()` (every column but the
   hidden ones, a `date` as a bare day, other dates as instants, appended

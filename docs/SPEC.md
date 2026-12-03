@@ -160,15 +160,64 @@ Declared relationships (`relationships.{name}`):
 | --- | --- | --- |
 | `hasOne` | `model`, `foreignKey?` | `hasOne(Model::class, 'foreignKey')` |
 | `hasMany` | `model`, `foreignKey?` | `hasMany(Model::class, 'foreignKey')` |
-| `belongsToMany` | `model`, `pivot?` | `belongsToMany(Model::class, 'pivot')` |
+| `belongsToMany` | `model`, `pivot?` | `belongsToMany(Model::class, 'pivot')`, plus `->using(...)->withPivot(...)->withTimestamps()` for pivot columns |
 | `morphTo` | `morphName?` | `morphTo()` |
 | `morphMany` | `model`, `morphName?` | `morphMany(Model::class, 'morphName')` |
 
 `localKey` is accepted by the schema and reserved; v1 does not emit it.
 
-A `belongsToMany` pivot table is not created by v1; declare it as its own
-resource (typically `writes: "readonly"`, `controller: "custom"`,
-`timestamps: false`) when the migration is needed.
+`pivot` is the join table's name, or an object that also declares what each
+join row carries beyond its two keys (`docs/specs/01-pivot-tables.md`):
+
+```jsonc
+"tags": {
+  "type": "belongsToMany",
+  "model": "Tag",
+  "pivot": {
+    "table": "project_tag",                    // default: both models, snake_case, alphabetical
+    "columns": {                               // field definitions, any type but foreignId
+      "role": { "type": "string", "values": ["lead", "member"], "default": "member" },
+      "added_on": { "type": "date" }
+    },
+    "timestamps": true,                        // created_at and updated_at; default false
+    "migration": false                         // the table is created elsewhere; default true
+  }
+}
+```
+
+`"pivot": "project_tag"` is exactly `{ "table": "project_tag" }`. The keys
+are each model's snake_case name with `_id` (`project_id`, `tag_id`). The
+relation loads the declared columns and timestamps, each typed and encoded
+as a field of its type (section 5, WIRE 6), on the `pivot` object of every
+related row. A column may not be named after a key, `id`, `created_at`,
+`updated_at`, `deleted_at` or `pivot`, and may not carry `hidden`,
+`inResource`, `belongsTo`, `references`, `onDelete`, `renamedFrom` or
+`format`; a model related to itself (both keys `user_id`) may declare no
+columns. PUDO: `->pivot('project_tag')->pivotColumns(fn (Blueprint $t) =>
+...)->pivotTimestamps()`, `->pivotOwnedElsewhere()`; GUDO:
+`.PivotColumns(func(t *gudo.Blueprint) {...}).PivotTimestamps()`,
+`.PivotOwnedElsewhere()`; RUDO: `.pivot_columns(|t| {...}).pivot_timestamps()`,
+`.pivot_owned_elsewhere()`.
+
+**The pivot migration.** Every backend writes the pivot table's create
+migration once (the `pivot-migration`, `go-pivot-migration` and
+`rust-pivot-migration` artifacts): the two keys as foreign ids that cascade
+on delete, the declared columns, the timestamps when declared, and a unique
+index on the pair named `{table}_{own}_{related}_unique` (cut with a hash to
+63 characters when longer, as is any long foreign key name, for MySQL's and
+MariaDB's 64-character limit). It has no `id` column. It is written by the
+first `udo gen` run that finds a create migration for both tables (its own
+UDO's included), stamped one second after the later of the two, so it runs
+after both whatever order the UDOs were generated in; until then the plan
+reports `SKIP-PIVOT-PENDING`. Each run considers its own UDO's relations and
+those of every UDO snapshot, so generating the second table writes the pivot
+even when only the first declares the relation; when both declare it, the
+side that declares columns decides what the table holds. Nothing is written
+when the table already has a create migration (by file name, or created
+inside another migration), when a UDO owns the table as a resource, or with
+`migration: false`. `--force` re-emits udo-gen's own pivot migration in
+place and never a hand-written one. Change a pivot table that has run with a
+migration of your own: `udo migrate` does not diff pivots yet.
 
 ### 3.4 Controller
 
@@ -493,7 +542,9 @@ plan without writing.
 | --- | --- | --- |
 | model-base | `app/Models/Generated/{R}Base.php` | regenerated |
 | model-extension | `app/Models/{R}.php` | scaffold-once |
+| pivot-class | `app/Models/Generated/{R}{Relation}Pivot.php` | regenerated, one per `belongsToMany` whose pivot declares columns or timestamps |
 | migration | `database/migrations/{ts}_create_{table}_table.php` | create-once |
+| pivot-migration | `database/migrations/{ts}_create_{pivot}_table.php` | create-once, once both tables have a create migration (section 3.3) |
 | snapshot | `udo/.snapshots/{R}.snapshot.json` | create-once (updated by `udo migrate`) |
 | form-request | `app/Http/Requests/{R}Request.php` | regenerated, unless `request: "custom"` |
 | transformer | `app/Http/Resources/{R}Resource.php` | regenerated, unless `transformer: "custom"` or the UDO declares `resourceFields` |
@@ -559,7 +610,8 @@ wire in two forms (docs/WIRE.md 5.2 and 5.3), and the read types give both:
   target's `Related`: `T | null` for a `belongsTo` or `hasOne` (a filtered
   parent loads as null), `T[]` for `hasMany` and `morphMany`,
   `(T & { pivot: { {r}_id: number; {t}_id: number } })[]` for
-  `belongsToMany`. Targets are imported by path (`import type`), so a module
+  `belongsToMany`, its pivot also carrying the declared pivot columns and
+  timestamps (section 3.3). Targets are imported by path (`import type`), so a module
   depends on its own UDO alone; `udo gen` warns when a target has no module
   yet. A related object carries no relation keys of its own.
 - `Model = Shape & Partial<Relations>`: a body with whichever relations were

@@ -17,7 +17,7 @@ the recommended default unless Ben has ruled otherwise.
 
 | # | Item | Field note | Status | Spec |
 | --- | --- | --- | --- | --- |
-| 01 | Pivot tables for `belongsToMany` (migration, ordering, columns, sync, TS) | friction 3 | specced, needs rulings R1.1 to R1.4 | [01-pivot-tables.md](01-pivot-tables.md) |
+| 01 | Pivot tables for `belongsToMany` (migration, ordering, columns, sync, TS) | friction 3 | partly built: inline pivot columns and timestamps (all four formats), their types, loading on every backend, and the create-once pivot migration (unique index on the pair rather than R1.1's composite primary key; R1.2's dating rule; R1.4 yes). Still specced: `sync`, `udo migrate` for pivots, custom pivot keys | [01-pivot-tables.md](01-pivot-tables.md) |
 | 02 | Nested resources, multipart uploads, custom actions | friction 2 | specced, needs rulings R2.1, R2.2 (docs half done in `221401a`) | [02-nested-multipart-actions.md](02-nested-multipart-actions.md) |
 | 03 | `paginate: false` and the 200 cap | friction 1 | specced, needs rulings R3.1, R3.2 (`listPage`/`listAll` done in `221401a`) | [03-unpaginated-reads.md](03-unpaginated-reads.md) |
 | 04 | URPC transport: `configureUrpcForLaravel`, regenerated runtime | friction 8 | specced, needs rulings R4.1, R4.2 | [04-urpc-laravel-transport.md](04-urpc-laravel-transport.md) |
@@ -27,7 +27,7 @@ the recommended default unless Ben has ruled otherwise.
 | 08 | `udo gen <dir>` in foreign-key order | "went well" workaround | specced, needs ruling R8.1 | [08-batch-gen.md](08-batch-gen.md) |
 | 09 | Frontend defaults in `udo/config.json` | friction 6 (residual) | specced | [09-frontend-config-defaults.md](09-frontend-config-defaults.md) |
 | 10 | `created_at`/`updated_at` typed `InstantString` | friction 4 (residual) | absorbed by model-types; done in its chunk 1 | [10-timestamp-shape-types.md](10-timestamp-shape-types.md) |
-| - | Model types: relations, related form, resource fields, type-only descriptions, `udo check` | (Ben) | built: all five chunks (schema, authoring, TS generator, `udo check`, golden; PHP, Go and Rust resources with live contracts; acceptance) on the recommended defaults of R-MT.1 to R-MT.6; pivot columns beyond the two keys are a follow-up | [model-types.md](model-types.md) |
+| - | Model types: relations, related form, resource fields, type-only descriptions, `udo check` | (Ben) | built: all five chunks (schema, authoring, TS generator, `udo check`, golden; PHP, Go and Rust resources with live contracts; acceptance) on the recommended defaults of R-MT.1 to R-MT.6, and pivot columns with their migration (spec 01), so the pivot gap is closed | [model-types.md](model-types.md) |
 
 ## Already fixed (no spec)
 

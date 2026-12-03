@@ -199,7 +199,9 @@ slices.
 
 `r.has_one(name, Model)`, `r.has_many`, `r.belongs_to_many`, `r.morph_many`,
 `r.morph_to`, each returning `&mut Relation` with `.foreign_key(..)`,
-`.local_key(..)`, `.pivot(..)`, `.morph_name(..)` and, for a `morph_to`,
+`.local_key(..)`, `.pivot(..)`, `.pivot_columns(|t| {..})` (the pivot's own columns, declared as
+fields are), `.pivot_timestamps()`, `.pivot_owned_elsewhere()` (no pivot migration),
+`.morph_name(..)` and, for a `morph_to`,
 `.models([..])` (every possible parent, for the frontend type). There is no
 `belongs_to` relation method: it is inferred from
 `foreign_id(..).references(..)`, and named with `.belongs_to(..)` on the field.

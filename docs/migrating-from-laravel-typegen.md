@@ -22,6 +22,7 @@ keep it fresh in CI. This guide is the route across.
 | columns the Resource leaves out, still in the type | `"inResource": false`: out of `Project`, still in `ProjectRelated` |
 | hidden columns | `hidden: true`: in no type |
 | models a framework package owns | a type-only description (`"typeOnly": true`) |
+| `pivot` typed by hand (`role`, `created_at` on the join row) | the pivot's `columns` and `timestamps` on the `belongsToMany`, typed as fields are and loaded by every backend |
 
 `Shape` and every module's own exports are unchanged by any of this, so code
 that already imports `@/udo/Project` keeps compiling.

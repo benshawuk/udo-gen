@@ -1,6 +1,15 @@
 # 01 - Pivot tables for belongsToMany
 
-Status: specced. Depends on nothing; benefits from [08](08-batch-gen.md) (batch
+Status: partly built. The inline object form (`table`, `columns`,
+`timestamps`, `migration`) in all four authoring formats, the pivot types,
+`withPivot`/`withTimestamps` through a generated Pivot class (PHP), Go's
+join-row struct and Rust's `#[join_row]`, and the create-once pivot
+migration on all three backends are done (docs/SPEC.md 3.3). Deviations from
+this spec: the migration has a named unique index on the pair and no
+primary key (not R1.1's composite primary key); pending pivots are found
+from the UDO snapshots rather than `udo/.snapshots/pivots/`. Still to build:
+`foreignPivotKey`/`relatedPivotKey`, `onDelete`, `sync`, `udo migrate` for
+pivots and the two-sides-differ warning. Originally: specced. Depends on nothing; benefits from [08](08-batch-gen.md) (batch
 generation) and [04](04-urpc-laravel-transport.md) (for the URPC relation
 methods, see "URPC" below).
 

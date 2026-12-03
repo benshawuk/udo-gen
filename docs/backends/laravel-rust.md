@@ -30,6 +30,7 @@ which re-export the generated items and add to them. The two never share a file.
 | `rust-modules` | `src/models/generated/mod.rs`, `src/http/handlers/generated/mod.rs` | regenerate: a manifest of the directory |
 | `rust-routes` | `src/routes/udo.rs` | udo-gen's own file, one sentinel-delimited entry per resource |
 | `rust-routes` | `src/routes/mod.rs`, `src/routes/api.rs` | idempotent patch (`pub mod udo;`, and a first-line call to `crate::routes::udo::routes`) |
+| `rust-pivot-migration` | `database/migrations/{stamp}_create_{pivot}_table.rs` | create-once, once both tables have a create migration; see docs/SPEC.md 3.3 |
 | `rust-migration-alter` | `database/migrations/{stamp}_{change}.rs` | written by `udo migrate` |
 
 The frontend files are the shared TS layer's, exactly as with the PHP backend.
@@ -190,7 +191,11 @@ every column but the hidden ones (`inResource: false` ones included), the timest
 carries `#[serde(into = "crate::udo::runtime::RelatedForm")]` and a generated
 `impl From<{R}> for RelatedForm` that writes those keys with the same encoders as the resource, so
 `json!(model)` and every loaded relation are the related form. A `belongsToMany` row also carries
-its `pivot` object, `{"{own}_id": parent id, "{target}_id": row id}` (`wire::with_pivot`).
+its `pivot` object, `{"{own}_id": parent id, "{target}_id": row id}` (`wire::with_pivot`). When
+the UDO declares pivot columns or timestamps, the relation is `BelongsToMany<M, {R}{Relation}Pivot>`
+over a generated `#[join_row(table = "...")]` struct holding them, so the framework's eager
+loader reads them in the same batched query as the related rows; its generated `PivotColumns`
+impl writes each by type after the two keys (`wire::with_join_pivot`).
 
 Relations: every `foreignId` ending in `_id` gives `#[belongs_to] {name}: BelongsTo<M>`
 (`BelongsTo<Option<M>>` when nullable; the framework insists on the match). A `belongsTo` facet
@@ -503,12 +508,13 @@ The same run then checks the model types (docs/specs/model-types.md section 11,
 and the type-only `User`) into a second copy of the skeleton, proves a second `udo gen` changes
 nothing and the generated code is `cargo fmt` clean, then writes what the app would: its own
 `User` (the skeleton's, plus `last_seen_at`, the `avatar_url` append and its `RelatedForm`), a
-`GET /api/me` endpoint, the `display_name` append, the resource field hooks and the
-`project_tag` pivot table. After `cargo build` and `cargo clippy --all-targets -- -D warnings`, on
+`GET /api/me` endpoint, the `display_name` append and the resource field hooks (the
+`project_tag` pivot table is udo-gen's own migration). After `cargo build` and `cargo clippy --all-targets -- -D warnings`, on
 each database (`udo_rust_mt_<pid>`) it seeds two users, a company, two tags, a live project and a
 soft-deleted one, and captures the project's show (with `company`, `owner`, a `null` `reviewer`
 and `tags` with pivots), each index row, a store, the company's show (with `projects`) and the
 user endpoint, plus the related objects inside them. `checkBodies`
 (`tests/support/model-contract.ts`) holds each to the strict read schema and to the generated
 TypeScript type, with its negative controls; a body corrupted on purpose (a tag without its pivot,
-a resource field on a related user) must fail.
+a pivot day as an instant, a pivot boolean as `1`, a resource field on a related user) must fail.
+Each tag's pivot must carry its `role`, `added_on` day, `pinned` boolean and timestamps.

@@ -284,8 +284,11 @@ controller, while leaving write routes to the app.
 
 Nested endpoints and multipart payloads need explicit routing, authorization,
 validation, and upload rules. A UDO field list does not specify those rules, so
-they are not inferred. A many-to-many relationship also does not specify pivot
-columns, constraints, or lifecycle; create pivot migrations in the app.
+they are not inferred. A many-to-many relationship declares its pivot inline:
+`"pivot": { "table": "project_tag", "columns": {...}, "timestamps": true }`
+loads and types the pivot columns, and every backend writes the pivot table's
+migration once both of its tables exist (docs/SPEC.md section 3.3). Writing
+pivot rows (attach or sync) stays in the app.
 
 ### Dates on the wire
 
@@ -698,7 +701,9 @@ The full vocabulary maps 1:1 onto the JSONC syntax:
 - Composite indexes: `$table->index([...])` / `$table->unique([...], name: ...)`.
 - Relationships: `$relations->hasOne(...)`, `hasMany`, `belongsToMany`, `morphMany`,
   `morphTo`, with `foreignKey()`, `localKey()`, `pivot()`, `morphName()` modifiers,
-  and `models('Article', 'Video')` on a `morphTo`.
+  and `models('Article', 'Video')` on a `morphTo`. A `belongsToMany` also takes
+  `pivotColumns(fn (Blueprint $t) => ...)`, `pivotTimestamps()` and
+  `pivotOwnedElsewhere()`.
 - Views: override `views(Views $views)` and call `$views->form(...)`,
   `$views->table(...)`, `$views->card(...)` with named arguments.
 

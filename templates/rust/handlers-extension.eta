@@ -1,0 +1,10 @@
+//! The <%= it.resource %> API handlers. udo-gen wrote this file once; it is yours to edit.
+//!
+//! Every action comes from `generated/<%= it.module %>.rs`. To replace one, define `index`, `show`,
+//! `store`, `update` or `destroy` here: a local function shadows the re-exported one.
+<% if (it.writes === 'custom') { %>//!
+//! The UDO declares `writes: "custom"`: write your store, update and destroy actions here and
+//! route them yourself.
+<% } %>
+
+pub use super::generated::<%= it.module %>::*;

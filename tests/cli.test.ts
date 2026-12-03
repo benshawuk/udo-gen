@@ -37,8 +37,9 @@ describe('cli --backend', () => {
 
   it('migrate fails clearly for a backend with no migrate hook', () => {
     const out = mkdtempSync(join(tmpdir(), 'udo-cli-'));
-    const result = run(['migrate', EXAMPLE, '--out', out, '--backend', 'laravel-rust'], out);
+    // laravel-rust has a migrate hook now; laravel-go is the backend without one.
+    const result = run(['migrate', EXAMPLE, '--out', out, '--backend', 'laravel-go'], out);
     expect(result.status).toBe(2);
-    expect(result.stderr).toContain("The 'laravel-rust' backend does not support `udo migrate` yet.");
+    expect(result.stderr).toContain("The 'laravel-go' backend does not support `udo migrate` yet.");
   });
 }, 30_000);

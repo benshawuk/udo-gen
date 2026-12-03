@@ -1,0 +1,20 @@
+{
+  // Test-only resource for the laravel-rust live check: hashed and encrypted casts, a tenant key
+  // that is not a u64 (unsignedInteger), a nullable ownedBy column of another integer type, and a
+  // float with fractional bounds (the factory's float literals).
+  "$schema": "../../../../schema/udo-v1.schema.json",
+  "udoVersion": 1,
+  "resource": "Account",
+  "controller": { "mode": "auto", "ownedBy": "user_id" },
+  "fields": {
+    "organisation_id": { "type": "unsignedInteger", "required": true },
+    "user_id": { "type": "integer", "nullable": true },
+    "name": { "type": "string", "required": true },
+    "password": { "type": "string", "required": true, "hidden": true, "cast": "hashed" },
+    "pin": { "type": "string", "nullable": true, "hidden": true, "cast": "hashed" },
+    "api_token": { "type": "string", "nullable": true, "hidden": true, "cast": "encrypted" },
+    "note": { "type": "text", "nullable": true, "cast": "encrypted" },
+    "preferences": { "type": "json", "nullable": true, "cast": "encrypted:array" },
+    "ratio": { "type": "float", "required": true, "min": 0.5, "max": 2.5 }
+  }
+}

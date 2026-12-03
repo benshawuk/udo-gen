@@ -1,0 +1,12 @@
+{
+  // Test-only soft-deleting, tenant-scoped parent without a factory (laravel-rust live check).
+  "$schema": "../../../../schema/udo-v1.schema.json",
+  "udoVersion": 1,
+  "resource": "Folder",
+  "softDeletes": true,
+  "factory": false,
+  "fields": {
+    "organisation_id": { "type": "foreignId", "required": true, "references": "organisations.id" },
+    "name": { "type": "string", "required": true }
+  }
+}

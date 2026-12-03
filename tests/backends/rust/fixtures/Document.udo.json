@@ -1,0 +1,13 @@
+{
+  // Test-only child of Folder (laravel-rust live check): a tenant-scoped parent rule, and an
+  // eager load that must not show a soft-deleted parent.
+  "$schema": "../../../../schema/udo-v1.schema.json",
+  "udoVersion": 1,
+  "resource": "Document",
+  "controller": { "mode": "auto", "eagerLoad": ["folder"] },
+  "fields": {
+    "organisation_id": { "type": "foreignId", "required": true, "references": "organisations.id" },
+    "folder_id": { "type": "foreignId", "required": true, "references": "folders.id" },
+    "title": { "type": "string", "required": true }
+  }
+}

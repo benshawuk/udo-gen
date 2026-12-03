@@ -108,8 +108,20 @@ export interface Answer {
   text: string;
 }
 
+/**
+ * Headers every request carries, e.g. the live check's `X-Udo-User`, which its request guard
+ * reads. `send` callers can drop them for one request with `{ headers: {} }`.
+ */
+export const defaultHeaders: Record<string, string> = {};
+
 /** One HTTP request with the scenario's headers. `Host` names the scenario's base URL. */
-export function send(port: number, method: string, path: string, body?: unknown): Promise<Answer> {
+export function send(
+  port: number,
+  method: string,
+  path: string,
+  body?: unknown,
+  options: { headers?: Record<string, string> } = {},
+): Promise<Answer> {
   const host = new URL(scenario().baseUrl).host;
   const payload = body === undefined ? undefined : JSON.stringify(body);
   return new Promise((resolve, reject) => {
@@ -122,6 +134,7 @@ export function send(port: number, method: string, path: string, body?: unknown)
         headers: {
           Host: host,
           Accept: 'application/json',
+          ...(options.headers ?? defaultHeaders),
           ...(payload !== undefined
             ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) }
             : {}),

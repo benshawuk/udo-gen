@@ -33,24 +33,63 @@ which re-export the generated items and add to them. The two never share a file.
 
 The frontend files are the shared TS layer's, exactly as with the PHP backend.
 
+Before it writes anything, the first artifact (`rust-preflight`) checks what would stop the run
+part-way and fails with a message instead: an unsupported `cast`, a tenant key or `ownedBy`
+column that is not an integer, an `eagerLoad` the model cannot carry, a missing
+`src/routes/api.rs`, a udo-gen module block whose end marker is gone, and a module the app already
+declares for something else (the skeleton's `User`, below).
+
+A piece the UDO opts out of later (`factory: false`, `request: "custom"`, `transformer: "custom"`)
+leaves its regenerated file behind; the next `udo gen` deletes it and drops it from the
+`generated/mod.rs` manifest, with a warning naming the file. Only a file that starts with
+udo-gen's `DO NOT EDIT` header is ever deleted. With `controller: "custom"` the generated handlers
+file stays (the developer's handler module may still re-export it) and the warning says so.
+
 ### How the developer extends the generated code
 
 - **Model.** `src/models/{snake}.rs` does `pub use super::generated::{snake}::*;` and is the
   place for `impl {R} { ... }` blocks: methods, query scopes, and the accessors for `appends`
-  (the scaffold writes a stub per append, returning `Default::default()`). Inherent impls may live
-  in any module of the crate, so nothing needs editing in the generated file.
+  (the scaffold writes a stub per append returning `Default::default()`, or `None` when nullable:
+  every append type has a default, so the stub compiles and answers until the value is computed;
+  a date stub reads `0000-01-01`, an instant the Unix epoch, a uuid the nil uuid). Inherent impls
+  may live in any module of the crate, so nothing needs editing in the generated file.
 - **Handlers.** `src/http/handlers/{table}.rs` does `pub use super::generated::{table}::*;`. A
   function of the same name defined there (`pub async fn store(request: Request) ...`) shadows
-  the glob re-export, so the route uses it. That is how to override any one action.
+  the glob re-export, so the route uses it. That is how to override any one action. An override
+  that validates the request must call `crate::udo::runtime::validate(&request, Some(tenant))`,
+  not `request.validate()`: only `validate` hands the tenant to the tenant-scoped parent rules
+  (which otherwise refuse with a 500, below) and lists the errors in UDO order.
 - **Factory states.** Add an `impl {R}Factory { pub fn ... }` block in the model's own file.
 - **Inputs and resource.** With `request: "custom"` or `transformer: "custom"` the generated
   handlers import `Store{R}`/`Update{R}` or `resource` from `src/http/handlers/{table}.rs`
-  instead, where the developer writes them.
+  instead. The scaffold of that file starts them as copies of what udo-gen would generate, so the
+  app compiles and answers the contract until the developer changes them. A UDO switched to
+  `"custom"` after the file was scaffolded gets no copy (the file is the developer's); write them
+  there before building.
 - **Tenancy and the user.** `src/udo/hooks.rs` (below).
 
 Module declarations are kept sorted the way `rustfmt` sorts them, so `cargo fmt --check` stays
 clean after a patch, and every patch is keyed by a sentinel or the exact line, so a second run
-changes nothing.
+changes nothing. An attribute line in the block (`#[cfg(...)]`) stays with the declaration below
+it. A start marker without its end marker (`// <<< udo-gen:modules`) is an error, not a second
+block. Every generated file is laid out exactly as `rustfmt` would write it, also for names at the
+identifier limits (64-character columns, a 63-character resource); a unit test holds the output
+to rustfmt where the toolchain is installed.
+
+The call from `src/routes/api.rs` is added once. To route the generated resources from somewhere
+else, delete the call and leave a `// udo-gen:no-routes` comment in `api.rs`; udo-gen then leaves
+the file alone. A missing `src/routes/api.rs` is an error, not a new empty file.
+
+A module line the file already declares outside the block is adopted, not declared twice. For a
+model module that is only right when the developer's `src/models/{snake}.rs` re-exports
+`super::generated::{snake}`; otherwise generation stops before writing anything. That is the case
+of a `User` UDO against the skeleton: the skeleton's `src/models/user.rs` is the auth model
+(`#[derive(Authenticatable)]`, a `PasswordHash` password, the remember token), which a generated
+struct cannot carry. Keep it hand-written and give the UDO another resource name over the same
+table (`"resource": "Member", "table": "users"`), or replace `user.rs` with
+`pub use super::generated::user::*;` once the UDO carries every column the auth model needs and
+you derive `Authenticatable` elsewhere. The scaffolded `src/udo/hooks.rs` implements
+`TenantScope` for the skeleton's `User`; delete that impl if `User` becomes a generated model.
 
 ## Type mapping
 
@@ -73,6 +112,21 @@ changes nothing.
 | `binary` | `Vec<u8>` | `binary` | not writable through the API | `null` (mark it `hidden`) |
 | string `values` | a generated `#[derive(Enum)]` enum, one variant per value (`#[serde(rename = "...")]`) | `string` | `in` (`The selected :attribute is invalid.`) | the stored string |
 | numeric `values` | the integer type | the integer column | `one_of(...)` | number |
+
+`cast` (SPEC's Eloquent cast override) is honoured or refused, never ignored:
+
+| `cast` | Allowed on | Model field | Input field | Column | JSON |
+| --- | --- | --- | --- | --- | --- |
+| `hashed` | string-family types | `laravel::hash::PasswordHash` | `String` (the framework fills the hash; a nullable one is hashed by the handlers, `#[fill(skip)]`) | the type's own (`string`) | the stored hash when not `hidden` (as Laravel); normally `hidden` |
+| `encrypted` | string-family types | `laravel::crypt::Encrypted<String>` | `String` | `text` (ciphertext is longer than the value) | the decrypted value when not `hidden` |
+| `encrypted:array`, `:json`, `:object`, `:collection` | `json` | `Encrypted<serde_json::Value>` | `Value` | `text` | the decrypted value, as `wire::json` reads it |
+| `array`, `json`, `boolean`, `date`, `datetime`, `integer`, `float`, `decimal:{scale}`, ... | the type that already implies it | unchanged | unchanged | unchanged | unchanged |
+
+Any other cast, a hashed or encrypted field that is `unique`, indexed, has a `default` or
+`values`, and a cast on the wrong type, is a generation error. The framework never serialises a
+`PasswordHash` or an `Encrypted` (the model field is `#[serde(skip)]`), so such a column is absent
+from a related object even when it is visible on the resource itself. Encryption uses `APP_KEY`
+(and `APP_PREVIOUS_KEYS` to read), hashing the configured bcrypt rounds (`BCRYPT_ROUNDS`).
 
 Further rules, in Laravel's order (WIRE section 8.1): `format` (`email`, `url`, `uuid`, `ip`,
 slug as `regex`), `length` as `min_length`+`max_length` with Laravel's `size` message, `max`/`min`
@@ -105,7 +159,7 @@ hidden ones, with `serialize_with` helpers that print dates and instants in the 
 format, decimals at scale and JSON as PHP decodes it.
 
 Relations: every `foreignId` ending in `_id` gives `#[belongs_to] {name}: BelongsTo<M>`
-(`BelongsTo<Option<M>>` when nullable); `hasOne`, `hasMany` and `belongsToMany` map to
+(`BelongsTo<Option<M>>` when nullable; the framework insists on the match); `hasOne`, `hasMany` and `belongsToMany` map to
 `#[has_one]`, `#[has_many]` and `#[belongs_to_many(table = "pivot")]`. `morphTo` and `morphMany`
 are not generated (a UDO does not declare the morph columns or the parent models the framework
 needs); the model says so in its doc comment. A self `hasMany` whose default key column is
@@ -120,12 +174,20 @@ framework answers the other verbs 405 with a JSON `message`. `controller: "custo
 nothing.
 
 - **index** counts and pages the visible rows itself (`?page=` parsed as PHP's
-  `FILTER_VALIDATE_INT`), sorts by `defaultSort`, eager-loads `eagerLoad`, and builds Laravel's
-  `JsonResource::collection` envelope with absolute URLs from the request and the `UrlWindow`
-  link window (`wire::page_envelope`).
+  `FILTER_VALIDATE_INT`; a page past the largest `bigint` offset is simply empty), sorts by
+  `defaultSort`, eager-loads `eagerLoad`, and builds Laravel's `JsonResource::collection`
+  envelope with absolute URLs from the request and the `UrlWindow` link window
+  (`wire::page_envelope`).
+- **eager loads** see the related rows Laravel's scoped models would: not soft-deleted, and in
+  the current tenant when the related model is tenant-scoped (`TenantScope`, below), so a
+  trashed or foreign parent reads as `null`. An optional relation is loaded with a constrained
+  `with(R::rel.query(wire::related(..)))`; a `belongsTo` on a non-null key (`BelongsTo<M>`, which
+  the framework fails to load when its row is filtered out) is loaded by hand with one query per
+  request and written in its WIRE place among the relations.
 - **show**, **update**, **destroy** find the row among the visible ones (not soft-deleted, in the
-  current tenant) or answer 404 `{"message": "Not Found."}`, then 404 again when `ownedBy` does
-  not match. Update validates between the two, as Laravel binds the row, then runs the
+  current tenant: `wire::scoped(R::query(), ..)`, the model's own `TenantScope`) or answer 404
+  `{"message": "Not Found."}`, then 404 again when `ownedBy` does not match (a NULL owner matches
+  nobody). A key past `i64::MAX` is a 404, not a database error. Update validates between the two, as Laravel binds the row, then runs the
   FormRequest, then checks ownership.
 - **store** sets the tenant key and the `ownedBy` column through the create builder after
   filling the input, and answers 201 with the row re-read.
@@ -134,8 +196,15 @@ nothing.
   `{"message": "{R} deleted."}`.
 
 Middleware: `rust.middleware` in `udo/config.json` (Rust expressions) wraps the generated routes
-in `route.middleware(...).group(...)`. Without it, `routes.middleware` entries starting with
-`auth` map to `laravel::auth::Authenticate`; any other entry is reported as a warning.
+in `route.middleware(...).group(...)` (several as a tuple, `route.middleware((a, b))`, which the
+framework takes up to six of). Without it, a `routes.middleware` entry starting with `auth` maps
+to `laravel::auth::Authenticate::via::<G>()` for the request guard `G` that `rust.guard` names (a
+type implementing `laravel::auth::RequestGuard`, registered as a service, e.g. with
+`#[singleton]`); a guest then gets the framework's 401. Without `rust.guard`, the run warns and the
+entry maps to `crate::udo::runtime::MissingGuard`, which refuses every request with a 500 that
+says to set it: the routes never run unauthenticated. Any other entry is reported as a warning.
+(Bare `laravel::auth::Authenticate` is not used: outside the session-backed `web` group it fails
+every request with "no request guard".)
 
 ## Tenancy and `ownedBy`
 
@@ -146,20 +215,31 @@ handlers call:
 | --- | --- | --- |
 | `rust.tenant` | `async fn(&Request) -> laravel::Result<u64>` | `crate::udo::hooks::current_tenant` |
 | `rust.user` | `async fn(&Request) -> laravel::Result<Option<u64>>` | `crate::udo::hooks::current_user_id` |
+| `rust.guard` | a `RequestGuard` type, for `auth` middleware | none (`MissingGuard`, above) |
 
-`src/udo/hooks.rs` is scaffolded once: `current_user_id` reads `request.user::<User>()`, and
-`current_tenant` answers 500 until the developer says how the tenant is found. `rust` is an
+`src/udo/hooks.rs` is scaffolded once: `current_user_id` answers `None` (a guest, as Laravel's
+`$request->user()` is `null`) when no guard authenticated the request, else reads
+`request.user::<User>()`; `current_tenant` answers 500 until the developer says how the tenant is
+found. The live check runs the scaffolded `current_user_id` unchanged behind a request guard.
+
+The tenant key and the `ownedBy` column may be any integer type, nullable or not (the hooks'
+`u64` is converted with `wire::column_key`, a 500 if it does not fit); any other type is a
+generation error. `rust` is an
 optional object in the project config (added to `schema/udo-config.schema.json`); other backends
 ignore it.
 
 A tenant-scoped resource (SPEC section 5.2) filters every query by its tenant key, sets it on
 store, and leaves it out of the inputs. With parent validation on (the default), each
 `foreignId` with `references` is checked by a generated rule (`{Field}InTenant`) that looks the
-parent up through `runtime::TenantScope::in_tenant`, which udo-gen implements for every model it
-generates (filtering by the parent's own tenant key, or not at all). A parent model udo-gen did
-not generate implements `TenantScope` by hand. The current tenant reaches the rule through a
-Tokio task-local set around validation. With `parentValidation: false` the plain
-`exists("table", "column")` rule applies.
+parent up as Laravel's model query does: through `runtime::TenantScope`, in the current tenant
+(`in_tenant`) and not soft-deleted (`without_trashed`). udo-gen implements `TenantScope` for
+every model it generates; both methods default to no filter, so a model of your own that a
+generated resource references or eager-loads needs only `impl TenantScope for Model {}` (the
+scaffolded hooks do this for the skeleton's `User`), plus the methods it has a reason for. The
+current tenant reaches the rule through a Tokio task-local set by `runtime::validate`; the rule
+fails closed, answering a 500, when it runs without one (an override that called
+`request.validate()`). With `parentValidation: false` the plain `exists("table", "column")` rule
+applies, which, as WIRE section 8.1 says, sees soft-deleted and other tenants' rows.
 
 `controller.ownedBy` scopes index to the user's rows (401 without a user), stamps the column on
 store and answers 404 for another user's row.
@@ -170,12 +250,20 @@ store and answers 404 for another user's row.
 no rollback). Each table change is its own file, because MySQL and MariaDB commit every DDL
 statement at once and a failed second statement would leave the first applied:
 
-1. each `renamedFrom` rename: `table.rename_column(from, to)`;
+1. each `renamedFrom` rename: `table.rename_column(from, to)`; a renamed `foreignId` with a
+   foreign key gets `table.drop_foreign(old name)` before it and the key added back under the new
+   conventional name (`{table}_{column}_foreign`, hashed when long) after it, so a later drop
+   finds it;
 2. each added field: the same column statement as the create migration;
-3. each removed field: `table.drop_column(name)`;
-4. each changed field: a migration whose body is a TODO comment listing the changes and a
-   `todo!()`, so `migrate` stops there until the ALTER is written, plus a warning, as the PHP
-   backend warns.
+3. each removed field: `table.drop_column(name)`, after `table.drop_foreign(name)` for a
+   `foreignId` with a foreign key (MySQL and MariaDB refuse to drop a column a key uses);
+4. each field whose column changed (`type`, `nullable`, `default`, `length`, `precision`,
+   `scale`, `unique`, `index`, `references` or `onDelete`): a migration whose body is a TODO
+   comment listing the changes and a guard (`let pending = true; if pending { return Err(..) }`)
+   that stops `migrate` there, then `Ok(())`. Write the ALTER and delete the guard; the file
+   compiles as it stands and once resolved. A warning says so, as the PHP backend warns. A
+   change to validation alone (`required`, `max`, `min`, `values`, `format`, ...) writes no
+   migration: `udo gen` regenerates the inputs.
 
 Migrations need no registry: the skeleton's `migrations!("database/migrations")` macro compiles
 every file in the directory (and `build.rs` reruns when it changes). A new migration's stamp is
@@ -187,7 +275,9 @@ model, inputs and resource up to date, rebuild, and run `laravel migrate` (or
 ## Database compatibility
 
 The generated code uses only the framework's schema builder and typed queries, and never emits
-partial indexes, `jsonb`, `RETURNING`, concurrent index builds (`.online()`), or raw SQL. Index
+partial indexes, `jsonb`, concurrent index builds (`.online()`), or raw SQL. The framework's
+`create` reads the new row back with `INSERT ... RETURNING *` on PostgreSQL and MariaDB, so
+MariaDB must be 10.5 or later; on MySQL it reads it back by the last insert id. Index
 and constraint names keep the framework's `{table}_{columns}_{suffix}`; a longer name than 63
 characters (PostgreSQL's limit, which also keeps MySQL's 64) gets an explicit name ending in an
 8-character hash of the full name.
@@ -211,7 +301,7 @@ differences below come from its source, not from a run.
 | `uuid` | native `uuid` | native `uuid` | `char(36)` |
 | Enums (`values`) | `varchar(255)` | `varchar(255)` | `varchar(255)` |
 | Literal defaults on text, JSON | as written | as written | parenthesised as expressions by the framework |
-| New row's key | read back by the framework's `create`; the generated code issues no `RETURNING` | the same | the same |
+| New row's key | `INSERT ... RETURNING *` (the framework's `create`) | `INSERT ... RETURNING *`: MariaDB 10.5 or later | the framework's `create` inserts, then reads the row back by its last insert id |
 
 Timestamps compared with Laravel PHP: PHP's `timestamps()` makes `timestamp(0)` columns and
 writes the app timezone's wall clock (UTC by default; Implex writes local app time into MariaDB
@@ -224,7 +314,8 @@ offset. The JSON is the WIRE instant in UTC either way; with precision 6 it carr
 
 Other notes the generator raises as warnings: a `text`-family column marked `unique` or `index`
 cannot be indexed on MySQL or MariaDB without a prefix length (the index is left out), and a
-composite index over strings needing more than 3072 bytes in utf8mb4 is flagged.
+unique or indexed string, alone or in a composite index, needing more than 3072 bytes in utf8mb4
+(a single `length` over 768) is flagged.
 
 ## WIRE checklist
 
@@ -273,18 +364,21 @@ Live means the generated server, on both PostgreSQL and MariaDB. Unit means
   (`string` and `in`).
 - UUIDs read back lower case (PostgreSQL and MariaDB store them natively); Laravel on MySQL keeps
   the case sent.
-- A related object carries no appends of the related model (Laravel's `toArray()` includes them).
+- A related object carries no appends of the related model (Laravel's `toArray()` includes them),
+  and no `hashed` or `encrypted` column even when that column is not `hidden`.
 - `binary` columns are not writable through the API; `morphTo` and `morphMany` relations are not
   generated.
 - 404 messages are `Not Found.` and never name a model.
-- A route group with more than one middleware is written as `route.middleware((a, b))`; only the
-  single-middleware form follows the framework docs, and neither was exercised live.
+- `auth` middleware needs a request guard named in `rust.guard` (above); Laravel's `auth:sanctum`
+  has no direct equivalent.
 
 ## Verification
 
 Fast tests, in CI, without Rust or a database: `pnpm test` runs
 `tests/generate/laravel-rust.test.ts` (rendering of the wire fixture and every corpus UDO, rustfmt
-layout, name lengths, patch idempotence, scaffold-once, the migrate hook).
+layout, name lengths, patch idempotence and robustness, scaffold-once, stale-file removal, casts,
+key types, the migrate hook). Where the private toolchain is installed, the same run holds every
+file generated for a UDO with names at the identifier limits to `rustfmt`.
 
 The live check, `UDO_LIVE_RUST=1 pnpm vitest run tests/backends/rust` (or
 `tsx tests/backends/rust/live.ts`), needs the private toolchain and skeleton under
@@ -294,17 +388,28 @@ the pristine `laravel-rust` skeleton, PostgreSQL on 127.0.0.1 for role `benshaw`
 `mariadb-udo-verify.pw`. It:
 
 1. copies the skeleton (with `target/`) to `work/rust-live-<pid>/app`, adds the
-   `database-mysql` feature, and writes `udo/config.json` with `tenant.key = organisation_id`;
-2. runs `udo gen --backend laravel-rust` through the CLI for 14 UDOs: the wire fixture, every
-   corpus UDO, and four test-only parents in `tests/backends/rust/fixtures/`; then once more to
-   prove no Rust file changes;
-3. writes the scenario's hooks (user 7, tenant 3) and `display_name` accessor where a developer
-   would;
+   `database-mysql` feature, and writes `udo/config.json` with `tenant.key = organisation_id`,
+   `routes.middleware: ["auth:sanctum"]` and `rust.guard` naming a test request guard (the user
+   whose id the `X-Udo-User` header names; every request sends user 7);
+2. runs `udo gen --backend laravel-rust` through the CLI for 18 UDOs: the wire fixture, every
+   corpus UDO, and the test-only UDOs in `tests/backends/rust/fixtures/` (parents, `Account` with
+   hashed and encrypted casts, a `u32` tenant key and a nullable `i32` `ownedBy`, a soft-deleting
+   `Folder` without a factory, its child `Document`, and `Gadget` with a custom transformer and
+   request); then once more to prove no Rust file changes;
+3. writes what a developer would: the tenant (3) in the scaffolded hooks (the user hook stays as
+   scaffolded), the request guard, the `display_name` accessor, and a `Document` `store` override
+   that calls `request.validate()`;
 4. runs `cargo fmt --check`, `cargo build`, `cargo clippy --all-targets -- -D warnings` and
    `cargo test --lib`;
 5. on each database (`udo_rust_live_<pid>`): `migrate`, starts the server, replays every exchange
    of `tests/fixtures/wire/exchanges.json` on a freshly seeded database comparing status and body
-   (keys in order), runs the extra probes and the URPC proof;
-6. runs `udo migrate` for an added `priority` and a `hours` to `effort_hours` rename, `udo gen`,
-   rebuilds, migrates both databases again and reads a row back;
+   (keys in order), runs the extra probes, the review regression probes (401 for a guest, keys
+   and pages past `i64::MAX`, hashed and encrypted columns read raw from the database and never
+   returned when hidden, the nullable owner, soft-deleted and other-tenant parents in eager loads
+   and the tenant rule, the fail-closed rule in the override, the custom scaffolds) and the URPC
+   proof;
+6. runs `udo migrate` for an added `priority`, a `hours` to `effort_hours` rename, a schema change
+   (a guarded TODO that is built, then resolved) next to a validation-only change (no file), and
+   a `foreignId` renamed and then dropped (foreign keys dropped first); `udo gen`, rebuilds,
+   migrates both databases again and reads a row back;
 7. stops the servers, drops both databases and removes the work directory.

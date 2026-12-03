@@ -3,7 +3,7 @@ import type { UdoDocument, UdoField } from '../../types.js';
 import { defaultTable } from '../../utils/naming.js';
 import type { UdoDiff } from '../migration-alter.js';
 import { STRING_TYPES } from './describe.js';
-import { chain, constraintName, indexName, str } from './syntax.js';
+import { CALL_WIDTH, call, chain, constraintName, indexName, str } from './syntax.js';
 
 /**
  * Laravel Rust migrations (`database/migrations/*.rs`, each a forward-only `migrate` function the
@@ -38,6 +38,11 @@ function literal(value: string | number | boolean): string {
 }
 
 function baseCall(name: string, field: UdoField): string[] {
+  // A hash fits a string, but a ciphertext is longer than the value and is not JSON: Laravel
+  // stores encrypted casts in text columns.
+  if (field.cast && field.cast.startsWith('encrypted')) {
+    return [field.type === 'mediumText' || field.type === 'longText' ? baseCall(name, { ...field, cast: undefined })[0]! : `text(${str(name)})`];
+  }
   const integer = INTEGER_METHODS[field.type];
   if (integer) return [`${integer[0]}(${str(name)})`, ...(integer[1] ? ['unsigned()'] : [])];
   switch (field.type) {
@@ -67,6 +72,28 @@ const ON_DELETE: Record<string, string> = {
   'no action': 'no_action_on_delete()',
 };
 
+/**
+ * `tx.schema().{method}(table, |table| { body })`, laid out as rustfmt lays it out. The closure
+ * stays beside the table name while both fit `fn_call_width`; else each argument goes on its own
+ * line and the body four spaces deeper. `body` receives the statement indent to use.
+ */
+export function schemaCall(method: string, table: string, body: (indent: string) => string[]): string[] {
+  const inline = `${str(table)}, |table| {`.length <= CALL_WIDTH;
+  if (inline) {
+    return ['    tx.schema()', `        .${method}(${str(table)}, |table| {`, ...body('            '), '        })', '        .await'];
+  }
+  return [
+    '    tx.schema()',
+    `        .${method}(`,
+    `            ${str(table)},`,
+    '            |table| {',
+    ...body('                '),
+    '            },',
+    '        )',
+    '        .await',
+  ];
+}
+
 /** The statements that add one column, with its default, unique index, index and foreign key. */
 export function columnPlan(table: string, name: string, field: UdoField, indent = '            '): ColumnPlan {
   const warnings: string[] = [];
@@ -78,6 +105,11 @@ export function columnPlan(table: string, name: string, field: UdoField, indent 
   if ((field.unique || field.index) && textLike) {
     warnings.push(
       `${table}.${name}: a ${field.type} column cannot be indexed on MySQL or MariaDB without a prefix length; index skipped, add one by hand.`,
+    );
+  }
+  if ((field.unique || field.index) && field.type === 'string' && (field.length ?? 255) * 4 > INNODB_KEY_BYTES) {
+    warnings.push(
+      `${table}.${name}: a ${field.unique ? 'unique' : 'index'} key on string(${field.length}) needs more than ${INNODB_KEY_BYTES} bytes in utf8mb4; shorten the column (length) for MySQL and MariaDB.`,
     );
   }
   const unique = field.unique && !textLike;
@@ -127,8 +159,8 @@ export interface CreateMigration {
 
 export function renderCreateMigration(doc: UdoDocument): CreateMigration {
   const table = doc.table ?? defaultTable(doc.resource);
-  const indent = '            ';
   const warnings: string[] = [];
+  const body = (indent: string): string[] => {
   const lines = [`${indent}table.id();`];
   for (const [name, field] of Object.entries(doc.fields)) {
     const plan = columnPlan(table, name, field, indent);
@@ -154,6 +186,9 @@ export function renderCreateMigration(doc: UdoDocument): CreateMigration {
     }
   }
   if (composites.length > 0) lines.push('', ...composites);
+  return lines;
+  };
+  const statement = schemaCall('create', table, body);
   const notes = warnings.map((w) => `// NOTE: ${w}`);
   const contents = [
     `//! Generated once by udo-gen from the ${doc.resource} UDO. Change the table with \`udo migrate\`,`,
@@ -164,11 +199,7 @@ export function renderCreateMigration(doc: UdoDocument): CreateMigration {
     ...notes,
     ...(notes.length > 0 ? [''] : []),
     "pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {",
-    '    tx.schema()',
-    `        .create(${str(table)}, |table| {`,
-    ...lines,
-    '        })',
-    '        .await',
+    ...statement,
     '}',
     '',
   ].join('\n');
@@ -183,22 +214,50 @@ export interface AlterStep {
   warning?: string;
 }
 
-function alterFile(doc: UdoDocument, summary: string, body: string[], todo = false): string {
+/** `//! text` in lines of at most 100 characters. */
+function docLines(text: string): string[] {
+  const lines: string[] = [];
+  let line = '//!';
+  for (const word of text.split(' ')) {
+    if (line !== '//!' && line.length + 1 + word.length > 100) {
+      lines.push(line);
+      line = '//!';
+    }
+    line = `${line} ${word}`;
+  }
+  return [...lines, line];
+}
+
+type Body = string[] | ((indent: string) => string[]);
+
+function alterFile(doc: UdoDocument, summary: string, body: Body, todo = false): string {
   const table = doc.table ?? defaultTable(doc.resource);
   const head = [
-    `//! Generated by \`udo migrate\` from the ${doc.resource} UDO: ${summary}.`,
+    ...docLines(`Generated by \`udo migrate\` from the ${doc.resource} UDO: ${summary}.`),
     '//! Forward-only, one table change per file: MySQL and MariaDB commit each DDL statement at once.',
     '',
     'use laravel::db::AnyTransaction;',
     '',
   ];
   if (todo) {
+    // Compiles as written: the guard stops `migrate` here until the ALTER is written and the
+    // guard deleted, and the function then returns `Ok(())`.
     return [
       ...head,
       "pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {",
-      ...body.map((l) => `    // ${l}`),
-      `    let _ = (tx, ${str(table)});`,
-      `    todo!(${str(`write the ALTER for ${summary}, then delete this line`)})`,
+      ...(typeof body === 'function' ? body('') : body).map((l) => `    // ${l}`),
+      '    //',
+      '    // Write the ALTER here, for example:',
+      `    // tx.schema().alter(${str(table)}, |table| { ... }).await?;`,
+      '    //',
+      '    // Then delete this guard, which stops `migrate` until you do.',
+      '    let pending = true;',
+      '    if pending {',
+      '        let _ = tx;',
+      `        let message = ${str(`Write the ALTER for ${summary}, then delete the guard.`)};`,
+      '        return Err(laravel::abort_with(500, message));',
+      '    }',
+      '    Ok(())',
       '}',
       '',
     ].join('\n');
@@ -206,47 +265,96 @@ function alterFile(doc: UdoDocument, summary: string, body: string[], todo = fal
   return [
     ...head,
     "pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {",
-    '    tx.schema()',
-    `        .alter(${str(table)}, |table| {`,
-    ...body,
-    '        })',
-    '        .await',
+    ...schemaCall('alter', table, typeof body === 'function' ? body : () => body),
     '}',
     '',
   ].join('\n');
 }
 
-/** The forward migrations for a diff, in order: renames, additions, drops, then changed fields. */
-export function alterSteps(doc: UdoDocument, diff: UdoDiff): AlterStep[] {
+/**
+ * Field properties that change the column itself. A change to any other property (`required`,
+ * `max`, `min`, `values`, `format`, ...) is validation only: `udo gen` regenerates the inputs and
+ * no migration is written.
+ */
+export const SCHEMA_PROPERTIES = new Set([
+  'type', 'nullable', 'default', 'length', 'precision', 'scale', 'unique', 'index', 'references', 'onDelete',
+]);
+
+/** The name of a column's foreign key, as the create migration gave it (hashed when long). */
+export function foreignKeyName(table: string, column: string): string {
+  return constraintName(indexName(table, [column], 'foreign'));
+}
+
+const hasForeignKey = (field: UdoField | undefined): boolean =>
+  field?.type === 'foreignId' && typeof field.references === 'string';
+
+/**
+ * The forward migrations for a diff, in order: renames, additions, drops, then changed fields.
+ * `snapshot` is the UDO as last migrated; it tells whether a renamed column had a foreign key.
+ */
+export function alterSteps(doc: UdoDocument, diff: UdoDiff, snapshot?: UdoDocument): AlterStep[] {
   const table = doc.table ?? defaultTable(doc.resource);
-  const indent = '            ';
   const steps: AlterStep[] = [];
-  for (const { from, to } of diff.renamed) {
+  for (const { from, to, field } of diff.renamed) {
+    // A foreign key keeps the name it was created under, so a later drop of the renamed column
+    // would not find it: drop it, rename, and add it back under the new conventional name.
+    const fk = hasForeignKey(snapshot?.fields[from]) || (snapshot === undefined && hasForeignKey(field));
+    if (fk) {
+      steps.push({
+        slug: `drop_foreign_${from}_on_${table}`,
+        contents: alterFile(doc, `drop the foreign key of ${table}.${from} before renaming it`, (indent) =>
+          call(indent, 'table.drop_foreign', [str(foreignKeyName(table, from))], ';'),
+        ),
+      });
+    }
     steps.push({
       slug: `rename_${from}_to_${to}_on_${table}`,
-      contents: alterFile(doc, `rename ${table}.${from} to ${to}`, [`${indent}table.rename_column(${str(from)}, ${str(to)});`]),
+      contents: alterFile(doc, `rename ${table}.${from} to ${to}`, (indent) =>
+        call(indent, 'table.rename_column', [str(from), str(to)], ';'),
+      ),
     });
+    if (fk && hasForeignKey(field)) {
+      const [refTable, refColumn] = field.references!.split('.');
+      const calls = [`foreign(${str(to)})`, `references(${str(refTable!)}, ${str(refColumn ?? 'id')})`];
+      if (foreignKeyName(table, to) !== indexName(table, [to], 'foreign')) calls.push(`name(${str(foreignKeyName(table, to))})`);
+      if (field.onDelete) calls.push(ON_DELETE[field.onDelete]!);
+      steps.push({
+        slug: `add_foreign_${to}_on_${table}`,
+        contents: alterFile(doc, `add the foreign key of ${table}.${to}`, (indent) => chain(indent, 'table', calls)),
+      });
+    }
   }
   for (const { name, field } of diff.added) {
-    const plan = columnPlan(table, name, field, indent);
+    const plan = columnPlan(table, name, field);
     steps.push({
       slug: `add_${name}_to_${table}`,
-      contents: alterFile(doc, `add ${table}.${name}`, plan.lines),
+      contents: alterFile(doc, `add ${table}.${name}`, (indent) => columnPlan(table, name, field, indent).lines),
       warning: plan.warnings.join(' ') || undefined,
     });
   }
-  for (const { name } of diff.removed) {
+  for (const { name, field } of diff.removed) {
+    // MySQL and MariaDB refuse to drop a column a foreign key still uses.
+    if (hasForeignKey(field)) {
+      steps.push({
+        slug: `drop_foreign_${name}_on_${table}`,
+        contents: alterFile(doc, `drop the foreign key of ${table}.${name}`, (indent) =>
+          call(indent, 'table.drop_foreign', [str(foreignKeyName(table, name))], ';'),
+        ),
+      });
+    }
     steps.push({
       slug: `drop_${name}_from_${table}`,
-      contents: alterFile(doc, `drop ${table}.${name}`, [`${indent}table.drop_column(${str(name)});`]),
+      contents: alterFile(doc, `drop ${table}.${name}`, (indent) => call(indent, 'table.drop_column', [str(name)], ';')),
     });
   }
   for (const c of diff.changed) {
-    const props = c.changes.map((x) => `${x.property}: ${JSON.stringify(x.before)} -> ${JSON.stringify(x.after)}`);
+    const schema = c.changes.filter((x) => SCHEMA_PROPERTIES.has(x.property));
+    if (schema.length === 0) continue;
+    const props = schema.map((x) => `${x.property}: ${JSON.stringify(x.before)} -> ${JSON.stringify(x.after)}`);
     steps.push({
       slug: `change_${c.name}_on_${table}`,
       contents: alterFile(doc, `change ${table}.${c.name}`, ['TODO: udo-gen does not write type or constraint changes.', ...props], true),
-      warning: `Field '${c.name}' changed (${c.changes.map((x) => x.property).join(', ')}). The migration is a TODO that stops \`migrate\` until you write the ALTER.`,
+      warning: `Field '${c.name}' changed (${schema.map((x) => x.property).join(', ')}). The migration stops \`migrate\` until you write the ALTER and delete its guard.`,
     });
   }
   return steps;

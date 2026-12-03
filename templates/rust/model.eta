@@ -17,8 +17,8 @@ pub struct <%= it.resource %> {
 <%= it.body %>
 }
 
-impl crate::udo::runtime::TenantScope for <%= it.resource %> {
-    fn in_tenant(query: Builder<Self>, <%= it.tenantParam %>: u64) -> Builder<Self> {
-<%= it.tenant %>
-    }
+<% if (it.scopes) { %>impl crate::udo::runtime::TenantScope for <%= it.resource %> {
+<%= it.scopes %>
 }
+<% } else { %>impl crate::udo::runtime::TenantScope for <%= it.resource %> {}
+<% } %>

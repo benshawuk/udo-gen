@@ -31,7 +31,11 @@
         "middleware": {
           "type": "array",
           "items": { "type": "string" },
-          "description": "Rust middleware expressions wrapped around the generated routes, e.g. [\"laravel::auth::Authenticate\"]. Overrides the mapping of routes.middleware."
+          "description": "Rust middleware expressions wrapped around the generated routes, e.g. [\"laravel::auth::Authenticate::via::<crate::http::guards::ApiTokens>()\"]. Overrides the mapping of routes.middleware."
+        },
+        "guard": {
+          "type": "string",
+          "description": "Path of the RequestGuard type (e.g. crate::http::guards::ApiTokens) that an 'auth' entry of routes.middleware maps to, as Authenticate::via::<G>(). Without it, an 'auth' entry refuses every request with a 500 that asks for this key."
         }
       }
     },

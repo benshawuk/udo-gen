@@ -438,6 +438,8 @@ function urpcProof(app: string, port: number, work: string): Step {
   const script = `
 import { configureUrpc } from '@/lib/urpc/client';
 import { project } from '@/udo/Project.urpc';
+import { matter } from '@/udo/Matter.urpc';
+import { displayReference } from '@/udo/Matter';
 import type { Shape } from '@/udo/Project';
 
 const base = 'http://127.0.0.1:${port}';
@@ -490,6 +492,13 @@ out.push('update hours ' + updated.hours);
 await project.remove(created.id);
 out.push('remove ok');
 if (all.length !== 3 || created.budget !== '12.50' || updated.hours !== 4.5) throw new Error('unexpected values: ' + out.join('; '));
+// The route-key client: member calls by reference, never by id.
+const issued = await matter.create({ title: 'URPC berth' });
+if (!/^scc-\\d{4}-0013$/.test(issued.reference)) throw new Error('create issued ' + issued.reference);
+if ((await matter.get(issued.reference)).id !== issued.id) throw new Error('get by reference');
+if ((await matter.update(issued.reference, { title: 'URPC berth II' })).title !== 'URPC berth II') throw new Error('update by reference');
+await matter.remove(issued.reference);
+out.push('matter by reference ' + displayReference(issued.reference));
 console.log(out.join('; '));
 `;
   writeFileSync(join(proofDir, 'proof.mts'), script);

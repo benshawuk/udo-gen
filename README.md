@@ -292,7 +292,7 @@ and `InstantString` template literal types. Every backend writes a `date`
 field as a bare day: the generated Laravel API Resource formats it with
 `?->toDateString()`, since Laravel's own `date` cast would hand it a Carbon
 that JSON-encodes as an instant (the day before, east of UTC). Datetime and
-timestamp casts serialize as ISO instants. A related object loaded through a
+timestamp casts serialise as ISO instants. A related object loaded through a
 relation keeps Laravel's own serialisation (docs/WIRE.md section 5.3).
 
 ### Route keys

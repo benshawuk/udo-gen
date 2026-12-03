@@ -87,4 +87,17 @@ const gone = await project.get(created.id as number).then(
 );
 assert(gone, 'the removed row still reads');
 
-console.log('URPC OK: list, listPage, listAll, get, create, update, remove');
+// The route-key client: member calls by reference, never by id.
+const { matter } = await import(pathToFileURL(join(app, 'resources/js/udo/Matter.urpc.ts')).href);
+const { displayReference } = await import(pathToFileURL(join(app, 'resources/js/udo/Matter.ts')).href);
+const matters = (await matter.list()) as { reference: string }[];
+assert(matters.every((m) => /^scc-\d{4}-\d{4,}$/.test(m.reference)), 'list rows carry their reference');
+const issued = (await matter.create({ title: 'URPC berth' })) as { id: number; reference: string; title: string };
+assert(/^scc-\d{4}-0013$/.test(issued.reference), `create issues the next reference: ${issued.reference}`);
+assert(((await matter.get(issued.reference)) as { id: number }).id === issued.id, 'get by reference');
+const renamed = (await matter.update(issued.reference, { title: 'URPC berth II' })) as { title: string };
+assert(renamed.title === 'URPC berth II', 'update by reference');
+await matter.remove(issued.reference);
+assert(displayReference(issued.reference) === issued.reference.toUpperCase(), 'displayReference');
+
+console.log('URPC OK: list, listPage, listAll, get, create, update, remove; matter by reference');

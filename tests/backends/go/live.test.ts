@@ -176,7 +176,7 @@ function binary(): string {
 }
 
 const databases = [
-  { label: 'PostgreSQL', url: () => `postgres://${process.env.USER ?? 'benshaw'}@127.0.0.1/${pgName}`, port: 18761 },
+  { label: 'PostgreSQL', url: () => `postgres://${process.env.USER ?? 'postgres'}@127.0.0.1/${pgName}`, port: 18761 },
   { label: 'MariaDB', url: mariadbURL, port: 18762 },
 ];
 

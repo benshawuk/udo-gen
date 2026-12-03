@@ -4,8 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { Eta } from 'eta';
 import type { ProjectConfig } from '../../config.js';
 import { snakeToPascal } from '../../utils/naming.js';
-import { describe, NUMERIC_TYPES, STRING_TYPES, type RustColumn, type RustResource } from './describe.js';
-import { attribute, call, chain, str, useBlock } from './syntax.js';
+import { describe, NUMERIC_TYPES, STRING_TYPES, type RustColumn, type RustRelation, type RustResource } from './describe.js';
+import { CALL_WIDTH, MAX_WIDTH, assign, assignCall, attribute, call, chain, letChain, letClosure, str, useBlock } from './syntax.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const rustTemplateDir = resolve(here, '..', '..', '..', 'templates', 'rust');
@@ -54,9 +54,11 @@ function columnLines(r: RustResource): string[] {
   for (const c of r.columns) {
     if (c.ident !== c.name) lines.push(`    #[column(${str(c.name)})]`);
     if (c.udo.default !== undefined && c.udo.default !== null) lines.push('    #[default]');
-    if (c.hidden) lines.push('    #[serde(skip)]');
+    // The framework never serialises a hash or a ciphertext: `#[model]` requires the skip.
+    const skip = c.hidden || c.cast !== undefined;
+    if (skip) lines.push('    #[serde(skip)]');
     else if (c.ident !== c.name) lines.push(`    #[serde(rename = ${str(c.name)})]`);
-    if (!c.hidden && c.ser) lines.push(...attribute('    ', 'serde', [`serialize_with = ${str(c.ser)}`]));
+    if (!skip && c.ser) lines.push(...attribute('    ', 'serde', [`serialize_with = ${str(c.ser)}`]));
     lines.push(`    pub ${c.ident}: ${c.rust},`);
   }
   const stamp = ['    #[serde(serialize_with = "crate::udo::runtime::ser::optional_instant")]'];
@@ -82,14 +84,12 @@ export function renderModel(doc: RustResource['doc'], config?: ProjectConfig): s
   for (const w of wrappers) imports.add(`laravel::model::${w}`);
   const related = [...new Set(r.relations.map((rel) => rel.model))].filter((m) => m !== r.resource);
   for (const m of related) imports.add(`crate::models::${m}`);
-  imports.add('laravel::db::Builder');
-
   const enumBlocks = enums.map((c) => {
     const e = c.enumType!;
     return [
       `/// The values of \`${r.resource}::${c.ident}\`.`,
       '#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]',
-      `pub enum ${e.name} {`,
+      ...(`pub enum ${e.name} {`.length <= MAX_WIDTH ? [`pub enum ${e.name} {`] : [`pub enum ${e.name}`, '{']),
       ...e.variants.flatMap((v) => [`    #[serde(rename = ${str(v.value)})]`, `    ${v.ident},`]),
       '}',
     ].join('\n');
@@ -100,9 +100,27 @@ export function renderModel(doc: RustResource['doc'], config?: ProjectConfig): s
   const skipped = r.skippedRelations.map((s) =>
     ['///', ...wrap(`The \`${s.name}\` relation is not generated: ${s.reason}.`, 100).map((l) => `/// ${l}`)].join('\n'),
   );
-  const tenant = r.tenant
-    ? call('        ', 'query.filter', [`${r.resource}::${r.columns.find((c) => c.name === r.tenant)!.ident}.eq(tenant)`], '')
-    : ['        query'];
+  const scopes: string[] = [];
+  if (r.tenant) {
+    const column = r.columns.find((c) => c.name === r.tenant)!;
+    scopes.push(
+      [
+        '    fn in_tenant(query: Builder<Self>, tenant: u64) -> Builder<Self> {',
+        ...call('        ', 'query.filter', [`Self::${column.ident}.eq(tenant)`], ''),
+        '    }',
+      ].join('\n'),
+    );
+  }
+  if (r.softDeletes) {
+    scopes.push(
+      [
+        '    fn without_trashed(query: Builder<Self>) -> Builder<Self> {',
+        ...call('        ', 'query.filter', ['Self::deleted_at.is_null()'], ''),
+        '    }',
+      ].join('\n'),
+    );
+  }
+  if (scopes.length > 0) imports.add('laravel::db::Builder');
   return render('model', {
     resource: r.resource,
     snake: r.snake,
@@ -111,8 +129,7 @@ export function renderModel(doc: RustResource['doc'], config?: ProjectConfig): s
     enums: enumBlocks.join('\n\n'),
     body: [...fields, ...(relations.length > 0 ? ['', ...relations] : [])].join('\n'),
     notes: skipped.join('\n'),
-    tenant: tenant.join('\n'),
-    tenantParam: r.tenant ? 'tenant' : '_tenant',
+    scopes: scopes.join('\n\n'),
     factory: (doc.factory ?? 'auto') !== false,
   });
 }
@@ -122,11 +139,9 @@ export function renderModelExtension(doc: RustResource['doc'], config?: ProjectC
   const imports = new Set<string>();
   r.appends.forEach((a) => a.imports.forEach((i) => imports.add(i)));
   const accessors = r.appends.map((a) => {
-    const body = a.nullable
-      ? 'None'
-      : ['String', 'bool', 'f64', 'Value', 'Decimal'].includes(a.rust) || /^[iu]\d+$/.test(a.rust)
-        ? 'Default::default()'
-        : `todo!("compute ${a.name}")`;
+    // Every append type has a `Default` (a date is 0000-01-01, an instant the Unix epoch, a uuid
+    // the nil uuid), so the stub compiles and answers until the developer computes the value.
+    const body = a.nullable ? 'None' : 'Default::default()';
     return [
       `    /// The \`${a.name}\` append, read back in every API response. Compute it here.`,
       `    pub fn ${a.ident}(&self) -> ${a.rust} {`,
@@ -162,6 +177,11 @@ function regexArg(pattern: string): string {
   // Laravel writes `/.../flags`; the framework's `regex` takes the bare pattern.
   const match = /^\/(.*)\/[a-z]*$/s.exec(pattern);
   return str(match ? match[1]! : pattern);
+}
+
+/** A nullable `hashed` column: the handlers hash it, since no fill turns `Option<String>` into a hash. */
+export function hashedByHandler(c: RustColumn): boolean {
+  return c.cast === 'hashed' && c.nullable;
 }
 
 export interface InputWarning {
@@ -270,12 +290,15 @@ function inputStruct(r: RustResource, update: boolean, warnings: InputWarning[])
     if (c.serverManaged || c.udo.type === 'binary') continue;
     const required = c.udo.required === true;
     const sometimes = update || !required;
-    const type = sometimes ? `Sometimes<${c.rust}>` : c.rust;
+    const type = sometimes ? `Sometimes<${c.inputRust}>` : c.inputRust;
     const lead: string[] = [];
     if (!sometimes) lead.push('required');
     else if (!c.nullable || (update && required)) lead.push(`required.message(${str(c.invalid)})`);
     const args = [...lead, ...derivedRules(r, c, update, warnings), `invalid = ${str(c.invalid)}`];
     if (c.ident !== c.name) lines.push(`    #[serde(rename = ${str(c.name)})]`);
+    // The framework hashes a `String` into a `PasswordHash` column but has no fill from an
+    // `Option<String>`, so the handlers hash a nullable `hashed` field themselves.
+    if (hashedByHandler(c)) lines.push('    #[fill(skip)]');
     lines.push(...attribute('    ', 'validate', args));
     lines.push(`    pub ${c.ident}: ${type},`);
   }
@@ -283,8 +306,8 @@ function inputStruct(r: RustResource, update: boolean, warnings: InputWarning[])
   return lines;
 }
 
-export function renderInput(doc: RustResource['doc'], config?: ProjectConfig): { contents: string; warnings: InputWarning[] } {
-  const r = describe(doc, config);
+/** The items of an input module (structs, `WireInput`, `position`, tenant rules) and their imports. */
+function inputParts(r: RustResource): { imports: Set<string>; items: string; warnings: InputWarning[] } {
   const warnings: InputWarning[] = [];
   const store = inputStruct(r, false, warnings);
   const update = inputStruct(r, true, [] as InputWarning[]);
@@ -292,7 +315,7 @@ export function renderInput(doc: RustResource['doc'], config?: ProjectConfig): {
   const imports = new Set<string>(['laravel::validation::Sometimes', `crate::models::${r.resource}`, 'crate::udo::runtime']);
   for (const c of r.columns) {
     if (c.serverManaged || c.udo.type === 'binary') continue;
-    c.imports.forEach((i) => imports.add(i));
+    c.inputImports.forEach((i) => imports.add(i));
     if (c.enumType) imports.add(`crate::models::${c.enumType.name}`);
   }
   for (const rule of ['StrictBoolean', 'TimeOfDay', 'JsonArray']) {
@@ -306,13 +329,14 @@ export function renderInput(doc: RustResource['doc'], config?: ProjectConfig): {
       imports.add(`crate::models::${parent}`);
       const rule = `${snakeToPascal(c.name)}InTenant`;
       return [
-        `/// \`${c.name}\` must name a \`${parent}\` row of the current tenant (seen through \`TenantScope\`).`,
+        `/// \`${c.name}\` must name a \`${parent}\` row of the current tenant that is not soft-deleted (seen`,
+        '/// through `TenantScope`). It fails closed: validate with `runtime::validate`, which sets the tenant.',
         `pub struct ${rule};`,
         '',
         `impl ValidationRule for ${rule} {`,
         "    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {",
-        `        let find = |key: u64| ${parent}::query().filter(${parent}::id.eq(key));`,
-        `        runtime::exists_in_tenant::<${parent}, _>(field, find).await`,
+        ...letClosure('        ', 'find', 'key: u64', `${parent}::query()`, `filter(${parent}::id.eq(key))`),
+        '        runtime::exists_in_tenant(field, find).await',
         '    }',
         '}',
       ].join('\n');
@@ -322,15 +346,40 @@ export function renderInput(doc: RustResource['doc'], config?: ProjectConfig): {
   }
   const fields = r.columns.filter((c) => !c.serverManaged && c.udo.type !== 'binary');
   const positions = fields.map((c, i) => `        ${str(c.name)} => ${i},`);
+  const wireInput = (name: string) =>
+    [
+      `impl runtime::WireInput for ${name}${r.resource} {`,
+      '    fn position(field: &str) -> usize {',
+      '        position(field)',
+      '    }',
+      '}',
+    ].join('\n');
+  const items = [
+    [...store, '', ...update].join('\n'),
+    wireInput('Store'),
+    wireInput('Update'),
+    [
+      '/// Each field\'s place in the UDO, the order a 422 body lists failing fields in.',
+      'fn position(field: &str) -> usize {',
+      '    match field {',
+      ...positions,
+      '        _ => usize::MAX,',
+      '    }',
+      '}',
+    ].join('\n'),
+    ...tenantRules,
+  ];
+  return { imports, items: items.join('\n\n'), warnings };
+}
+
+export function renderInput(doc: RustResource['doc'], config?: ProjectConfig): { contents: string; warnings: InputWarning[] } {
+  const r = describe(doc, config);
+  const { imports, items, warnings } = inputParts(r);
   return {
     contents: render('input', {
       resource: r.resource,
-      snake: r.snake,
-      module: r.module,
       uses: useBlock(imports).join('\n'),
-      body: [...store, '', ...update].join('\n'),
-      positions: positions.join('\n'),
-      rules: tenantRules.join('\n\n'),
+      items,
       binary: r.columns.filter((c) => c.udo.type === 'binary').map((c) => c.name),
     }),
     warnings,
@@ -362,14 +411,25 @@ function encode(c: { type: RustColumn['udo']['type']; nullable: boolean; scale?:
   }
 }
 
-export function renderResource(doc: RustResource['doc'], config?: ProjectConfig): string {
-  const r = describe(doc, config);
+/**
+ * A visible `hashed` or `encrypted` column as Laravel reads it back: the stored hash, or the
+ * decrypted value (the model itself never serialises either).
+ */
+function encodeCast(c: RustColumn): string {
+  const access = `record.${c.ident}`;
+  if (c.cast === 'hashed') return c.nullable ? `json!(${access}.as_ref().map(|hash| hash.as_str()))` : `json!(${access}.as_str())`;
+  if (c.udo.type === 'json') return c.nullable ? `wire::optional_decrypted_json(&${access})` : `wire::json(&${access})`;
+  return c.nullable ? `json!(${access}.as_deref())` : `json!(${access}.as_str())`;
+}
+
+/** The `resource` function and its imports. */
+function resourceParts(r: RustResource): { imports: Set<string>; items: string } {
   const insert = (key: string, value: string, indent = '    ') =>
     call(indent, 'data.insert', [`${str(key)}.into()`, value], ';');
   const lines: string[] = [...insert('id', 'json!(record.id)')];
   for (const c of r.columns) {
     if (c.hidden) continue;
-    lines.push(...insert(c.name, encode({ type: c.udo.type, nullable: c.nullable, scale: c.udo.scale }, `record.${c.ident}`)));
+    lines.push(...insert(c.name, c.cast ? encodeCast(c) : encode({ type: c.udo.type, nullable: c.nullable, scale: c.udo.scale }, `record.${c.ident}`)));
   }
   for (const a of r.appends) {
     lines.push(...insert(a.name, encode({ type: a.type, nullable: a.nullable }, `record.${a.ident}()`)));
@@ -379,17 +439,33 @@ export function renderResource(doc: RustResource['doc'], config?: ProjectConfig)
     lines.push(...insert('updated_at', 'wire::optional_instant(&record.updated_at)'));
   }
   for (const rel of r.relations) {
-    lines.push(`    if let Some(loaded) = record.${rel.field}.try_loaded() {`);
+    // rustfmt breaks a two-call chain wider than `chain_width`, and the brace then goes below.
+    lines.push(
+      ...(`record.${rel.field}.try_loaded()`.length <= CALL_WIDTH
+        ? [`    if let Some(loaded) = record.${rel.field}.try_loaded() {`]
+        : ['    if let Some(loaded) = record', `        .${rel.field}`, '        .try_loaded()', '    {']),
+    );
     lines.push(...insert(rel.key, 'json!(loaded)', '        '));
     lines.push('    }');
   }
   const imports = new Set(['serde_json::Map', 'serde_json::Value', 'serde_json::json', `crate::models::${r.resource}`]);
   if (lines.some((l) => l.includes('wire::'))) imports.add('crate::udo::runtime as wire');
-  return render('resource', {
-    resource: r.resource,
-    uses: useBlock(imports).join('\n'),
-    body: lines.join('\n'),
-  });
+  const items = [
+    `/// A ${r.resource} as the API reads it back (udo-gen docs/WIRE.md section 5): \`id\`, the visible`,
+    '/// fields in UDO order, the appends, the timestamps, then the relations that were loaded.',
+    `pub fn resource(record: &${r.resource}) -> Map<String, Value> {`,
+    '    let mut data = Map::new();',
+    ...lines,
+    '    data',
+    '}',
+  ].join('\n');
+  return { imports, items };
+}
+
+export function renderResource(doc: RustResource['doc'], config?: ProjectConfig): string {
+  const r = describe(doc, config);
+  const { imports, items } = resourceParts(r);
+  return render('resource', { resource: r.resource, uses: useBlock(imports).join('\n'), items });
 }
 
 // ---------------------------------------------------------------------------
@@ -401,14 +477,76 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
   const hooks = hookPaths(config);
   const R = r.resource;
   const col = (name: string) => `${R}::${r.columns.find((c) => c.name === name)?.ident ?? name}`;
-  const tenantLine = r.tenant ? [`    let tenant = ${hooks.tenant}(&request).await?;`] : [];
+  const tenantLine = r.tenant ? assign('    ', 'let tenant', `${hooks.tenant}(&request).await?`) : [];
   const userLine = (required: boolean) =>
     r.ownedBy
       ? required
-        ? [`    let user = wire::require_user(${hooks.user}(&request).await?)?;`]
-        : [`    let user = ${hooks.user}(&request).await?;`]
+        ? assign('    ', 'let user', `wire::require_user(${hooks.user}(&request).await?)?`)
+        : assign('    ', 'let user', `${hooks.user}(&request).await?`)
       : [];
   const visibleArgs = r.tenant ? 'tenant' : '';
+  // Eager loads see only the related rows Laravel's scoped models would: not soft-deleted, and
+  // in the current tenant when the related model is tenant-scoped (`TenantScope`).
+  const scope = r.tenant ? 'Some(tenant)' : 'None';
+  const byHand = r.eagerLoad.filter((rel) => rel.required);
+  const eagerLines = r.eagerLoad
+    .filter((rel) => !rel.required)
+    .flatMap((rel) => {
+      const arg = `${R}::${rel.field}.query(wire::related(${scope}))`;
+      const laid = call('    ', 'query = query.with', [arg], ';');
+      // An argument still too long on its own line: rustfmt breaks it before `.query`.
+      return laid.length === 3 && laid[1]!.length > MAX_WIDTH
+        ? [laid[0]!, `        ${R}::${rel.field}`, `            .query(wire::related(${scope})),`, laid[2]!]
+        : laid;
+    });
+  /** A non-optional `belongsTo` eager load, by hand: the parents a scoped query sees, or `null`. */
+  const n = (rel: RustRelation) => byHand.indexOf(rel);
+  const parentsOf = (rel: RustRelation, rows: string | null) => {
+    const keys = `keys_${n(rel)}`;
+    return [
+      ...(rows === null
+        ? assign('    ', `let ${keys}`, `vec![record.${rel.foreignKey}]`)
+        : letChain('    ', `${keys}: Vec<u64>`, rows, ['iter()', `map(|row| row.${rel.foreignKey})`, 'collect()'])),
+      ...letChain('    ', `parents_${n(rel)}`, `wire::scoped(${rel.model}::query(), ${scope})`, [
+        `filter(${rel.model}::id.is_in(${keys}))`,
+        'get()',
+        'await?',
+      ]),
+    ];
+  };
+  // The resource writes loaded relations last, in relation order (WIRE 5.2). The ones loaded by
+  // hand go in at their place: every eager relation is (re)appended in that order.
+  const eagerInOrder = r.relations.filter((rel) => r.eagerLoad.includes(rel));
+  const insertParents = (indent: string, record: string) =>
+    eagerInOrder.flatMap((rel) => !rel.required ? [
+      `${indent}if let Some(loaded) = data.shift_remove(${str(rel.key)}) {`,
+      ...call(`${indent}    `, 'data.insert', [`${str(rel.key)}.into()`, 'loaded'], ';'),
+      `${indent}}`,
+    ] : [
+      ...letChain(indent, `parent_${n(rel)}`, `parents_${n(rel)}`, ['iter()', `find(|parent| parent.id == ${record}.${rel.foreignKey})`]),
+      ...call(indent, 'data.insert', [`${str(rel.key)}.into()`, `json!(parent_${n(rel)})`], ';'),
+    ]);
+  const column = (name: string) => r.columns.find((c) => c.name === name)!;
+  /** `value` (a `u64` from a hook) as the column's own integer type, for a create's setter. */
+  const keyFor = (name: string, value: string) => {
+    const base = column(name).base;
+    return base === 'u64' ? value : `wire::column_key::<${base}>(${value})?`;
+  };
+  const hashed = r.columns.filter((c) => hashedByHandler(c));
+  const hashedVar = (c: RustColumn) => `hash_${hashed.indexOf(c)}`;
+  /** Hash each nullable `hashed` field before the input moves into `fill`. */
+  const hashLines = (store: boolean) =>
+    hashed.map((c) => {
+      const sometimes = !store || c.udo.required !== true;
+      return `    let ${hashedVar(c)} = wire::${sometimes ? 'hash_sometimes' : 'hash_nullable'}(&input.${c.ident}).await?;`;
+    });
+  const setHashed = (builder: string, store: boolean) =>
+    hashed.flatMap((c) => {
+      const sometimes = !store || c.udo.required !== true;
+      return sometimes
+        ? [`    if let Some(hash) = ${hashedVar(c)} {`, `        ${builder} = ${builder}.${c.ident}(hash);`, '    }']
+        : [`    ${builder} = ${builder}.${c.ident}(${hashedVar(c)});`];
+    });
   const find = [
     `    let key = wire::route_key(&request, PARAMETER)?;`,
     ...tenantLine,
@@ -417,23 +555,17 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
   const lookup = (binding: string, eager: boolean) => [
     `    let mut query = visible(${visibleArgs});`,
     `    query = query.filter(${R}::id.eq(key));`,
-    ...(eager ? r.eagerLoad.map((rel) => `    query = query.with(${R}::${rel.field});`) : []),
+    ...(eager ? eagerLines : []),
     `    let ${binding} = query.first().await?.ok_or_else(wire::not_found)?;`,
   ];
   const owned = (binding: string) => (r.ownedBy ? [`    wire::ensure_owned(${binding}.${r.columns.find((c) => c.name === r.ownedBy)!.ident}, user)?;`] : []);
   const validateTenant = r.tenant ? 'Some(tenant)' : 'None';
 
   const visible = [
-    `/// The rows this API can see${r.softDeletes ? ': not soft-deleted' : ''}${r.tenant ? `${r.softDeletes ? ',' : ':'} in the current tenant` : ''}.`,
+    `/// The rows this API can see${r.softDeletes ? ': not soft-deleted' : ''}${r.tenant ? `${r.softDeletes ? ',' : ':'} in the current tenant` : ''}`,
+    '/// (the model\'s `TenantScope`).',
     `fn visible(${r.tenant ? 'tenant: u64' : ''}) -> Builder<${R}> {`,
-    ...(r.softDeletes || r.tenant
-      ? [
-          `    let mut query = ${R}::query();`,
-          ...(r.softDeletes ? [`    query = query.filter(${R}::deleted_at.is_null());`] : []),
-          ...(r.tenant ? [`    query = query.filter(${col(r.tenant)}.eq(tenant));`] : []),
-          '    query',
-        ]
-      : [`    ${R}::query()`]),
+    ...call('    ', 'wire::scoped', [`${R}::query()`, r.tenant ? 'Some(tenant)' : 'None'], ''),
     '}',
   ];
 
@@ -444,13 +576,23 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
     ...userLine(true),
     '    let page = wire::page_number(&request);',
     `    let mut query = visible(${visibleArgs});`,
-    ...(r.ownedBy ? [`    query = query.filter(${col(r.ownedBy)}.eq(user));`] : []),
+    ...(r.ownedBy ? assignCall('    ', 'query', 'query', `filter(${col(r.ownedBy)}.eq(user))`) : []),
     '    let total = query.count().await?;',
-    ...(r.sort ? [`    query = query.order_by(${R}::${r.sort.column}${r.sort.descending ? '.desc()' : ''});`] : []),
-    ...r.eagerLoad.map((rel) => `    query = query.with(${R}::${rel.field});`),
-    '    query = query.limit(PER_PAGE).offset((page - 1).saturating_mul(PER_PAGE));',
+    ...(r.sort ? assignCall('    ', 'query', 'query', `order_by(${R}::${r.sort.column}${r.sort.descending ? '.desc()' : ''})`) : []),
+    ...eagerLines,
+    '    query = query.limit(PER_PAGE).offset(wire::page_offset(page, PER_PAGE));',
     '    let rows = query.get().await?;',
-    '    let data = rows.iter().map(|row| Value::Object(resource(row))).collect();',
+    ...(byHand.length > 0
+      ? [
+          ...byHand.flatMap((rel) => parentsOf(rel, 'rows')),
+          '    let mut data = Vec::with_capacity(rows.len());',
+          '    for row in &rows {',
+          '        let mut item = resource(row);',
+          ...insertParents('        ', 'row').map((l) => l.replace(/\bdata\./g, 'item.')),
+          '        data.push(Value::Object(item));',
+          '    }',
+        ]
+      : ['    let data = rows.iter().map(|row| Value::Object(resource(row))).collect();']),
     '    Ok(wire::page_envelope(&request, data, total, PER_PAGE, page))',
     '}',
   ];
@@ -460,19 +602,28 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
     ...find,
     ...lookup('record', true),
     ...owned('record'),
-    '    Ok(wire::wrap(resource(&record)))',
+    ...(byHand.length > 0
+      ? [
+          ...byHand.flatMap((rel) => parentsOf(rel, null)),
+          '    let mut data = resource(&record);',
+          ...insertParents('    ', 'record'),
+          '    Ok(wire::wrap(data))',
+        ]
+      : ['    Ok(wire::wrap(resource(&record)))']),
     '}',
   ];
   const managed = [
-    ...(r.tenant ? [`    create = create.${r.columns.find((c) => c.name === r.tenant)!.ident}(tenant);`] : []),
-    ...(r.ownedBy ? [`    create = create.${r.columns.find((c) => c.name === r.ownedBy)!.ident}(user);`] : []),
+    ...(r.tenant ? [`    create = create.${column(r.tenant).ident}(${keyFor(r.tenant, 'tenant')});`] : []),
+    ...(r.ownedBy ? [`    create = create.${column(r.ownedBy).ident}(${keyFor(r.ownedBy, 'user')});`] : []),
+    ...setHashed('create', true),
   ];
   const store = [
     `/// \`POST /api${r.path}\``,
     'pub async fn store(request: Request) -> laravel::Result<(StatusCode, Json<Value>)> {',
     ...tenantLine,
     ...userLine(true),
-    `    let input: Store${R} = wire::validate(&request, ${validateTenant}).await?;`,
+    ...assign('    ', `let input: Store${R}`, `wire::validate(&request, ${validateTenant}).await?`),
+    ...hashLines(true),
     `    let ${managed.length > 0 ? 'mut ' : ''}create = ${R}::create().fill(input);`,
     ...managed,
     '    let created = create.await?;',
@@ -485,9 +636,11 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
     'pub async fn update(request: Request) -> laravel::Result<Json<Value>> {',
     ...find,
     ...lookup('mut record', false),
-    `    let input: Update${R} = wire::validate(&request, ${validateTenant}).await?;`,
+    ...assign('    ', `let input: Update${R}`, `wire::validate(&request, ${validateTenant}).await?`),
     ...owned('record'),
-    '    record.update().fill(input).await?;',
+    ...(hashed.length > 0
+      ? [...hashLines(false), '    let mut changes = record.update().fill(input);', ...setHashed('changes', false), '    changes.await?;']
+      : ['    record.update().fill(input).await?;']),
     `    let record = ${R}::find_or_fail(key).await?;`,
     '    Ok(wire::wrap(resource(&record)))',
     '}',
@@ -501,7 +654,7 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
     ...(r.softDeletes
       ? ['    let now = laravel::now().timestamp();', '    record.update().deleted_at(Some(now)).await?;']
       : ['    record.delete().await?;']),
-    `    Ok(Json(json!({ "message": ${str(`${R} deleted.`)} })))`,
+    ...call('    ', 'Ok(wire::message', [str(`${R} deleted.`)], ')'),
     '}',
   ];
   const writes = r.writes === 'open';
@@ -514,7 +667,8 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
     `crate::models::${R}`,
     'crate::udo::runtime as wire',
   ]);
-  if (writes) imports.add('serde_json::json');
+  if (byHand.length > 0) imports.add('serde_json::json');
+  for (const rel of byHand) if (rel.model !== R) imports.add(`crate::models::${rel.model}`);
   imports.add(r.transformerCustom ? `super::super::${r.module}::resource` : `super::${r.module}_resource::resource`);
   if (writes) {
     const source = r.requestCustom ? `super::super::${r.module}` : `super::${r.module}_input`;
@@ -533,9 +687,42 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
   });
 }
 
+/** `a`, `a and b`, `a, b and c`. */
+function listed(items: string[]): string {
+  return items.length <= 1 ? (items[0] ?? '') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
+}
+
+/**
+ * The developer's handler module, written once. With `transformer: "custom"` or
+ * `request: "custom"` it starts with a copy of what udo-gen would have generated, so it compiles
+ * and answers the contract until the developer changes it.
+ */
 export function renderHandlersExtension(doc: RustResource['doc'], config?: ProjectConfig): string {
   const r = describe(doc, config);
-  return render('handlers-extension', { resource: r.resource, module: r.module, writes: r.writes });
+  const imports = new Set<string>();
+  const items: string[] = [];
+  const writes = r.writes === 'open';
+  if (r.transformerCustom) {
+    const parts = resourceParts(r);
+    parts.imports.forEach((i) => imports.add(i));
+    items.push(parts.items);
+  }
+  if (r.requestCustom && writes) {
+    const parts = inputParts(r);
+    parts.imports.forEach((i) => imports.add(i));
+    items.push(parts.items);
+  }
+  return render('handlers-extension', {
+    resource: r.resource,
+    module: r.module,
+    writes: r.writes,
+    custom: listed([
+      ...(r.transformerCustom ? ['`resource`'] : []),
+      ...(r.requestCustom && writes ? [`\`Store${r.resource}\``, `\`Update${r.resource}\``] : []),
+    ]),
+    uses: useBlock(imports).join('\n'),
+    items: items.join('\n\n'),
+  });
 }
 
 export function renderHooks(): string {

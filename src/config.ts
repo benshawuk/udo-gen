@@ -42,6 +42,8 @@ export interface RustConfig {
   user?: string;
   /** Rust middleware expressions for the generated route group; overrides routes.middleware. */
   middleware?: string[];
+  /** Path of the `RequestGuard` type an `auth` entry of routes.middleware authenticates with. */
+  guard?: string;
 }
 
 export interface ProjectConfig {

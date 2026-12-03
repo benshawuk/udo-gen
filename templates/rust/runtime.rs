@@ -6,13 +6,15 @@
 //! framework's built-in rules do not match.
 
 use laravel::db::Builder;
+use laravel::hash::PasswordHash;
+use laravel::http::{Middleware, Next};
 use laravel::model::Model;
 use laravel::numeric::Decimal;
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use laravel::time::civil::{Date, Time};
 use laravel::validation::{
-    Field, InputValue, InvalidInput, RuleError, ValidatesRequest, ValidationError, ValidationRule,
+    Field, InputValue, InvalidInput, RuleError, Sometimes, ValidatesRequest, ValidationError, ValidationRule,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
@@ -82,6 +84,12 @@ pub fn optional_decimal(value: &Option<Decimal>, scale: u32) -> Value {
 /// An optional stored JSON value, or `null`.
 pub fn optional_json(value: &Option<Value>) -> Value {
     optional(value, json)
+}
+
+/// An optional JSON value held behind a wrapper (an `encrypted:array` column's `Encrypted<Value>`),
+/// as [`json`] reads it, or `null`.
+pub fn optional_decrypted_json<T: std::ops::Deref<Target = Value>>(value: &Option<T>) -> Value {
+    optional(value, |value| json(value))
 }
 
 /// `encode` applied to a present value, or `null`.
@@ -203,28 +211,83 @@ pub fn wrap(resource: Map<String, Value>) -> Json<Value> {
     Json(json!({ "data": resource }))
 }
 
+/// `{"message": text}`, as a destroy answers.
+pub fn message(text: &str) -> Json<Value> {
+    Json(json!({ "message": text }))
+}
+
 /// The 404 every missing, soft-deleted, other tenant's and not-owned row answers.
 pub fn not_found() -> laravel::Error {
     laravel::abort_with(404, "Not Found.")
 }
 
-/// The row key in route parameter `name`, or a 404 when it is not a decimal integer.
+/// The largest key a `bigint` column holds. A larger key names no row, and PostgreSQL would fail
+/// to bind it as a `bigint` (a 500), so it reads as missing.
+const MAX_KEY: u64 = i64::MAX.unsigned_abs();
+
+/// The row key in route parameter `name`, or a 404 when it is not a decimal integer a `bigint`
+/// key column can hold.
 pub fn route_key(request: &Request, name: &str) -> laravel::Result<u64> {
     request
         .route(name)
         .filter(|key| !key.is_empty() && key.bytes().all(|byte| byte.is_ascii_digit()))
         .and_then(|key| key.parse().ok())
+        .filter(|key| *key <= MAX_KEY)
         .ok_or_else(not_found)
 }
 
-/// 404 unless the row's owner column holds the caller's id.
-pub fn ensure_owned(owner: u64, user: Option<u64>) -> laravel::Result<()> {
-    if user == Some(owner) { Ok(()) } else { Err(not_found()) }
+/// An integer key column's value, as the `u64` id the tenant and user hooks return.
+pub trait OwnerKey {
+    /// The id, or `None` for a NULL column or a negative value.
+    fn owner_key(&self) -> Option<u64>;
+}
+
+macro_rules! owner_keys {
+    ($($integer:ty),*) => { $(
+        impl OwnerKey for $integer {
+            fn owner_key(&self) -> Option<u64> {
+                u64::try_from(*self).ok()
+            }
+        }
+    )* };
+}
+
+owner_keys!(u8, u16, u32, u64, i8, i16, i32, i64);
+
+impl<T: OwnerKey> OwnerKey for Option<T> {
+    fn owner_key(&self) -> Option<u64> {
+        self.as_ref().and_then(OwnerKey::owner_key)
+    }
+}
+
+/// 404 unless the row's owner column holds the caller's id. A NULL owner belongs to nobody.
+pub fn ensure_owned(owner: impl OwnerKey, user: Option<u64>) -> laravel::Result<()> {
+    match (owner.owner_key(), user) {
+        (Some(owner), Some(user)) if owner == user => Ok(()),
+        _ => Err(not_found()),
+    }
+}
+
+/// A hook's `u64` id as the type of the column that stores it, or a 500 when it does not fit.
+pub fn column_key<T: TryFrom<u64>>(key: u64) -> laravel::Result<T> {
+    T::try_from(key).map_err(|_| {
+        let message = format!(
+            "Id {key} does not fit the {} column that stores it.",
+            std::any::type_name::<T>()
+        );
+        laravel::abort_with(500, message)
+    })
 }
 
 /// The authenticated user's id an `ownedBy` resource needs, or a 401.
 pub fn require_user(user: Option<u64>) -> laravel::Result<u64> {
     user.ok_or_else(|| laravel::abort_with(401, "Unauthenticated."))
+}
+
+/// The row offset of `page`, kept within what a `bigint` `OFFSET` takes; so far past the last
+/// page, the page is simply empty.
+pub fn page_offset(page: u64, per_page: u64) -> u64 {
+    page.saturating_sub(1).saturating_mul(per_page).min(MAX_KEY)
 }
 
 /// The requested page: `?page=` when PHP's `FILTER_VALIDATE_INT` accepts it and it is at least 1,
@@ -289,8 +352,8 @@ pub fn page_envelope(request: &Request, data: Vec<Value>, total: u64, per_page: 
     let (from, to) = if count == 0 {
         (Value::Null, Value::Null)
     } else {
-        let from = (page - 1) * per_page + 1;
-        (json!(from), json!(from + count - 1))
+        let from = page_offset(page, per_page).saturating_add(1);
+        (json!(from), json!(from.saturating_add(count - 1)))
     };
     let prev = (page > 1).then(|| page - 1);
     let next = (page < last).then(|| page + 1);
@@ -394,28 +457,63 @@ pub fn current_tenant() -> Option<u64> {
     TENANT.try_with(|tenant| *tenant).ok().flatten()
 }
 
-/// A model that may be tenant-scoped. udo-gen implements it for every model it generates; a
-/// model of your own that a tenant-scoped resource references implements it by hand.
+/// A model as Laravel's scoped model queries see it: its tenant's rows only, and not
+/// soft-deleted. udo-gen implements it for every model it generates. A model of your own that a
+/// generated resource references or eager-loads implements it by hand; for a model with neither
+/// a tenant key nor soft deletes, `impl TenantScope for Model {}` is all it takes.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` does not implement `crate::udo::runtime::TenantScope`",
+    note = "a model udo-gen did not generate needs `impl crate::udo::runtime::TenantScope for {Self} {{}}` \
+            (add `in_tenant` or `without_trashed` when it has a tenant key or soft deletes); see src/udo/hooks.rs"
+)]
 pub trait TenantScope: Model + Sized {
     /// `query` narrowed to rows of `tenant`, or unchanged for a model without a tenant key.
-    fn in_tenant(query: Builder<Self>, tenant: u64) -> Builder<Self>;
+    fn in_tenant(query: Builder<Self>, tenant: u64) -> Builder<Self> {
+        let _ = tenant;
+        query
+    }
+
+    /// `query` without soft-deleted rows, or unchanged for a model without soft deletes.
+    fn without_trashed(query: Builder<Self>) -> Builder<Self> {
+        query
+    }
 }
 
-/// Whether a row of `M` with this key exists in the current tenant (seen through
-/// [`TenantScope`]), for the generated tenant-scoped existence rules.
+/// `query` as a scoped model query sees it: not soft-deleted and, given a tenant, in it.
+pub fn scoped<M: TenantScope>(query: Builder<M>, tenant: Option<u64>) -> Builder<M> {
+    let query = M::without_trashed(query);
+    match tenant {
+        Some(tenant) => M::in_tenant(query, tenant),
+        None => query,
+    }
+}
+
+/// The constraint for an eager load: the related rows a scoped model query would load.
+pub fn related<M: TenantScope>(tenant: Option<u64>) -> impl FnOnce(Builder<M>) -> Builder<M> {
+    move |query| scoped(query, tenant)
+}
+
+/// Whether a row of `M` with this key exists in the current tenant and is not soft-deleted (seen
+/// through [`TenantScope`]), for the generated tenant-scoped existence rules.
+///
+/// Fails closed: outside [`validate`], no tenant is in scope, and the rule answers a 500 instead
+/// of accepting a parent from any tenant. A handler that overrides `store` or `update` must
+/// validate with `wire::validate(&request, Some(tenant))`, not `request.validate()`.
 pub async fn exists_in_tenant<M, F>(field: &Field<'_>, find: F) -> Result<(), RuleError>
 where
     M: TenantScope,
     F: FnOnce(u64) -> Builder<M>,
 {
+    // A value that is no key at all fails the field's own type rule.
     let Some(key) = field.value.and_then(input_key) else {
         return Ok(());
     };
-    let mut query = find(key);
-    if let Some(tenant) = current_tenant() {
-        query = M::in_tenant(query, tenant);
-    }
-    if query.exists().await? {
+    let Some(tenant) = current_tenant() else {
+        let message = "A tenant-scoped rule ran without a tenant: validate with crate::udo::runtime::validate.";
+        return Err(RuleError::Failed(laravel::abort_with(500, message)));
+    };
+    let found = key <= MAX_KEY && scoped(find(key), Some(tenant)).exists().await?;
+    if found {
         Ok(())
     } else {
         Err(field.reject("The selected :attribute is invalid."))
@@ -427,6 +525,36 @@ fn input_key(value: &InputValue) -> Option<u64> {
         InputValue::Number(number) => number.as_u64(),
         InputValue::String(text) => text.trim().parse().ok(),
         _ => None,
+    }
+}
+
+/// A nullable `hashed` field of a create: the hash, or `None` for `null`.
+pub async fn hash_nullable(value: &Option<String>) -> laravel::Result<Option<PasswordHash>> {
+    match value {
+        Some(text) => Ok(Some(laravel::hash::make(text).await?)),
+        None => Ok(None),
+    }
+}
+
+/// A nullable `hashed` field that may be left out: `None` when it was, else the hash or `None`
+/// for a present `null`.
+pub async fn hash_sometimes(value: &Sometimes<Option<String>>) -> laravel::Result<Option<Option<PasswordHash>>> {
+    match value {
+        Sometimes::Missing => Ok(None),
+        Sometimes::Present(value) => hash_nullable(value).await.map(Some),
+    }
+}
+
+/// Stands in for `auth` middleware when `rust.guard` is not set in `udo/config.json`: every
+/// request is refused with a 500 that says so, rather than let through unauthenticated.
+pub struct MissingGuard;
+
+impl Middleware for MissingGuard {
+    async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
+        let _ = (request, next);
+        let message =
+            "These routes need authentication: set rust.guard in udo/config.json to a RequestGuard and run udo gen.";
+        Err(laravel::abort_with(500, message))
     }
 }
 
@@ -492,7 +620,7 @@ impl ValidationRule for JsonArray {
 
 #[cfg(test)]
 mod tests {
-    use super::{decimal_text, php_int, window};
+    use super::{MAX_KEY, OwnerKey, decimal_text, page_offset, php_int, window};
 
     fn labels(current: u64, last: u64) -> String {
         window(current, last)
@@ -519,6 +647,22 @@ mod tests {
         assert_eq!(php_int("02"), None);
         assert_eq!(php_int("abc"), None);
         assert_eq!(php_int("-1"), Some(-1));
+    }
+
+    #[test]
+    fn offsets_stay_within_a_bigint() {
+        assert_eq!(page_offset(1, 25), 0);
+        assert_eq!(page_offset(3, 25), 50);
+        assert_eq!(page_offset(u64::MAX, 25), MAX_KEY);
+        assert_eq!(page_offset(MAX_KEY, 2), MAX_KEY);
+    }
+
+    #[test]
+    fn owner_keys_read_any_integer_column() {
+        assert_eq!(7_u32.owner_key(), Some(7));
+        assert_eq!(Some(7_i32).owner_key(), Some(7));
+        assert_eq!(None::<i32>.owner_key(), None);
+        assert_eq!((-1_i64).owner_key(), None);
     }
 
     #[test]

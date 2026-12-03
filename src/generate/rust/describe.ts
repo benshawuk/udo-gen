@@ -34,11 +34,20 @@ export interface RustColumn {
   /** Rust field identifier (the column name unless it clashes with a keyword or model method). */
   ident: string;
   udo: UdoField;
-  /** Rust type without `Option`. */
+  /** Rust type of the model field, without `Option` (`PasswordHash` for a `hashed` cast). */
   base: string;
   nullable: boolean;
   /** `Option<base>` or `base`. */
   rust: string;
+  /**
+   * The plain type a request carries for the column, without `Option`: `base`, or for a
+   * `hashed` or `encrypted` cast the value before hashing or encryption (`String`, `Value`).
+   */
+  inputBase: string;
+  /** `Option<inputBase>` or `inputBase`. */
+  inputRust: string;
+  /** The supported Eloquent cast that changes how the column is stored, if any. */
+  cast?: 'hashed' | 'encrypted';
   enumType?: RustEnum;
   /** Laravel's message for the field's type rule, worded as the framework's `invalid`. */
   invalid: string;
@@ -46,8 +55,10 @@ export interface RustColumn {
   serverManaged: boolean;
   /** `serialize_with` path for the model's own `Serialize`, if the default would be off-contract. */
   ser?: string;
-  /** Imports the base type needs. */
+  /** Imports the model's base type needs. */
   imports: string[];
+  /** Imports the input's type needs. */
+  inputImports: string[];
 }
 
 export interface RustRelation {
@@ -61,6 +72,13 @@ export interface RustRelation {
   wrapper: string;
   /** The attribute, e.g. `#[belongs_to]` or `#[has_many(foreign_key = "parent_id")]`. */
   attribute: string;
+  /** A `belongsTo`'s key field. */
+  foreignKey?: string;
+  /**
+   * A `belongsTo` on a non-null key (`BelongsTo<M>`, as the framework insists). The framework
+   * fails such a load when the parent row is filtered out, so the handlers eager-load it by hand.
+   */
+  required?: boolean;
 }
 
 export interface RustAppend {
@@ -103,7 +121,7 @@ export interface RustResource {
   eagerLoad: RustRelation[];
 }
 
-const INTEGER_TYPES: Partial<Record<PrimitiveType, string>> = {
+export const INTEGER_TYPES: Partial<Record<PrimitiveType, string>> = {
   integer: 'i32',
   bigInteger: 'i64',
   tinyInteger: 'i8',
@@ -210,6 +228,69 @@ function serFor(type: PrimitiveType, field: UdoField, nullable: boolean): string
   }
 }
 
+/** Casts a column's type already stores and reads back as Laravel would: nothing to do. */
+function castCovered(field: UdoField, cast: string): boolean {
+  switch (cast) {
+    case 'array':
+    case 'json':
+      return field.type === 'json';
+    case 'boolean':
+    case 'bool':
+      return field.type === 'boolean';
+    case 'date':
+      return field.type === 'date';
+    case 'datetime':
+      return field.type === 'dateTime' || field.type === 'timestamp';
+    case 'integer':
+    case 'int':
+      return INTEGER_TYPES[field.type] !== undefined;
+    case 'float':
+    case 'double':
+      return field.type === 'float' || field.type === 'double';
+    case 'string':
+      return STRING_TYPES.includes(field.type);
+    default:
+      return field.type === 'decimal' && cast === `decimal:${field.scale ?? 2}`;
+  }
+}
+
+const ENCRYPTED_JSON_CASTS = new Set(['encrypted:array', 'encrypted:json', 'encrypted:object', 'encrypted:collection']);
+
+/**
+ * The storage a field's `cast` asks for: `hashed` (a bcrypt hash, the framework's `PasswordHash`),
+ * `encrypted` (the framework's `Encrypted<T>`), or nothing when the type already covers the cast.
+ * Any other cast is an error: silently storing a value Laravel would hash or encrypt in plain text
+ * is not an option.
+ */
+export function columnCast(resource: string, name: string, field: UdoField): 'hashed' | 'encrypted' | undefined {
+  const cast = field.cast;
+  if (cast === undefined) return undefined;
+  const where = `${resource}.${name}`;
+  const fail = (why: string): never => {
+    throw new Error(`${where}: cast '${cast}' ${why}`);
+  };
+  if (cast === 'hashed' || cast === 'encrypted' || ENCRYPTED_JSON_CASTS.has(cast)) {
+    const hashed = cast === 'hashed';
+    if (hashed && !STRING_TYPES.includes(field.type)) fail('needs a string-family type (string, text, mediumText, longText).');
+    if (cast === 'encrypted' && !STRING_TYPES.includes(field.type)) {
+      fail("needs a string-family type; use 'encrypted:array' (or ':json', ':object', ':collection') on a json field.");
+    }
+    if (ENCRYPTED_JSON_CASTS.has(cast) && field.type !== 'json') fail("needs a json field; use 'encrypted' on a string field.");
+    if (field.unique || field.index) fail('cannot be unique or indexed: the stored value differs from the value sent.');
+    if (field.default !== undefined && field.default !== null) {
+      fail('cannot have a default: the database would hold the default unhashed or unencrypted.');
+    }
+    if ((field.values ?? []).length > 0) fail('cannot be combined with values.');
+    return hashed ? 'hashed' : 'encrypted';
+  }
+  if (castCovered(field, cast)) return undefined;
+  return fail(
+    `has no laravel-rust equivalent for a ${field.type} field. Supported: hashed and encrypted on string ` +
+      'fields, encrypted:array/json/object/collection on json fields, and the cast the type already implies ' +
+      '(array or json on json, boolean on boolean, ...). Remove the cast or change the type.',
+  );
+}
+
 function describeColumn(resource: string, name: string, field: UdoField, serverManaged: Set<string>): RustColumn {
   const nullable = field.nullable === true;
   let { base, imports } = rustType(field.type);
@@ -226,6 +307,16 @@ function describeColumn(resource: string, name: string, field: UdoField, serverM
     imports = [];
     invalid = 'The selected :attribute is invalid.';
   }
+  const inputBase = base;
+  const inputImports = imports;
+  const cast = columnCast(resource, name, field);
+  if (cast === 'hashed') {
+    base = 'PasswordHash';
+    imports = ['laravel::hash::PasswordHash'];
+  } else if (cast === 'encrypted') {
+    base = `Encrypted<${inputBase}>`;
+    imports = ['laravel::crypt::Encrypted', ...inputImports];
+  }
   return {
     name,
     ident: fieldIdent(name),
@@ -233,13 +324,35 @@ function describeColumn(resource: string, name: string, field: UdoField, serverM
     base,
     nullable,
     rust: nullable ? `Option<${base}>` : base,
+    inputBase,
+    inputRust: nullable ? `Option<${inputBase}>` : inputBase,
+    cast,
     enumType,
     invalid,
+    // The framework refuses to serialise a hash or a ciphertext, so the model never writes them;
+    // the resource still reads a visible encrypted column back decrypted, as Laravel does.
     hidden: field.hidden === true,
     serverManaged: serverManaged.has(name),
-    ser: serFor(field.type, field, nullable),
+    ser: cast ? undefined : serFor(field.type, field, nullable),
     imports,
+    inputImports,
   };
+}
+
+/**
+ * The tenant key and the `ownedBy` column hold ids the hooks return as `u64`: they must be
+ * integer columns. Anything else is a generation error, not a build error in generated code.
+ */
+function checkKeyColumn(resource: string, role: string, column: RustColumn | undefined, name: string): void {
+  if (!column) {
+    throw new Error(`${resource}: ${role} '${name}' is not a declared field; declare it as an integer column (foreignId, integer, ...).`);
+  }
+  if (!INTEGER_TYPES[column.udo.type] || column.enumType || column.cast) {
+    throw new Error(
+      `${resource}: ${role} '${name}' is a ${column.udo.type} column; laravel-rust needs an integer column ` +
+        `(foreignId, unsignedBigInteger, bigInteger, integer, ...) because the tenant and user hooks return ids as u64.`,
+    );
+  }
 }
 
 function relationField(name: string): string {
@@ -271,6 +384,8 @@ export function describe(doc: UdoDocument, config?: ProjectConfig): RustResource
       kind: 'belongsTo',
       model: inferred.model,
       wrapper: column.nullable ? `BelongsTo<Option<${inferred.model}>>` : `BelongsTo<${inferred.model}>`,
+      foreignKey: column.ident,
+      required: !column.nullable,
       attribute: '#[belongs_to]',
     });
   }
@@ -351,6 +466,9 @@ export function describe(doc: UdoDocument, config?: ProjectConfig): RustResource
   });
 
   const tenant = tenantColumn(doc, config);
+  const ownedBy = ownedByColumn(doc);
+  if (tenant) checkKeyColumn(doc.resource, 'tenant key', columns.find((c) => c.name === tenant), tenant);
+  if (ownedBy) checkKeyColumn(doc.resource, 'ownedBy column', columns.find((c) => c.name === ownedBy), ownedBy);
   return {
     doc,
     resource: doc.resource,
@@ -367,7 +485,7 @@ export function describe(doc: UdoDocument, config?: ProjectConfig): RustResource
     softDeletes: doc.softDeletes ?? false,
     tenant,
     scopeParents: tenant !== null && tenantParentValidation(doc, config),
-    ownedBy: ownedByColumn(doc),
+    ownedBy,
     writes: writesPolicy(doc),
     controllerCustom: controller === 'custom',
     requestCustom: (doc.request ?? 'auto') === 'custom',

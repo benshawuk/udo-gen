@@ -9,28 +9,4 @@
 
 <%= it.uses %>
 
-<%= it.body %>
-
-impl runtime::WireInput for Store<%= it.resource %> {
-    fn position(field: &str) -> usize {
-        position(field)
-    }
-}
-
-impl runtime::WireInput for Update<%= it.resource %> {
-    fn position(field: &str) -> usize {
-        position(field)
-    }
-}
-
-/// Each field's place in the UDO, the order a 422 body lists failing fields in.
-fn position(field: &str) -> usize {
-    match field {
-<%= it.positions %>
-        _ => usize::MAX,
-    }
-}
-<% if (it.rules) { %>
-
-<%= it.rules %>
-<% } %>
+<%= it.items %>

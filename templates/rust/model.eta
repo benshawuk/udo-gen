@@ -13,6 +13,7 @@ pub use super::<%= it.snake %>_factory::<%= it.resource %>Factory;
 <% } %>/// A row of `<%= it.table %>`.
 <% if (it.notes) { %><%= it.notes %>
 <% } %>#[model(table = "<%= it.table %>"<% if (it.routeKey) { %>, route_key = "<%= it.routeKey %>"<% } %>)]
+#[serde(into = "crate::udo::runtime::RelatedForm")]
 pub struct <%= it.resource %> {
 <%= it.body %>
 }
@@ -22,3 +23,6 @@ pub struct <%= it.resource %> {
 }
 <% } else { %>impl crate::udo::runtime::TenantScope for <%= it.resource %> {}
 <% } %>
+
+<%= it.related %>
+

@@ -1,0 +1,11 @@
+//! The <%= it.resource %> resource fields. udo-gen wrote this file once; it is yours to edit.
+//!
+//! The values the <%= it.resource %> resource sends that are neither columns nor accessors (the UDO's
+//! `resourceFields`). The generated resource calls `field_{name}` for each, in UDO order, and
+//! writes what it returns, encoded by type (udo-gen docs/WIRE.md section 6). Each one answers a 500
+//! until you return its value. A field added to the UDO later is a compile error until its
+//! function is written here.
+
+<%= it.uses %>
+
+<%= it.hooks %>

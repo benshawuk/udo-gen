@@ -142,7 +142,8 @@ function compareNames(a: string, b: string): number {
 const FIRST = ['self', 'super', 'crate'];
 
 function compareUse(a: string, b: string): number {
-  const key = (l: string) => l.replace(/^use /, '').replace(/;$/, '').split('::');
+  // An alias sorts by its path: `runtime as wire` before `runtime::ToWire`, as rustfmt has it.
+  const key = (l: string) => l.replace(/^use /, '').replace(/;$/, '').replace(/ as \w+$/, '').split('::');
   const ka = key(a);
   const kb = key(b);
   const rank = (k: string[]) => (FIRST.includes(k[0]!) ? FIRST.indexOf(k[0]!) : FIRST.length);

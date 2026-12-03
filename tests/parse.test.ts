@@ -115,3 +115,27 @@ describe('parseUdoFile', () => {
     if (!result.ok) expect(result.stage).toBe('read');
   });
 });
+
+describe('authoring formats', () => {
+  it('recognises every authoring suffix', async () => {
+    const { isUdoFile, UDO_FILE_SUFFIXES } = await import('../src/parse.js');
+    expect(UDO_FILE_SUFFIXES).toEqual(['.udo.json', '.pudo.php', '.gudo.go', '.rudo.rs']);
+    for (const name of ['A.udo.json', 'A.pudo.php', 'A.gudo.go', 'A.rudo.rs']) {
+      expect(isUdoFile(name)).toBe(true);
+    }
+    for (const name of ['A.json', 'A.php', 'main.go', 'lib.rs']) expect(isUdoFile(name)).toBe(false);
+  });
+
+  it('exports the shared schema validation for authoring modules', async () => {
+    const { validateDocument } = await import('../src/parse.js');
+    const ok = validateDocument('/x/A.udo.json', {
+      udoVersion: 1,
+      resource: 'A',
+      fields: { name: { type: 'string' } },
+    });
+    expect(ok.ok).toBe(true);
+    const bad = validateDocument('/x/A.udo.json', { udoVersion: 1, resource: 'a', fields: {} });
+    expect(bad.ok).toBe(false);
+    if (!bad.ok) expect(bad.stage).toBe('schema');
+  });
+});

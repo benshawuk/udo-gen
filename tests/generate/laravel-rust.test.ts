@@ -60,7 +60,7 @@ function expectTidy(source: string): void {
     expect(line.length, line).toBeLessThanOrEqual(120);
     expect(line).not.toMatch(/\t/);
   }
-  expect(source).not.toMatch(/[–—]/);
+  expect(source).not.toMatch(/[\u2013\u2014]/);
   expect(source.endsWith('\n')).toBe(true);
 }
 
@@ -228,6 +228,13 @@ describe('laravel-rust backend: every corpus UDO renders', () => {
       expectTidy(renderCreateMigration(doc).contents);
     });
   }
+
+  it('leaves the timestamps out of model, resource and migration with timestamps: false', () => {
+    const doc: UdoDocument = { udoVersion: 1, resource: 'Note', timestamps: false, fields: { body: { type: 'text' } } };
+    expect(renderModel(doc)).not.toContain('created_at');
+    expect(renderResource(doc)).not.toContain('created_at');
+    expect(renderCreateMigration(doc).contents).not.toContain('timestamps()');
+  });
 
   it('routes only index and show for a readonly resource', () => {
     const ledger = corpus.find(([f]) => f === 'Ledger.udo.json')![1];
@@ -517,6 +524,6 @@ describe('laravel-rust backend: the runtime', () => {
     }
     expect(runtime).toContain('"&laquo; Previous"');
     expect(runtime).toContain('"Next &raquo;"');
-    expect(runtime).not.toMatch(/[–—]/);
+    expect(runtime).not.toMatch(/[\u2013\u2014]/);
   });
 });

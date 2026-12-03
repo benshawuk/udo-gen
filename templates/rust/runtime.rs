@@ -492,7 +492,34 @@ impl ValidationRule for JsonArray {
 
 #[cfg(test)]
 mod tests {
-    use super::decimal_text;
+    use super::{decimal_text, php_int, window};
+
+    fn labels(current: u64, last: u64) -> String {
+        window(current, last)
+            .into_iter()
+            .map(|page| page.map_or_else(|| "...".to_owned(), |n| n.to_string()))
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+
+    #[test]
+    fn page_links_use_laravels_window() {
+        assert_eq!(labels(2, 13), "1,2,3,4,5,6,7,8,9,10,11,12,13");
+        assert_eq!(labels(1, 20), "1,2,3,4,5,6,7,8,9,10,...,19,20");
+        assert_eq!(labels(10, 20), "1,2,...,7,8,9,10,11,12,13,...,19,20");
+        assert_eq!(labels(20, 20), "1,2,...,11,12,13,14,15,16,17,18,19,20");
+    }
+
+    #[test]
+    fn page_numbers_are_read_as_php_reads_integers() {
+        assert_eq!(php_int("2"), Some(2));
+        assert_eq!(php_int("+2"), Some(2));
+        assert_eq!(php_int(" 2 "), Some(2));
+        assert_eq!(php_int("2.0"), None);
+        assert_eq!(php_int("02"), None);
+        assert_eq!(php_int("abc"), None);
+        assert_eq!(php_int("-1"), Some(-1));
+    }
 
     #[test]
     fn decimals_round_half_away_from_zero() {

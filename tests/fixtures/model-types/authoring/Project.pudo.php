@@ -52,7 +52,14 @@ class Project extends Resource
 
     public function relationships(Relations $relations): void
     {
-        $relations->belongsToMany('tags', 'Tag')->pivot('project_tag');
+        $relations->belongsToMany('tags', 'Tag')
+            ->pivot('project_tag')
+            ->pivotColumns(function (Blueprint $t) {
+                $t->enum('role', ['lead', 'member'])->default('member');
+                $t->date('added_on');
+                $t->boolean('pinned')->default(false);
+            })
+            ->pivotTimestamps();
         $relations->morphMany('notes', 'Note', 'notable');
     }
 

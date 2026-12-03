@@ -157,11 +157,18 @@ export interface CreateMigration {
   warnings: string[];
 }
 
-export function renderCreateMigration(doc: UdoDocument): CreateMigration {
+export interface CreateMigrationOptions {
+  /** False for a table without an `id` column (a pivot). Default true. */
+  id?: boolean;
+  /** A pivot's migration: the relation it serves, for the header. */
+  pivotOf?: { owner: string; relation: string };
+}
+
+export function renderCreateMigration(doc: UdoDocument, options: CreateMigrationOptions = {}): CreateMigration {
   const table = doc.table ?? defaultTable(doc.resource);
   const warnings: string[] = [];
   const body = (indent: string): string[] => {
-  const lines = [`${indent}table.id();`];
+  const lines = options.id === false ? [] : [`${indent}table.id();`];
   for (const [name, field] of Object.entries(doc.fields)) {
     const plan = columnPlan(table, name, field, indent);
     lines.push(...plan.lines);
@@ -191,8 +198,15 @@ export function renderCreateMigration(doc: UdoDocument): CreateMigration {
   const statement = schemaCall('create', table, body);
   const notes = warnings.map((w) => `// NOTE: ${w}`);
   const contents = [
-    `//! Generated once by udo-gen from the ${doc.resource} UDO. Change the table with \`udo migrate\`,`,
-    '//! which writes a new forward migration; edit this file only before it has run anywhere.',
+    ...(options.pivotOf
+      ? docLines(
+          `Generated once by udo-gen: the ${table} pivot of the ${options.pivotOf.owner} UDO's ${options.pivotOf.relation} relation. ` +
+            'Change the table with a migration of your own; edit this file only before it has run anywhere.',
+        )
+      : [
+          `//! Generated once by udo-gen from the ${doc.resource} UDO. Change the table with \`udo migrate\`,`,
+          '//! which writes a new forward migration; edit this file only before it has run anywhere.',
+        ]),
     '',
     'use laravel::db::AnyTransaction;',
     '',

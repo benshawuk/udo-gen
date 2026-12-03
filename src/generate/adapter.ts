@@ -46,6 +46,8 @@ export type ActionKind =
   | 'SKIP-UNCHANGED'
   | 'SKIP-OPTED-OUT'
   | 'SKIP-MIGRATION-PRESENT'
+  /** A pivot migration waiting for a create migration of one of its two tables. */
+  | 'SKIP-PIVOT-PENDING'
   | 'PATCH'
   | 'SKIP-PATCH-PRESENT'
   /** A machine-owned file the UDO no longer calls for, removed (custom artifacts only). */

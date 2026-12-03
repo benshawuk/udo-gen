@@ -72,7 +72,12 @@
           "updated_at": "2026-01-02T03:04:05.000000Z",
           "pivot": {
             "project_id": 7,
-            "tag_id": 3
+            "tag_id": 3,
+            "role": "lead",
+            "added_on": "2026-03-01",
+            "pinned": true,
+            "created_at": "2026-01-02T03:04:05.000000Z",
+            "updated_at": "2026-01-02T03:04:05.000000Z"
           }
         },
         {
@@ -83,7 +88,12 @@
           "updated_at": "2026-01-02T03:04:05.000000Z",
           "pivot": {
             "project_id": 7,
-            "tag_id": 4
+            "tag_id": 4,
+            "role": "member",
+            "added_on": "2026-03-02",
+            "pinned": false,
+            "created_at": "2026-01-02T03:04:05.000000Z",
+            "updated_at": "2026-01-02T03:04:05.000000Z"
           }
         }
       ]

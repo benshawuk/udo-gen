@@ -979,7 +979,7 @@ describe('laravel-rust: model types (resource fields, inResource, related form, 
     const model = renderModel(mt('Project'));
     expect(model).toContain('#[serde(into = "crate::udo::runtime::RelatedForm")]');
     expect(model).toContain('impl From<Project> for RelatedForm {');
-    expect(keysOf(model, '        ')).toEqual([
+    expect(keysOf(model.slice(model.indexOf('impl From<Project> for RelatedForm')), '        ')).toEqual([
       'id', 'reference', 'company_id', 'owner_id', 'reviewed_by', 'name', 'status', 'starts_on', 'due_at', 'budget',
       'settings', 'internal_note', 'created_at', 'updated_at', 'deleted_at', 'display_name', 'renews_on', 'estimate',
     ]);
@@ -1001,7 +1001,7 @@ describe('laravel-rust: model types (resource fields, inResource, related form, 
     expect(resource).toContain('let watchers: Vec<ProjectWatchers> = fields::field_watchers(record, request).await?;');
     expect(resource).toContain('use crate::http::handlers::projects_fields as fields;');
     expect(resource).toContain('pub struct ProjectWatchers {\n    pub id: i64,\n    pub name: String,\n    pub since_on: Date,\n}');
-    expect(resource).toContain('wire::with_pivot(loaded, "project_id", record.id, "tag_id")');
+    expect(resource).toContain('wire::with_join_pivot(loaded, "project_id", record.id, "tag_id")');
     expect(resource).toContain('    Ok(data)\n}');
   });
 

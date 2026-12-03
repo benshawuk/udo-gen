@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import type { ProjectConfig } from '../../config.js';
 import type { Adapter, ArtifactContext, EmitHelpers, PlannedAction } from '../adapter.js';
 import { snapshotPath } from '../snapshot.js';
+import { planPivotMigrations } from '../pivot-migration.js';
+import { pivotDocument } from '../../utils/pivot.js';
 import { describe } from '../rust/describe.js';
 import { alterSteps, existingCreateMigration, nextStamp, renderCreateMigration } from '../rust/migrations.js';
 import {
@@ -220,6 +222,26 @@ export const laravelRustAdapter: Adapter = {
         const snap = snapshotPath(ctx.root, ctx.doc.resource);
         return [action, write(helpers, 'snapshot', snap, JSON.stringify(ctx.doc, null, 2) + '\n')];
       },
+    },
+    {
+      // Create-once, after the create migration: the pivot table of each belongsToMany, once both
+      // of its tables have a create migration.
+      name: 'rust-pivot-migration',
+      mode: 'custom',
+      emit: (ctx, helpers) =>
+        planPivotMigrations(ctx, helpers, {
+          artifact: 'rust-pivot-migration',
+          ext: '.rs',
+          // A table name is snake_case, so it needs no escaping in the pattern.
+          creates: (source, t) => new RegExp(`\\.create\\(\\s*"${t}"`).test(source),
+          render: (spec) => {
+            const { contents, warnings } = renderCreateMigration(pivotDocument(spec), {
+              id: false,
+              pivotOf: { owner: spec.owner, relation: spec.relation },
+            });
+            return { contents, warning: warnings.join(' ') || undefined };
+          },
+        }),
     },
     {
       name: 'rust-input',

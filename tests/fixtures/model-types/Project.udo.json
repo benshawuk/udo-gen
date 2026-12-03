@@ -34,7 +34,19 @@
     }
   },
   "relationships": {
-    "tags": { "type": "belongsToMany", "model": "Tag", "pivot": "project_tag" },
+    "tags": {
+      "type": "belongsToMany",
+      "model": "Tag",
+      "pivot": {
+        "table": "project_tag",
+        "columns": {
+          "role": { "type": "string", "values": ["lead", "member"], "default": "member" },
+          "added_on": { "type": "date" },
+          "pinned": { "type": "boolean", "default": false }
+        },
+        "timestamps": true
+      }
+    },
     "notes": { "type": "morphMany", "model": "Note", "morphName": "notable" }
   },
   "controller": { "mode": "auto", "eagerLoad": ["company", "owner", "reviewer", "tags"] }

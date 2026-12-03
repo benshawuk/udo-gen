@@ -234,6 +234,8 @@ function labelFor(action: PlannedAction): string {
       return kleur.dim('SKIP-MIGR ');
     case 'SKIP-PATCH-PRESENT':
       return kleur.dim('SKIP-PATCH');
+    case 'SKIP-PIVOT-PENDING':
+      return kleur.yellow('SKIP-PIVOT');
     case 'DELETE':
       return kleur.red('DELETE    ');
   }

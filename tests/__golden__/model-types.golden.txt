@@ -500,7 +500,7 @@ export type Relations = {
   company: CompanyRelated | null;
   owner: UserRelated | null;
   reviewer: UserRelated | null;
-  tags: (TagRelated & { pivot: { project_id: number; tag_id: number } })[];
+  tags: (TagRelated & { pivot: { project_id: number; tag_id: number; role: 'lead' | 'member'; added_on: DayString; pinned: boolean; created_at: InstantString; updated_at: InstantString } })[];
   notes: NoteRelated[];
 };
 

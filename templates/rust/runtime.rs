@@ -183,6 +183,36 @@ pub fn with_pivot<M: Serialize>(rows: &[M], own: &str, parent: u64, other: &str)
     Value::Array(rows.collect())
 }
 
+/// The columns a pivot's `#[join_row]` struct adds to the pivot object after its two keys, each
+/// as the wire writes it. udo-gen implements it for every join row it generates.
+pub trait PivotColumns {
+    fn pivot_columns(&self, data: &mut Map<String, Value>);
+}
+
+/// The rows of a loaded `belongsToMany` whose pivot has columns of its own, each in its related
+/// form with a `pivot` object: the two keys as [`with_pivot`] writes them, then the join row's
+/// columns (docs/WIRE.md section 5.3).
+pub fn with_join_pivot<M: Serialize, J: PivotColumns>(
+    rows: &[laravel::model::Joined<M, J>],
+    own: &str,
+    parent: u64,
+    other: &str,
+) -> Value {
+    let rows = rows.iter().map(|row| {
+        let mut value = json!(row.model);
+        if let Value::Object(map) = &mut value {
+            let id = map.get("id").cloned().unwrap_or(Value::Null);
+            let mut pivot = Map::new();
+            pivot.insert(own.to_owned(), json!(parent));
+            pivot.insert(other.to_owned(), id);
+            row.join.pivot_columns(&mut pivot);
+            map.insert("pivot".to_owned(), Value::Object(pivot));
+        }
+        value
+    });
+    Value::Array(rows.collect())
+}
+
 /// A resource field's value as the wire writes it (docs/WIRE.md section 6), at any depth: a day
 /// bare, an instant in UTC with six fraction digits, a list item by item, `None` as `null`. The
 /// structs the resource declares for `object` values write their keys in declared order.

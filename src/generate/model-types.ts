@@ -1,6 +1,6 @@
 import type { PrimitiveType, UdoDocument, UdoValue } from '../types.js';
 import { inResourceForm, isTypeOnly, modelRelations, routeKeyColumn, type ModelRelation } from '../utils/doc.js';
-import { pascalToSnake } from '../utils/naming.js';
+import { pivotSpec } from '../utils/pivot.js';
 
 /**
  * The read-side types of a model (docs/specs/model-types.md section 4): the
@@ -139,8 +139,12 @@ export interface ReadKey {
 export interface TypedRelation extends ModelRelation {
   /** The value's TS type, e.g. `UserRelated | null`. */
   ts: string;
-  /** The pivot keys of a belongsToMany: own key then the target's, or one index signature when they coincide. */
-  pivot?: { keys: [string, string] } | { indexed: true };
+  /**
+   * The pivot object of a belongsToMany: its keys (own key then the
+   * target's) and every key after them, the declared columns then the
+   * timestamps; or one index signature when the two keys coincide.
+   */
+  pivot?: { keys: ReadKey[] } | { indexed: true };
 }
 
 export interface ModelTypes {
@@ -197,7 +201,6 @@ export function buildModelTypes(doc: UdoDocument): ModelTypes {
   for (const [name, append] of appends) related.push(key(name, append));
 
   const self = doc.resource;
-  const ownKey = `${pascalToSnake(self)}_id`;
   const relations: TypedRelation[] = modelRelations(doc).map((rel) => {
     const names = rel.targets.map((t) => relatedName(t, self));
     switch (rel.kind) {
@@ -208,15 +211,17 @@ export function buildModelTypes(doc: UdoDocument): ModelTypes {
       case 'morphMany':
         return { ...rel, ts: `${names[0]}[]` };
       case 'belongsToMany': {
-        const targetKey = `${pascalToSnake(rel.targets[0]!)}_id`;
-        if (targetKey === ownKey) {
+        const spec = pivotSpec(doc, rel.declaredAs, doc.relationships![rel.declaredAs]!);
+        if (spec.selfReferential) {
           return { ...rel, ts: `(${names[0]} & { pivot: { [key: string]: number } })[]`, pivot: { indexed: true } };
         }
-        return {
-          ...rel,
-          ts: `(${names[0]} & { pivot: { ${ownKey}: number; ${targetKey}: number } })[]`,
-          pivot: { keys: [ownKey, targetKey] },
-        };
+        // The pivot's own keys, in the order Laravel loads them: the two keys,
+        // the declared columns, then the timestamps.
+        const keys: ReadKey[] = [key(spec.ownKey, id), key(spec.relatedKey, id)];
+        for (const [name, field] of spec.columns) keys.push(key(name, field));
+        if (spec.timestamps) keys.push(key('created_at', INSTANT), key('updated_at', INSTANT));
+        const body = keys.map((k) => `${k.name}: ${k.ts}`).join('; ');
+        return { ...rel, ts: `(${names[0]} & { pivot: { ${body} } })[]`, pivot: { keys } };
       }
       case 'morphTo':
         return { ...rel, ts: names.length === 0 ? 'unknown' : `${names.join(' | ')} | null` };

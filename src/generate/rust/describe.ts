@@ -19,6 +19,7 @@ import {
   snakeToPascal,
 } from '../../utils/naming.js';
 import { fieldIdent } from './syntax.js';
+import { pivotSpec, pivotTypeName } from '../../utils/pivot.js';
 
 /**
  * Everything the laravel-rust renderers need to know about one UDO, worked out once: Rust names
@@ -84,6 +85,19 @@ export interface RustRelation {
   required?: boolean;
   /** A `belongsToMany`'s pivot keys, own then the target's (`project_id`, `tag_id`), WIRE 5.3. */
   pivot?: [string, string];
+  /**
+   * A `belongsToMany` whose pivot declares its own columns or timestamps: the `#[join_row]`
+   * struct the relation loads them into (`BelongsToMany<Tag, ProjectTagsPivot>`).
+   */
+  joinRow?: RustJoinRow;
+}
+
+/** A pivot's `#[join_row]` struct: the declared pivot columns, then the timestamps. */
+export interface RustJoinRow {
+  name: string;
+  table: string;
+  columns: { name: string; ident: string; type: PrimitiveType; scale?: number; rust: string; imports: string[]; hasDefault: boolean; nullable: boolean }[];
+  timestamps: boolean;
 }
 
 export interface RustAppend {
@@ -501,17 +515,43 @@ export function describe(doc: UdoDocument, config?: ProjectConfig): RustResource
         }
         relations.push({ field, key, kind: 'hasMany', model: rel.model, wrapper: `HasMany<${rel.model}>`, attribute: attr('has_many') });
         break;
-      case 'belongsToMany':
+      case 'belongsToMany': {
+        const spec = pivotSpec(doc, name, rel);
+        // A pivot with its own columns loads them into a `#[join_row]` struct, which names the
+        // table itself.
+        const joinRow: RustJoinRow | undefined = spec.extended
+          ? {
+              name: pivotTypeName(spec),
+              table: spec.table,
+              columns: spec.columns.map(([column, f]) => {
+                const { base, imports } = rustType(f.type);
+                const nullable = f.nullable === true;
+                return {
+                  name: column,
+                  ident: fieldIdent(column),
+                  type: f.type,
+                  scale: f.scale,
+                  rust: nullable ? `Option<${base}>` : base,
+                  imports,
+                  hasDefault: f.default !== undefined && f.default !== null,
+                  nullable,
+                };
+              }),
+              timestamps: spec.timestamps,
+            }
+          : undefined;
         relations.push({
           field,
           key,
           kind: 'belongsToMany',
           model: rel.model,
-          wrapper: `BelongsToMany<${rel.model}>`,
-          pivot: [`${pascalToSnake(doc.resource)}_id`, `${pascalToSnake(rel.model)}_id`],
-          attribute: rel.pivot ? `#[belongs_to_many(table = "${rel.pivot}")]` : '#[belongs_to_many]',
+          wrapper: joinRow ? `BelongsToMany<${rel.model}, ${joinRow.name}>` : `BelongsToMany<${rel.model}>`,
+          pivot: [spec.ownKey, spec.relatedKey],
+          attribute: !joinRow && spec.tableDeclared ? `#[belongs_to_many(table = "${spec.table}")]` : '#[belongs_to_many]',
+          ...(joinRow ? { joinRow } : {}),
         });
         break;
+      }
       default:
         skippedRelations.push({
           name,

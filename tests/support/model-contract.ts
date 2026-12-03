@@ -87,9 +87,7 @@ export function contractZod(doc: UdoDocument, form: ContractForm, docs: UdoDocum
         break;
       case 'belongsToMany': {
         const pivot =
-          rel.pivot && 'keys' in rel.pivot
-            ? z.object({ [rel.pivot.keys[0]]: z.number().int(), [rel.pivot.keys[1]]: z.number().int() }).strict()
-            : z.record(z.number().int());
+          rel.pivot && 'keys' in rel.pivot ? objectOf(rel.pivot.keys) : z.record(z.number().int());
         schema = z.array(related(rel.targets[0]!).extend({ pivot }));
         break;
       }

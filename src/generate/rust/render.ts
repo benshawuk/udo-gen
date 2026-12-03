@@ -162,6 +162,7 @@ export function renderModel(doc: RustResource['doc'], config?: ProjectConfig): s
     );
   }
   if (scopes.length > 0) imports.add('laravel::db::Builder');
+  const joinRows = r.relations.flatMap((rel) => (rel.joinRow ? [joinRowItem(r, rel, imports)] : []));
   return render('model', {
     resource: r.resource,
     snake: r.snake,
@@ -173,8 +174,50 @@ export function renderModel(doc: RustResource['doc'], config?: ProjectConfig): s
     scopes: scopes.join('\n\n'),
     factory: (doc.factory ?? 'auto') !== false,
     routeKey: r.routeKey?.name ?? null,
-    related: related.item,
+    related: [...joinRows, related.item].join('\n\n'),
   });
+}
+
+/**
+ * A pivot's `#[join_row]` struct, which the relation loads its own columns into, and its
+ * `PivotColumns`: the columns as the pivot object writes them after the two keys (docs/WIRE.md
+ * section 6: a day bare, an instant in UTC, a decimal as text).
+ */
+function joinRowItem(r: RustResource, rel: RustResource['relations'][number], imports: Set<string>): string {
+  const j = rel.joinRow!;
+  imports.add('laravel::model::join_row');
+  imports.add('serde_json::Map');
+  imports.add('serde_json::Value');
+  imports.add('crate::udo::runtime::PivotColumns');
+  const fields: string[] = [];
+  const lines: string[] = [];
+  for (const c of j.columns) {
+    c.imports.forEach((i) => imports.add(i));
+    if (c.hasDefault) fields.push('    #[default]');
+    fields.push(`    pub ${c.ident}: ${c.rust},`);
+    lines.push(...insert(c.name, encode({ type: c.type, nullable: c.nullable, scale: c.scale }, `self.${c.ident}`), '        '));
+  }
+  if (j.timestamps) {
+    imports.add('laravel::time::Timestamp');
+    fields.push('    pub created_at: Option<Timestamp>,', '    pub updated_at: Option<Timestamp>,');
+    lines.push(...insert('created_at', 'wire::optional_instant(&self.created_at)', '        '));
+    lines.push(...insert('updated_at', 'wire::optional_instant(&self.updated_at)', '        '));
+  }
+  if (lines.some((l) => l.includes('wire::'))) imports.add('crate::udo::runtime as wire');
+  if (lines.some((l) => l.includes('json!('))) imports.add('serde_json::json');
+  return [
+    `/// A row of \`${j.table}\` as ${r.resource}'s \`${rel.field}\` loads it: the pivot columns the UDO declares.`,
+    `#[join_row(table = ${str(j.table)})]`,
+    `pub struct ${j.name} {`,
+    ...fields,
+    '}',
+    '',
+    `impl PivotColumns for ${j.name} {`,
+    '    fn pivot_columns(&self, data: &mut Map<String, Value>) {',
+    ...lines,
+    '    }',
+    '}',
+  ].join('\n');
 }
 
 export function renderModelExtension(doc: RustResource['doc'], config?: ProjectConfig): string {
@@ -542,7 +585,7 @@ function resourceParts(r: RustResource): { imports: Set<string>; items: string }
     // A related object is the target's related form (its `Serialize`); a belongsToMany row also
     // carries its pivot keys.
     const value = rel.pivot
-      ? `wire::with_pivot(loaded, ${str(rel.pivot[0])}, record.id, ${str(rel.pivot[1])})`
+      ? `wire::${rel.joinRow ? 'with_join_pivot' : 'with_pivot'}(loaded, ${str(rel.pivot[0])}, record.id, ${str(rel.pivot[1])})`
       : 'json!(loaded)';
     lines.push(...insert(rel.key, value, '        '));
     lines.push('    }');

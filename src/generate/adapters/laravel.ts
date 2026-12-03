@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Adapter, ArtifactContext, PlannedAction } from '../adapter.js';
-import { renderDayCast, renderModelBase } from '../model-base.js';
+import { pivotClasses, renderDayCast, renderModelBase, renderPivotClass } from '../model-base.js';
 import { renderModelExtension } from '../model-extension.js';
 import { renderMigration } from '../migration.js';
 import { renderAlterMigration } from '../migration-alter.js';
@@ -21,6 +21,8 @@ import { injectRoutes, loadRoutesFile } from '../routes.js';
 import { snapshotPath } from '../snapshot.js';
 import { defaultTable } from '../../utils/naming.js';
 import { usesDayCast } from '../../utils/doc.js';
+import { pivotDocument, pivotTypeName } from '../../utils/pivot.js';
+import { planPivotMigrations } from '../pivot-migration.js';
 
 /**
  * The Laravel backend adapter: model, migration, FormRequest, API Resource,
@@ -76,6 +78,23 @@ export const laravelAdapter: Adapter = {
       render: (ctx) => renderModelBase(ctx.doc, ctx.config),
     },
     {
+      // The Pivot class of each belongsToMany whose pivot has its own columns
+      // or timestamps: the relation loads its join rows through it, so they
+      // are cast as the UDO types them.
+      name: 'pivot-class',
+      mode: 'custom',
+      check: true,
+      enabled: (ctx) => pivotClasses(ctx.doc).length > 0,
+      render: (ctx) => pivotClasses(ctx.doc).map(renderPivotClass).join('\n'),
+      emit(ctx, { writeIfNeeded }) {
+        return pivotClasses(ctx.doc).map((spec): PlannedAction => {
+          const path = join(ctx.root, 'app/Models/Generated', `${pivotTypeName(spec)}.php`);
+          const contents = renderPivotClass(spec);
+          return { artifact: 'pivot-class', kind: writeIfNeeded(path, contents) ? 'WRITE' : 'SKIP-UNCHANGED', path, contents };
+        });
+      },
+    },
+    {
       // The bare-day class cast the model's `date` fields name (WIRE 6.2).
       name: 'day-cast',
       mode: 'regenerate',
@@ -129,6 +148,21 @@ export const laravelAdapter: Adapter = {
           { artifact: 'snapshot', kind: snapshotChanged ? 'WRITE' : 'SKIP-UNCHANGED', path: snapPath },
         ];
       },
+    },
+    {
+      // Create-once, after the create migration: the pivot table of each
+      // belongsToMany, once both of its tables have a create migration.
+      name: 'pivot-migration',
+      mode: 'custom',
+      emit: (ctx, helpers) =>
+        planPivotMigrations(ctx, helpers, {
+          artifact: 'pivot-migration',
+          ext: '.php',
+          creates: (source, t) => source.includes(`Schema::create('${t}'`) || source.includes(`Schema::create("${t}"`),
+          render: async (spec) => ({
+            contents: await renderMigration(pivotDocument(spec), { id: false, pivotOf: { owner: spec.owner, relation: spec.relation } }),
+          }),
+        }),
     },
     {
       name: 'form-request',

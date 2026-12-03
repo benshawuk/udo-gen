@@ -6,6 +6,7 @@ import type { UdoDocument, UdoField, UdoRelationship } from '../types.js';
 import { deriveBelongsTo, pascalToSnake, snakeToCamel, defaultTable } from '../utils/naming.js';
 import { appendEncoding } from './resource-transformer.js';
 import { dayCast, referenceIssue, routeKeyColumn, tenantColumn, tenantTrait, type ReferenceIssue } from '../utils/doc.js';
+import { pivotSpec, pivotSpecs, pivotTypeName, type PivotSpec } from '../utils/pivot.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const templateDir = resolve(here, '..', '..', 'templates');
@@ -89,13 +90,28 @@ export function buildRelationMethods(doc: UdoDocument): RelationMethod[] {
 
   for (const [name, rel] of Object.entries(doc.relationships ?? {})) {
     const methodName = snakeToCamel(name);
-    methods.push(relationMethodFromDeclared(methodName, rel));
+    methods.push(relationMethodFromDeclared(methodName, rel, rel.type === 'belongsToMany' ? pivotSpec(doc, name, rel) : null));
   }
 
   return methods;
 }
 
-function relationMethodFromDeclared(name: string, rel: UdoRelationship): RelationMethod {
+/**
+ * A belongsToMany's body: the table when the UDO names it, and for a pivot
+ * with its own columns or timestamps the generated Pivot class that casts
+ * them (Eloquent casts no pivot column by itself), `withPivot` and
+ * `withTimestamps`, so the loaded rows carry them.
+ */
+function belongsToManyBody(model: string, spec: PivotSpec): string {
+  const head = `return $this->belongsToMany(${model}${spec.tableDeclared ? `, '${spec.table}'` : ''})`;
+  if (!spec.extended) return `${head};`;
+  const chain = [`->using(\\App\\Models\\Generated\\${pivotTypeName(spec)}::class)`];
+  if (spec.columns.length > 0) chain.push(`->withPivot(${spec.columns.map(([c]) => `'${c}'`).join(', ')})`);
+  if (spec.timestamps) chain.push('->withTimestamps()');
+  return `${head}\n${chain.map((c) => `            ${c}`).join('\n')};`;
+}
+
+function relationMethodFromDeclared(name: string, rel: UdoRelationship, spec: PivotSpec | null): RelationMethod {
   const model = `\\App\\Models\\${rel.model}::class`;
   switch (rel.type) {
     case 'hasOne':
@@ -114,7 +130,7 @@ function relationMethodFromDeclared(name: string, rel: UdoRelationship): Relatio
       return {
         name,
         returnType: 'BelongsToMany',
-        body: `return $this->belongsToMany(${model}${rel.pivot ? `, '${rel.pivot}'` : ''});`,
+        body: belongsToManyBody(model, spec!),
       };
     case 'morphTo':
       return {
@@ -243,4 +259,63 @@ export async function renderDayCast(): Promise<string> {
     throw new Error('Eta returned non-string output for udo-day template.');
   }
   return rendered.replace(/\n*$/, '\n');
+}
+
+/**
+ * app/Models/Generated/{Owner}{Relation}Pivot.php: the Pivot class a
+ * belongsToMany with its own pivot columns or timestamps loads its join rows
+ * through (`->using(...)`). Eloquent casts no pivot column itself, so
+ * MariaDB's 0/1 booleans and a date's raw text would reach the wire; the
+ * class casts each column as a model field of its type is cast, so the
+ * pivot object is sent as docs/WIRE.md types it on every database.
+ */
+export function renderPivotClass(spec: PivotSpec): string {
+  const casts: CastRow[] = [
+    { field: spec.ownKey, cast: 'integer' },
+    { field: spec.relatedKey, cast: 'integer' },
+  ];
+  for (const [name, field] of spec.columns) {
+    const cast = castFor(name, field);
+    if (cast) casts.push(cast);
+  }
+  if (spec.timestamps) casts.push({ field: 'created_at', cast: 'datetime' }, { field: 'updated_at', cast: 'datetime' });
+  return [
+    '<?php',
+    '',
+    'declare(strict_types=1);',
+    '',
+    'namespace App\\Models\\Generated;',
+    '',
+    'use Illuminate\\Database\\Eloquent\\Relations\\Pivot;',
+    '',
+    '/**',
+    ' * DO NOT EDIT.',
+    ' *',
+    ` * Auto-generated from the ${spec.owner} UDO by udo-gen: a row of the ${spec.table}`,
+    ` * pivot as ${spec.owner}'s ${snakeToCamel(spec.relation)} relation loads it. Eloquent casts no pivot`,
+    ' * column by itself, so each is cast here as its UDO type says, and the',
+    ' * pivot object is sent as udo-gen docs/WIRE.md types it on every database.',
+    ' * Edits will be overwritten on the next `udo gen`.',
+    ' */',
+    `class ${pivotTypeName(spec)} extends Pivot`,
+    '{',
+    '    /**',
+    '     * @var string',
+    '     */',
+    `    protected $table = '${spec.table}';`,
+    '',
+    '    /**',
+    '     * @var array<string, string>',
+    '     */',
+    '    protected $casts = [',
+    ...casts.map((c) => `        '${c.field}' => '${c.cast}',`),
+    '    ];',
+    '}',
+    '',
+  ].join('\n');
+}
+
+/** The Pivot classes a UDO's belongsToMany relations load through, one per pivot with its own columns or timestamps. */
+export function pivotClasses(doc: UdoDocument): PivotSpec[] {
+  return pivotSpecs(doc).filter((spec) => spec.extended);
 }

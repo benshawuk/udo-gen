@@ -11,6 +11,7 @@ import {
   type ReferenceIssue,
 } from '../../utils/doc.js';
 import { deriveBelongsTo, pascalToSnake, snakeToCamel, snakeToPascal, singularize } from '../../utils/naming.js';
+import { pivotSpec, pivotTypeName } from '../../utils/pivot.js';
 import { goName, goNameFromCamel, goSnake, handlerPackage, modelFile, routeParam, routePath, tableOf, type ModelInfo } from './names.js';
 import { goType, goValue, modelPointer, STRING_TYPES, type GoType, type GoValueStruct } from './types.js';
 
@@ -54,8 +55,27 @@ export interface GoRelation {
   filterDeleted: boolean;
   /** The related model's tenant column, when it has one: the handlers keep the current tenant's rows. */
   tenantColumn: string | null;
-  /** For a belongsToMany: the element type that carries the pivot keys (WIRE section 5.3). */
-  pivot?: { type: string; parentColumn: string; relatedColumn: string; parentGo: string; relatedGo: string };
+  /** For a belongsToMany: the element type that carries the pivot object (WIRE section 5.3). */
+  pivot?: GoPivot;
+}
+
+/** A belongsToMany's pivot: the element type and the join row it scans. */
+export interface GoPivot {
+  /** The element type: the related model with its join row, `ProjectTagsRow`. */
+  type: string;
+  parentColumn: string;
+  relatedColumn: string;
+  parentGo: string;
+  relatedGo: string;
+  /**
+   * The named join-row struct, `ProjectTagsPivot`, when the pivot declares
+   * its own columns or timestamps; else the join row is an anonymous struct
+   * of the two keys.
+   */
+  struct: string | null;
+  /** The declared pivot columns, typed as model fields of their type are. */
+  columns: GoField[];
+  timestamps: boolean;
 }
 
 export interface SkippedRelation {
@@ -320,16 +340,35 @@ export function buildGoResource(
         break;
       case 'belongsToMany': {
         kind = 'belongs_to_many';
-        if (rel.pivot) options.push(`table=${rel.pivot}`);
+        const spec = pivotSpec(doc, name, rel);
+        if (spec.tableDeclared) options.push(`table=${spec.table}`);
         // Laravel's and Laravel Go's pivot key names: each model in snake_case with _id.
-        const parentColumn = `${pascalToSnake(doc.resource)}_id`;
-        const relatedColumn = `${pascalToSnake(rel.model)}_id`;
+        const parentColumn = spec.ownKey;
+        const relatedColumn = spec.relatedKey;
         pivot = {
           type: `${doc.resource}${go}Row`,
           parentColumn,
           relatedColumn,
           parentGo: goName(parentColumn),
           relatedGo: goName(relatedColumn) === goName(parentColumn) ? `Related${goName(relatedColumn)}` : goName(relatedColumn),
+          struct: spec.extended ? pivotTypeName(spec) : null,
+          columns: spec.columns.map(([column, field]) => {
+            const type = goType(field);
+            const pointer = modelPointer(field);
+            return {
+              name: column,
+              field,
+              go: goName(column),
+              type,
+              pointer,
+              modelType: `${pointer ? '*' : ''}${type.model}`,
+              hidden: false,
+              inResource: true,
+              serverManaged: false,
+              cast: null,
+            };
+          }),
+          timestamps: spec.timestamps,
         };
         if (relatedColumn === parentColumn) options.push(`parent_column=${parentColumn}`);
         break;

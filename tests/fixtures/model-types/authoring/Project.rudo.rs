@@ -36,7 +36,11 @@ pub fn define() -> Resource {
             })),
         )
         .relationships(|r| {
-            r.belongs_to_many("tags", "Tag").pivot("project_tag");
+            r.belongs_to_many("tags", "Tag").pivot("project_tag").pivot_columns(|t| {
+                t.enumeration("role", ["lead", "member"]).default("member");
+                t.date("added_on");
+                t.boolean("pinned").default(false);
+            }).pivot_timestamps();
             r.morph_many("notes", "Note").morph_name("notable");
         })
         .controller(Controller::auto().eager_load(["company", "owner", "reviewer", "tags"]))

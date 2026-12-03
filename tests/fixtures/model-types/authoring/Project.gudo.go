@@ -36,7 +36,11 @@ func Project(r *gudo.Resource) {
 	})))
 
 	rel := r.Relations()
-	rel.BelongsToMany("tags", "Tag").Pivot("project_tag")
+	rel.BelongsToMany("tags", "Tag").Pivot("project_tag").PivotColumns(func(t *gudo.Blueprint) {
+		t.Enum("role", "lead", "member").Default("member")
+		t.Date("added_on")
+		t.Boolean("pinned").Default(false)
+	}).PivotTimestamps()
 	rel.MorphMany("notes", "Note").MorphName("notable")
 
 	r.Controller(gudo.AutoController().EagerLoad("company", "owner", "reviewer", "tags"))

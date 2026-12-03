@@ -162,8 +162,26 @@ export const p = {
   watchers: [{ id: 1, name: 'Ada', since_on: '2026-02-01' }],
   created_at: '2026-01-02T03:04:05.000000Z', updated_at: '2026-01-02T03:04:05.000000Z',
   owner: user, reviewer: null,
-  tags: [{ id: 3, name: 'red', colour: 'red', created_at: '2026-01-02T03:04:05.000000Z', updated_at: '2026-01-02T03:04:05.000000Z', pivot: { project_id: 1, tag_id: 3 } }],
+  tags: [{
+    id: 3, name: 'red', colour: 'red', created_at: '2026-01-02T03:04:05.000000Z', updated_at: '2026-01-02T03:04:05.000000Z',
+    pivot: {
+      project_id: 1, tag_id: 3, role: 'lead', added_on: '2026-03-01', pinned: true,
+      created_at: '2026-01-02T03:04:05.000000Z', updated_at: '2026-01-02T03:04:05.000000Z',
+    },
+  }],
 } satisfies Project;
+
+// The pivot carries its declared columns, typed as fields are.
+export const tagRole = (project: Loaded<Project, 'tags'>): 'lead' | 'member' => project.tags[0]!.pivot.role;
+export const tagAddedOn = (project: Loaded<Project, 'tags'>): Project['starts_on'] => project.tags[0]!.pivot.added_on;
+// @ts-expect-error - a pivot day is never an instant
+export const wrongPivotDay = { ...p, tags: [{ ...p.tags[0]!, pivot: { ...p.tags[0]!.pivot, added_on: '2026-03-01T00:00:00.000000Z' } }] } satisfies Project;
+// @ts-expect-error - not one of the pivot enum's values
+export const wrongPivotRole = { ...p, tags: [{ ...p.tags[0]!, pivot: { ...p.tags[0]!.pivot, role: 'owner' } }] } satisfies Project;
+// @ts-expect-error - a pivot boolean is never 0 or 1
+export const wrongPivotFlag = { ...p, tags: [{ ...p.tags[0]!, pivot: { ...p.tags[0]!.pivot, pinned: 1 } }] } satisfies Project;
+// @ts-expect-error - a declared pivot column is required
+export const missingPivotColumn = { ...p, tags: [{ ...p.tags[0]!, pivot: { project_id: 1, tag_id: 3 } }] } satisfies Project;
 
 export const u = {
   id: 1, name: 'Ada', email: null, email_verified_at: null, avatar_url: null, is_admin: false, roles: ['admin'],

@@ -2,7 +2,7 @@ import { basename, join } from 'node:path';
 import type { Adapter, ArtifactContext, PlannedAction } from '../adapter.js';
 import { snapshotPath } from '../snapshot.js';
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
-import { goModule, handlerPackage, knownFactories, modelFile, scanModels, tableOf } from '../go/names.js';
+import { goModule, goString, handlerPackage, knownFactories, modelFile, scanModels, tableOf } from '../go/names.js';
 import { buildGoResource, type GoResource } from '../go/resource.js';
 import {
   renderFactory,
@@ -29,6 +29,8 @@ import {
   stampClock,
 } from '../go/migration.js';
 import { DEFAULT_API_ROUTES, patchRoutes } from '../go/routes.js';
+import { planPivotMigrations } from '../pivot-migration.js';
+import { pivotDocument } from '../../utils/pivot.js';
 
 /**
  * The Laravel Go backend adapter (go.laravel.com v0.1): models, migrations,
@@ -267,6 +269,28 @@ export const laravelGoAdapter: Adapter = {
           { artifact: 'snapshot', kind: snapshotChanged ? 'WRITE' : 'SKIP-UNCHANGED', path: snapPath },
         ];
       },
+    },
+    {
+      // Create-once, after the create migration: the pivot table of each
+      // belongsToMany, once both of its tables have a create migration, and
+      // registered in migrations.All.
+      name: 'go-pivot-migration',
+      mode: 'custom',
+      emit: (ctx, helpers) =>
+        planPivotMigrations(ctx, helpers, {
+          artifact: 'go-pivot-migration',
+          ext: '.go',
+          creates: (source, t) => source.includes(`schema.Create(ctx, ${goString(t)},`),
+          render: (spec) => {
+            const rendered = renderCreateMigration(pivotDocument(spec), goModule(ctx.root), {
+              id: false,
+              pivotOf: { owner: spec.owner, relation: spec.relation },
+            });
+            return { contents: rendered.contents, warning: rendered.warnings.join(' ') || undefined };
+          },
+          register: (c, h, file, spec) =>
+            registryAction(c, [{ name: basename(file, '.go'), func: createFunc(spec.table) }], h.writeIfNeeded, 'go-pivot-migration'),
+        }),
     },
     {
       name: 'go-forms',

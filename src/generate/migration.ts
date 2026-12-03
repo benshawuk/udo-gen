@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { Eta } from 'eta';
 import type { UdoDocument, UdoField, UdoIndex, PrimitiveType } from '../types.js';
 import { defaultTable } from '../utils/naming.js';
+import { fitIdentifier } from '../utils/pivot.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const templateDir = resolve(here, '..', '..', 'templates');
@@ -15,6 +16,15 @@ export interface MigrationContext {
   softDeletes: boolean;
   columns: string[];
   compositeIndexes: { columns: string[]; unique: boolean; name?: string }[];
+  /** Set for a pivot table's migration: whose relation it serves. */
+  pivotOf: { owner: string; relation: string } | null;
+}
+
+export interface MigrationOptions {
+  /** False for a table without an `id` column (a pivot). Default true. */
+  id?: boolean;
+  /** A pivot's migration: the relation it serves, for the header. */
+  pivotOf?: { owner: string; relation: string };
 }
 
 
@@ -95,11 +105,29 @@ export function buildColumnLine(name: string, field: UdoField): string {
   return `${blueprintBase(name, field)}${modifierChain(field)}${foreignKeyChain(field)};`;
 }
 
-export function buildMigrationContext(doc: UdoDocument): MigrationContext {
-  const columns: string[] = ['$table->id();'];
+/**
+ * A foreign key named explicitly when Laravel's own name for it,
+ * `{table}_{column}_foreign`, is longer than MySQL's and MariaDB's 64
+ * characters (PostgreSQL's 63): a long pivot table name would otherwise fail.
+ */
+function fittedColumnLines(table: string, name: string, field: UdoField): string[] {
+  const conventional = `${table}_${name}_foreign`;
+  if (field.type !== 'foreignId' || !field.references || conventional.length <= 63) return [buildColumnLine(name, field)];
+  const refTable = pivotTableFromReferences(field.references);
+  const onDelete = field.onDelete ? `->onDelete('${field.onDelete}')` : '';
+  return [
+    `${blueprintBase(name, field)}${modifierChain(field)};`,
+    `$table->foreign('${name}', '${fitIdentifier(conventional)}')->references('id')->on('${refTable}')${onDelete};`,
+  ];
+}
+
+export function buildMigrationContext(doc: UdoDocument, options: MigrationOptions = {}): MigrationContext {
+  const columns: string[] = options.id === false ? [] : ['$table->id();'];
+  const table = doc.table ?? defaultTable(doc.resource);
 
   for (const [name, field] of Object.entries(doc.fields)) {
-    columns.push(buildColumnLine(name, field));
+    if (options.pivotOf) columns.push(...fittedColumnLines(table, name, field));
+    else columns.push(buildColumnLine(name, field));
   }
 
   const timestamps = doc.timestamps ?? true;
@@ -115,16 +143,17 @@ export function buildMigrationContext(doc: UdoDocument): MigrationContext {
 
   return {
     resource: doc.resource,
-    table: doc.table ?? defaultTable(doc.resource),
+    table,
     timestamps,
     softDeletes,
     columns,
     compositeIndexes,
+    pivotOf: options.pivotOf ?? null,
   };
 }
 
-export async function renderMigration(doc: UdoDocument): Promise<string> {
-  const ctx = buildMigrationContext(doc);
+export async function renderMigration(doc: UdoDocument, options: MigrationOptions = {}): Promise<string> {
+  const ctx = buildMigrationContext(doc, options);
   const rendered = await eta.renderAsync('migration-create', ctx);
   if (typeof rendered !== 'string') {
     throw new Error('Eta returned non-string output for migration-create template.');

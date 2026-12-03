@@ -119,23 +119,62 @@ export function renderModel(r: GoResource): string {
   for (const rel of r.relations) {
     if (!rel.pivot) continue;
     const p = rel.pivot;
-    lines.push(`// ${p.type} is a ${rel.model} reached through ${r.resource}'s ${rel.key}, with the`);
-    lines.push('// two pivot keys of its join row (docs/WIRE.md section 5.3).');
-    lines.push(`type ${p.type} struct {`);
-    lines.push(`\t${rel.model}`);
-    lines.push('\tPivot struct {');
-    lines.push(
-      ...alignFields(
-        [
-          { name: p.parentGo, type: 'int64', tag: `json:"${p.parentColumn}" db:"${p.parentColumn}"` },
-          { name: p.relatedGo, type: 'int64', tag: `json:"${p.relatedColumn}" db:"${p.relatedColumn}"` },
-        ],
-        '\t\t',
-      ),
-    );
-    lines.push('\t} `json:"pivot" model:"join"`');
-    lines.push('}');
-    lines.push('');
+    const keys = [
+      { name: p.parentGo, type: 'int64', tag: `json:"${p.parentColumn}" db:"${p.parentColumn}"` },
+      { name: p.relatedGo, type: 'int64', tag: `json:"${p.relatedColumn}" db:"${p.relatedColumn}"` },
+    ];
+    if (p.struct) {
+      // The join row with its own columns: a named struct, encoded as the
+      // UDO types each column (a day bare, an instant in UTC, docs/WIRE.md 6).
+      const columns = p.columns.map((c) => {
+        if (c.type.modelImport) imports.add(c.type.modelImport);
+        return { name: c.go, type: c.modelType, tag: `json:"${c.name}" db:"${c.name}"` };
+      });
+      if (p.timestamps) {
+        imports.add('time');
+        columns.push(
+          { name: 'CreatedAt', type: '*time.Time', tag: 'json:"created_at" db:"created_at"' },
+          { name: 'UpdatedAt', type: '*time.Time', tag: 'json:"updated_at" db:"updated_at"' },
+        );
+      }
+      lines.push(`// ${p.struct} is the join row of a ${rel.model} reached through ${r.resource}'s`);
+      lines.push(`// ${rel.key}: its two keys and the pivot columns the UDO declares.`);
+      lines.push(`type ${p.struct} struct {`);
+      lines.push(...alignFields([...keys, ...columns], '\t'));
+      lines.push('}');
+      lines.push('');
+      lines.push(`// MarshalJSON encodes the join row as the pivot object (docs/WIRE.md section 5.3).`);
+      lines.push(`func (m ${p.struct}) MarshalJSON() ([]byte, error) {`);
+      lines.push('\to := udogen.NewObject()');
+      lines.push(`\to.Raw(${goString(p.parentColumn)}, udogen.Int(m.${p.parentGo}))`);
+      lines.push(`\to.Raw(${goString(p.relatedColumn)}, udogen.Int(m.${p.relatedGo}))`);
+      for (const c of p.columns) lines.push(`\to.Raw(${goString(c.name)}, ${encodeField(c, 'm', true)})`);
+      if (p.timestamps) {
+        lines.push('\to.Raw("created_at", udogen.InstantPtr(m.CreatedAt))');
+        lines.push('\to.Raw("updated_at", udogen.InstantPtr(m.UpdatedAt))');
+      }
+      lines.push('');
+      lines.push('\treturn o.Bytes(), nil');
+      lines.push('}');
+      lines.push('');
+      lines.push(`// ${p.type} is a ${rel.model} reached through ${r.resource}'s ${rel.key}, with its`);
+      lines.push('// join row (docs/WIRE.md section 5.3).');
+      lines.push(`type ${p.type} struct {`);
+      lines.push(`\t${rel.model}`);
+      lines.push(`\tPivot ${p.struct} \`json:"pivot" model:"join"\``);
+      lines.push('}');
+      lines.push('');
+    } else {
+      lines.push(`// ${p.type} is a ${rel.model} reached through ${r.resource}'s ${rel.key}, with the`);
+      lines.push('// two pivot keys of its join row (docs/WIRE.md section 5.3).');
+      lines.push(`type ${p.type} struct {`);
+      lines.push(`\t${rel.model}`);
+      lines.push('\tPivot struct {');
+      lines.push(...alignFields(keys, '\t\t'));
+      lines.push('\t} `json:"pivot" model:"join"`');
+      lines.push('}');
+      lines.push('');
+    }
     lines.push(`// MarshalJSON encodes the ${rel.model} as it encodes alone, with its pivot object.`);
     lines.push(`func (m ${p.type}) MarshalJSON() ([]byte, error) {`);
     lines.push(`\treturn udogen.WithPivot(udogen.Related(&m.${rel.model}), udogen.Related(&m.Pivot)), nil`);

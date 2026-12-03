@@ -197,9 +197,12 @@ export function dayCast(field: UdoField): string | null {
   return null;
 }
 
-/** Whether any field of the UDO takes the `UdoDay` cast. */
+/** Whether any field of the UDO, or any column of one of its pivots, takes the `UdoDay` cast. */
 export function usesDayCast(doc: UdoDocument): boolean {
-  return Object.values(doc.fields).some((field) => dayCast(field) !== null);
+  const pivotColumns = Object.values(doc.relationships ?? {}).flatMap((rel) =>
+    rel.type === 'belongsToMany' && typeof rel.pivot === 'object' ? Object.values(rel.pivot.columns ?? {}) : [],
+  );
+  return [...Object.values(doc.fields), ...pivotColumns].some((field) => dayCast(field) !== null);
 }
 
 /** Whether the UDO is a type-only description (`typeOnly: true`): frontend types and nothing else. */

@@ -1,0 +1,9 @@
+{
+  // Test-only target of the corpus Comment and Tag relations (laravel-rust live check).
+  "$schema": "../../../../schema/udo-v1.schema.json",
+  "udoVersion": 1,
+  "resource": "Post",
+  "fields": {
+    "title": { "type": "string", "required": true }
+  }
+}

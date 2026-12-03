@@ -1,0 +1,9 @@
+{
+  // Test-only target of the corpus Tag relation (laravel-rust live check).
+  "$schema": "../../../../schema/udo-v1.schema.json",
+  "udoVersion": 1,
+  "resource": "Product",
+  "fields": {
+    "name": { "type": "string", "required": true }
+  }
+}

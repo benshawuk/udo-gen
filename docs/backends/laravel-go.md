@@ -341,7 +341,7 @@ What Laravel Go does, read from `db/mysql` and the schema grammar:
 The JSON is always the WIRE instant, in UTC with six digits. Laravel PHP
 writes whole seconds, into `TIMESTAMP` columns for `timestamps()`, in the app
 timezone. To match it byte for byte set `DB_TIME_PRECISION=0`. Sharing a
-database with a PHP app such as Implex, which writes local app time into
+database with a PHP app that writes local app time into
 `TIMESTAMP` columns under a pinned server zone: Laravel Go's `+00:00` session
 reads those `TIMESTAMP` values correctly as UTC, because MySQL/MariaDB store
 `TIMESTAMP` in UTC and convert by session zone. A `DATETIME` column that PHP

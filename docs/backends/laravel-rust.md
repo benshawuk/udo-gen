@@ -304,7 +304,7 @@ differences below come from its source, not from a run.
 | New row's key | `INSERT ... RETURNING *` (the framework's `create`) | `INSERT ... RETURNING *`: MariaDB 10.5 or later | the framework's `create` inserts, then reads the row back by its last insert id |
 
 Timestamps compared with Laravel PHP: PHP's `timestamps()` makes `timestamp(0)` columns and
-writes the app timezone's wall clock (UTC by default; Implex writes local app time into MariaDB
+writes the app timezone's wall clock (UTC by default; some apps write local app time into MariaDB
 `TIMESTAMP` columns with the server zone pinned). The Rust framework makes `datetime(6)` on
 MySQL and MariaDB and always writes UTC. Sharing a database with a PHP app is safe for PHP's
 `TIMESTAMP` columns (MariaDB converts through the session zone, which sqlx pins to UTC), but a

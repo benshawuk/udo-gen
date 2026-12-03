@@ -5,6 +5,7 @@ import Ajv2020, { type ErrorObject } from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
 import type { UdoDocument } from '../types.js';
 import { modelRelations } from '../utils/doc.js';
+import { pivotProblems } from '../utils/pivot.js';
 
 /**
  * What every authoring format returns, and the one validation step they all
@@ -95,7 +96,11 @@ export function validateDocument(absolute: string, document: unknown): ParseResu
     };
   }
 
-  const semantic = [...routeKeyProblems(document as UdoDocument), ...modelTypeProblems(document as UdoDocument)];
+  const semantic = [
+    ...routeKeyProblems(document as UdoDocument),
+    ...modelTypeProblems(document as UdoDocument),
+    ...pivotProblems(document as UdoDocument),
+  ];
   if (semantic.length > 0) {
     return { ok: false, filePath: absolute, stage: 'schema', errors: semantic };
   }

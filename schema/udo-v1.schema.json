@@ -416,8 +416,11 @@
           "description": "Local key override. Defaults to 'id'."
         },
         "pivot": {
-          "type": "string",
-          "description": "For belongsToMany: pivot table name."
+          "description": "For belongsToMany: the pivot table name, or an object that also declares the pivot's own columns and timestamps. \"project_tag\" is exactly { \"table\": \"project_tag\" }.",
+          "oneOf": [
+            { "type": "string", "minLength": 1 },
+            { "$ref": "#/$defs/pivot" }
+          ]
         },
         "morphName": {
           "type": "string",
@@ -428,6 +431,37 @@
           "minItems": 1,
           "items": { "type": "string", "pattern": "^[A-Z][A-Za-z0-9]*$" },
           "description": "morphTo only: every model that can be the parent, for the frontend type."
+        }
+      }
+    },
+
+    "pivot": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "table": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The join table. Default: the two models' snake_case names in alphabetical order, joined by an underscore (Laravel's convention)."
+        },
+        "columns": {
+          "type": "object",
+          "description": "The join row's own columns beyond the two keys, in the order they are sent: field definitions of any type but foreignId.",
+          "propertyNames": { "pattern": "^[a-z][a-z0-9_]*$" },
+          "additionalProperties": {
+            "allOf": [
+              { "$ref": "#/$defs/field" },
+              { "not": { "properties": { "type": { "const": "foreignId" } }, "required": ["type"] } }
+            ]
+          }
+        },
+        "timestamps": {
+          "type": "boolean",
+          "description": "The join row has created_at and updated_at, set on attach. Default false."
+        },
+        "migration": {
+          "type": "boolean",
+          "description": "false: the table is created elsewhere, so udo gen writes no pivot migration. Default true."
         }
       }
     },

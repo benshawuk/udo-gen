@@ -107,9 +107,21 @@ type WritesPolicy = 'open' | 'readonly' | 'custom';
 | `model` | `string` | yes | Target resource's PascalCase name. |
 | `foreignKey` | `string` | no | FK column name override. Defaults to Laravel convention. |
 | `localKey` | `string` | no | Local key override. Defaults to 'id'. |
-| `pivot` | `string` | no | For belongsToMany: pivot table name. |
+| `pivot` | `string \| UdoPivot` | no | belongsToMany only: the pivot (join) table. A string names the table; the object form also declares the pivot's own columns and timestamps, which the relation loads, the frontend types and the pivot migration carry. `"project_tag"` is exactly `{ "table": "project_tag" }`. |
 | `morphName` | `string` | no | For morphMany/morphTo: the morph name (e.g. 'commentable'). |
 | `models` | `string[]` | no | morphTo only: every model that can be the parent, for the frontend type. |
+
+## `UdoPivot`
+
+The object form of a belongsToMany's `pivot`: the join table and the
+columns its rows carry beyond the two keys (docs/specs/01-pivot-tables.md).
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `table` | `string` | no | The join table. Default: Laravel's, the two models' snake_case names in alphabetical order (`project_tag`). |
+| `columns` | `Record<string, UdoField>` | no | The join row's own columns, in the order they are sent, each a field definition (any type but foreignId). Loaded with the relation and typed on its `pivot` object. |
+| `timestamps` | `boolean` | no | The join row has `created_at` and `updated_at`, set on attach. Default false. |
+| `migration` | `boolean` | no | false: the table is created elsewhere (a hand-written migration), so udo gen writes none. Default true. |
 
 ## `UdoIndex`
 

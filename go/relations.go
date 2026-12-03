@@ -21,6 +21,10 @@ type Relation struct {
 	pivot      string
 	morphName  string
 	models     []string
+
+	pivotColumns    *Blueprint
+	pivotTimestamps *bool
+	pivotMigration  *bool
 }
 
 // add is called directly by every exported method, so the user's call site is
@@ -66,6 +70,40 @@ func (rel *Relation) LocalKey(column string) *Relation { rel.localKey = column; 
 // Pivot names the pivot table of a belongsToMany.
 func (rel *Relation) Pivot(table string) *Relation { rel.pivot = table; return rel }
 
+// PivotColumns declares the pivot's own columns beyond its two keys, on a
+// Blueprint as fields are:
+//
+//	rel.BelongsToMany("tags", "Tag").PivotColumns(func(t *gudo.Blueprint) {
+//		t.Enum("role", "lead", "member")
+//	})
+func (rel *Relation) PivotColumns(declare func(t *Blueprint)) *Relation {
+	t := newBlueprint()
+	declare(t)
+	if len(t.indexes) > 0 {
+		failAt(1, "Pivot columns cannot declare composite indexes.")
+	}
+	if len(t.names) > 0 {
+		rel.pivotColumns = t
+	}
+	return rel
+}
+
+// PivotTimestamps gives the pivot rows created_at and updated_at, set on
+// attach.
+func (rel *Relation) PivotTimestamps() *Relation {
+	on := true
+	rel.pivotTimestamps = &on
+	return rel
+}
+
+// PivotOwnedElsewhere says the pivot table is created elsewhere, so udo gen
+// writes no migration for it.
+func (rel *Relation) PivotOwnedElsewhere() *Relation {
+	off := false
+	rel.pivotMigration = &off
+	return rel
+}
+
 // MorphName is the morph name of a morphMany or morphTo, e.g. "commentable".
 func (rel *Relation) MorphName(name string) *Relation { rel.morphName = name; return rel }
 
@@ -92,7 +130,23 @@ func (r *Relations) toObject() *object {
 		if rel.localKey != "" {
 			ro.set("localKey", rel.localKey)
 		}
-		if rel.pivot != "" {
+		if rel.pivotColumns != nil || rel.pivotTimestamps != nil || rel.pivotMigration != nil {
+			// The object form, as soon as the pivot declares more than its table.
+			po := newObject()
+			if rel.pivot != "" {
+				po.set("table", rel.pivot)
+			}
+			if rel.pivotColumns != nil {
+				po.set("columns", rel.pivotColumns.fieldsObject())
+			}
+			if rel.pivotTimestamps != nil {
+				po.set("timestamps", *rel.pivotTimestamps)
+			}
+			if rel.pivotMigration != nil {
+				po.set("migration", *rel.pivotMigration)
+			}
+			ro.set("pivot", po)
+		} else if rel.pivot != "" {
 			ro.set("pivot", rel.pivot)
 		}
 		if rel.morphName != "" {

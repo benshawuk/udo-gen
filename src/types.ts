@@ -115,10 +115,35 @@ export interface UdoRelationship {
   model: string;
   foreignKey?: string;
   localKey?: string;
-  pivot?: string;
+  /**
+   * belongsToMany only: the pivot (join) table. A string names the table;
+   * the object form also declares the pivot's own columns and timestamps,
+   * which the relation loads, the frontend types and the pivot migration
+   * carry. `"project_tag"` is exactly `{ "table": "project_tag" }`.
+   */
+  pivot?: string | UdoPivot;
   morphName?: string;
   /** morphTo only: every model that can be the parent, for the frontend type. */
   models?: string[];
+}
+
+/**
+ * The object form of a belongsToMany's `pivot`: the join table and the
+ * columns its rows carry beyond the two keys (docs/specs/01-pivot-tables.md).
+ */
+export interface UdoPivot {
+  /** The join table. Default: Laravel's, the two models' snake_case names in alphabetical order (`project_tag`). */
+  table?: string;
+  /**
+   * The join row's own columns, in the order they are sent, each a field
+   * definition (any type but foreignId). Loaded with the relation and typed
+   * on its `pivot` object.
+   */
+  columns?: Record<string, UdoField>;
+  /** The join row has `created_at` and `updated_at`, set on attach. Default false. */
+  timestamps?: boolean;
+  /** false: the table is created elsewhere (a hand-written migration), so udo gen writes none. Default true. */
+  migration?: boolean;
 }
 
 export interface UdoIndex {

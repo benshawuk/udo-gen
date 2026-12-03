@@ -1,0 +1,159 @@
+import { createHash } from 'node:crypto';
+import type { UdoDocument, UdoField, UdoPivot, UdoRelationship } from '../types.js';
+import { defaultTable, pascalToSnake, snakeToPascal } from './naming.js';
+
+/**
+ * A belongsToMany's pivot, resolved once for every generator
+ * (docs/specs/01-pivot-tables.md): the join table, its two keys, the columns
+ * its rows carry beyond them and whether it has timestamps.
+ *
+ * The two keys are Laravel's (and Laravel Go's and Laravel Rust's): each
+ * model's snake_case name with `_id`, the declaring model's first.
+ */
+export interface PivotSpec {
+  /** The relation's name in the UDO. */
+  relation: string;
+  /** The declaring resource and its table. */
+  owner: string;
+  ownerTable: string;
+  /** The related model and its table. */
+  model: string;
+  relatedTable: string;
+  /** The join table. */
+  table: string;
+  /** Whether the UDO names the table (string form, or `table` in the object form). */
+  tableDeclared: boolean;
+  /** The declaring model's key, then the related model's. */
+  ownKey: string;
+  relatedKey: string;
+  /** The keys coincide: a model related to itself. */
+  selfReferential: boolean;
+  /** The join row's own columns, in declared order. */
+  columns: [string, UdoField][];
+  timestamps: boolean;
+  /** Whether udo gen writes the table's create migration. */
+  migration: boolean;
+  /** Whether the pivot carries anything beyond its two keys (columns or timestamps). */
+  extended: boolean;
+}
+
+/** The object form of a relation's `pivot`, whichever form the UDO wrote. */
+export function pivotObject(rel: UdoRelationship): UdoPivot {
+  if (rel.pivot === undefined) return {};
+  return typeof rel.pivot === 'string' ? { table: rel.pivot } : rel.pivot;
+}
+
+/** Laravel's default join table: both models in snake_case, in alphabetical order, joined by `_`. */
+export function defaultPivotTable(a: string, b: string): string {
+  return [pascalToSnake(a), pascalToSnake(b)].sort().join('_');
+}
+
+export function pivotSpec(doc: UdoDocument, relation: string, rel: UdoRelationship): PivotSpec {
+  const pivot = pivotObject(rel);
+  const ownKey = `${pascalToSnake(doc.resource)}_id`;
+  const relatedKey = `${pascalToSnake(rel.model)}_id`;
+  const columns = Object.entries(pivot.columns ?? {});
+  const timestamps = pivot.timestamps === true;
+  return {
+    relation,
+    owner: doc.resource,
+    ownerTable: doc.table ?? defaultTable(doc.resource),
+    model: rel.model,
+    relatedTable: defaultTable(rel.model),
+    table: pivot.table ?? defaultPivotTable(doc.resource, rel.model),
+    tableDeclared: pivot.table !== undefined,
+    ownKey,
+    relatedKey,
+    selfReferential: ownKey === relatedKey,
+    columns,
+    timestamps,
+    migration: pivot.migration !== false,
+    extended: columns.length > 0 || timestamps,
+  };
+}
+
+/** Every belongsToMany of a UDO, its pivot resolved, in declared order. */
+export function pivotSpecs(doc: UdoDocument): PivotSpec[] {
+  return Object.entries(doc.relationships ?? {})
+    .filter(([, rel]) => rel.type === 'belongsToMany')
+    .map(([name, rel]) => pivotSpec(doc, name, rel));
+}
+
+/** The name of the type that holds a pivot's own columns: `ProjectTagsPivot` for Project's `tags`. */
+export function pivotTypeName(spec: PivotSpec): string {
+  return `${spec.owner}${snakeToPascal(spec.relation.replace(/([a-z0-9])([A-Z])/g, '$1_$2'))}Pivot`;
+}
+
+/** The longest identifier MySQL and MariaDB take is 64 characters, PostgreSQL's 63: names fit 63. */
+const MAX_IDENTIFIER = 63;
+
+/** A name cut to fit 63 characters, with a hash of the whole so two long names stay distinct. */
+export function fitIdentifier(name: string): string {
+  if (name.length <= MAX_IDENTIFIER) return name;
+  const hash = createHash('sha1').update(name).digest('hex').slice(0, 8);
+  return `${name.slice(0, MAX_IDENTIFIER - 9).replace(/_+$/, '')}_${hash}`;
+}
+
+/** The composite unique index on the two keys: `{table}_{own}_{related}_unique`, fitted to 63 characters. */
+export function pivotUniqueName(spec: PivotSpec): string {
+  return fitIdentifier(`${spec.table}_${spec.ownKey}_${spec.relatedKey}_unique`.toLowerCase().replace(/[-.]/g, '_'));
+}
+
+/**
+ * The pivot as a document of its own, for the migration renderers: the two
+ * keys as foreign ids cascading on delete, the declared columns, the
+ * timestamps when declared, and the explicitly named unique index on the
+ * pair. It has no `id` column; the renderers are told so.
+ */
+export function pivotDocument(spec: PivotSpec): UdoDocument {
+  return {
+    udoVersion: 1,
+    resource: pivotTypeName(spec),
+    table: spec.table,
+    timestamps: spec.timestamps,
+    fields: {
+      [spec.ownKey]: { type: 'foreignId', required: true, references: `${spec.ownerTable}.id`, onDelete: 'cascade' },
+      [spec.relatedKey]: { type: 'foreignId', required: true, references: `${spec.relatedTable}.id`, onDelete: 'cascade' },
+      ...Object.fromEntries(spec.columns),
+    },
+    indexes: [{ columns: [spec.ownKey, spec.relatedKey], unique: true, name: pivotUniqueName(spec) }],
+  };
+}
+
+/** Pivot column names that would collide with what the join row or Eloquent's pivot already has. */
+export const RESERVED_PIVOT_COLUMNS = ['id', 'created_at', 'updated_at', 'deleted_at', 'pivot'] as const;
+
+/** Field facets that mean nothing on a pivot column, which only a relation load reads. */
+const UNSUPPORTED_PIVOT_FACETS = ['hidden', 'inResource', 'belongsTo', 'references', 'onDelete', 'renamedFrom', 'format'] as const;
+
+/** What the schema cannot say about a UDO's pivots: names that clash, and facets a pivot column cannot have. */
+export function pivotProblems(doc: UdoDocument): string[] {
+  const problems: string[] = [];
+  for (const [name, rel] of Object.entries(doc.relationships ?? {})) {
+    if (rel.pivot === undefined) continue;
+    const where = `/relationships/${name}/pivot`;
+    if (rel.type !== 'belongsToMany') {
+      if (typeof rel.pivot !== 'string') problems.push(`${where}: only a belongsToMany has a pivot`);
+      continue;
+    }
+    const spec = pivotSpec(doc, name, rel);
+    if (spec.selfReferential && spec.extended) {
+      problems.push(
+        `${where}: a model related to itself has two pivot keys named ${spec.ownKey}, so its pivot cannot declare columns or timestamps yet`,
+      );
+    }
+    for (const [column, field] of spec.columns) {
+      if (column === spec.ownKey || column === spec.relatedKey) {
+        problems.push(`${where}/columns/${column}: '${column}' is already a key of the pivot`);
+      } else if ((RESERVED_PIVOT_COLUMNS as readonly string[]).includes(column)) {
+        problems.push(
+          `${where}/columns/${column}: '${column}' is reserved on a pivot row${column === 'created_at' || column === 'updated_at' ? '; declare timestamps: true instead' : ''}`,
+        );
+      }
+      for (const facet of UNSUPPORTED_PIVOT_FACETS) {
+        if (field[facet] !== undefined) problems.push(`${where}/columns/${column}/${facet}: a pivot column cannot have ${facet}`);
+      }
+    }
+  }
+  return problems;
+}

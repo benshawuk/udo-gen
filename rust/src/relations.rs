@@ -1,6 +1,7 @@
 //! Relationships not implied by a foreign id field. `belongsTo` is inferred
 //! from `t.foreign_id(..).references(..)`, so there is no method for it.
 
+use crate::blueprint::Blueprint;
 use crate::json::Json;
 
 /// One declared relationship, returned by the [`Relations`] methods.
@@ -13,6 +14,9 @@ pub struct Relation {
     pivot: Option<String>,
     morph_name: Option<String>,
     models: Option<Vec<String>>,
+    pivot_columns: Option<Blueprint>,
+    pivot_timestamps: Option<bool>,
+    pivot_migration: Option<bool>,
 }
 
 impl Relation {
@@ -31,6 +35,31 @@ impl Relation {
     /// belongsToMany: the pivot table.
     pub fn pivot(&mut self, table: &str) -> &mut Self {
         self.pivot = Some(table.into());
+        self
+    }
+
+    /// belongsToMany: the pivot's own columns beyond its two keys, declared on a
+    /// [`Blueprint`] as fields are: `t.enumeration("role", ["lead", "member"])`.
+    #[track_caller]
+    pub fn pivot_columns(&mut self, declare: impl FnOnce(&mut Blueprint)) -> &mut Self {
+        let mut t = Blueprint::new();
+        declare(&mut t);
+        if t.indexes_json().is_some() {
+            panic!("Pivot columns cannot declare composite indexes.");
+        }
+        self.pivot_columns = if t.is_empty() { None } else { Some(t) };
+        self
+    }
+
+    /// belongsToMany: the pivot rows have `created_at` and `updated_at`, set on attach.
+    pub fn pivot_timestamps(&mut self) -> &mut Self {
+        self.pivot_timestamps = Some(true);
+        self
+    }
+
+    /// belongsToMany: the pivot table is created elsewhere, so udo gen writes no migration for it.
+    pub fn pivot_owned_elsewhere(&mut self) -> &mut Self {
+        self.pivot_migration = Some(false);
         self
     }
 
@@ -59,15 +88,32 @@ impl Relation {
         let mut out = Json::object();
         out.set("type", Json::Str(self.kind.into()));
         out.set("model", Json::Str(self.model.clone()));
-        for (key, v) in [
-            ("foreignKey", &self.foreign_key),
-            ("localKey", &self.local_key),
-            ("pivot", &self.pivot),
-            ("morphName", &self.morph_name),
-        ] {
+        for (key, v) in [("foreignKey", &self.foreign_key), ("localKey", &self.local_key)] {
             if let Some(v) = v {
                 out.set(key, Json::Str(v.clone()));
             }
+        }
+        if self.pivot_columns.is_some() || self.pivot_timestamps.is_some() || self.pivot_migration.is_some() {
+            // The object form, as soon as the pivot declares more than its table.
+            let mut pivot = Json::object();
+            if let Some(table) = &self.pivot {
+                pivot.set("table", Json::Str(table.clone()));
+            }
+            if let Some(columns) = &self.pivot_columns {
+                pivot.set("columns", columns.fields_json());
+            }
+            if let Some(timestamps) = self.pivot_timestamps {
+                pivot.set("timestamps", Json::Bool(timestamps));
+            }
+            if let Some(migration) = self.pivot_migration {
+                pivot.set("migration", Json::Bool(migration));
+            }
+            out.set("pivot", pivot);
+        } else if let Some(table) = &self.pivot {
+            out.set("pivot", Json::Str(table.clone()));
+        }
+        if let Some(v) = &self.morph_name {
+            out.set("morphName", Json::Str(v.clone()));
         }
         if let Some(models) = &self.models {
             out.set("models", Json::strings(models));
@@ -99,6 +145,9 @@ impl Relations {
                 pivot: None,
                 morph_name: None,
                 models: None,
+                pivot_columns: None,
+                pivot_timestamps: None,
+                pivot_migration: None,
             },
         ));
         &mut self.relations.last_mut().expect("just pushed").1

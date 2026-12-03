@@ -1,24 +1,336 @@
 # The `laravel-go` backend
 
-Status: placeholder. The adapter is registered (`src/generate/adapters/laravel-go.ts`)
-with no artifacts yet.
+Generates a Laravel Go API (go.laravel.com v0.1.1, `laravel/go-framework`)
+from a UDO. Select it with `udo gen <path> --backend laravel-go` or
+`"backend": "laravel-go"` in `udo/config.json`.
 
-Generates a Laravel Go API (go.laravel.com) from a UDO. Select it with
-`udo gen <path> --backend laravel-go` or `"backend": "laravel-go"` in
-`udo/config.json`.
+The generated API answers the HTTP contract in [`docs/WIRE.md`](../WIRE.md)
+exactly, so the TS module, its Zod schemas, the URPC client and the `react`
+and `autoform` frontends work against it unchanged. The checklist at the end
+says how each item was verified.
 
-## Contract
+## Generate, then own
 
-The generated API must answer exactly the HTTP contract in
-[`docs/WIRE.md`](../WIRE.md), and pass its checklist, so that the TS module,
-the URPC client and the `react` and `autoform` frontends work unchanged.
+udo-gen keeps the machine-owned and developer-owned halves of every artifact
+in separate files. Go has no inheritance, so the split is by file within one
+package: a `*_udo.go` file is rewritten on every run and starts with the
+standard `// Code generated ... DO NOT EDIT.` line; its sibling without the
+suffix is written once and is the developer's. Developer code extends the
+generated code from that file:
 
-## To be written
+- a model's methods, its model hooks (`Creating`, `Updating`, ...) and the
+  appended values live in `models/{model}.go`, beside the generated struct in
+  `models/{model}_udo.go`;
+- each handler action in `handlers/{pkg}/{pkg}.go` calls the generated action
+  in `{pkg}_udo.go` (`func Index(r) { return udoIndex(r) }`), so replacing one
+  body overrides one action without touching a generated file, and the
+  generated helpers (`udoQuery`, `udoFind`, the resource encoder) stay
+  available to it;
+- `udogen/hooks/hooks.go` connects the API to the application: who is signed
+  in, which tenant is current, how an API client authenticates.
 
-- Artifact table: name (prefixed `go-`), path and write mode, as in
-  `docs/SPEC.md` section 6.2.
-- How each UDO construct maps onto Laravel Go: models, casts, validation,
-  resources, controllers, routes, tenancy and `ownedBy`.
-- `udo migrate`: the `migrate` hook writes a forward-only migration (no down
-  step) and patches database/migrations/migrations.go, a `var All = []db.Migration{...}` list.
-- How to run the generated code and its tests.
+A struct cannot be split across files, so fields and relationships are
+declared in the UDO, not by hand.
+
+## File map
+
+`{model}` is the resource in snake_case (`project`), `{pkg}` the table with
+its underscores removed (`projects`, `orderitems`).
+
+| Artifact | Path | Write mode | PHP counterpart |
+| --- | --- | --- | --- |
+| `go-runtime` | `udogen/udogen_udo.go` | regenerate (same for every resource) | Laravel itself |
+| `go-hooks` | `udogen/hooks/hooks.go` | scaffold-once | the tenancy trait, `auth()->id()`, the guard |
+| `go-model` | `models/{model}_udo.go` | regenerate | `model-base` |
+| `go-model-extension` | `models/{model}.go` | scaffold-once | `model-extension` |
+| `go-migration` | `database/migrations/{ts}_create_{table}_table.go`, plus `migrations.go` and the UDO snapshot | create-once (custom), registry patched | `migration` |
+| `go-forms` | `handlers/{pkg}/forms_udo.go` | regenerate; `request: "custom"` opts out | `form-request` |
+| `go-resource` | `handlers/{pkg}/resource_udo.go` | regenerate; `transformer: "custom"` opts out | `transformer` |
+| `go-factory` | `database/factories/{model}_udo.go` | regenerate; `factory: false` opts out | `factory` |
+| `go-handlers` | `handlers/{pkg}/{pkg}_udo.go` | regenerate; `controller: "custom"` opts out | `controller-base` |
+| `go-handlers-extension` | `handlers/{pkg}/{pkg}.go` | scaffold-once; `controller: "custom"` opts out | `controller-extension` |
+| `go-routes` | `routes/api.go` | idempotent sentinel-delimited patch (finalize) | `routes` |
+| `go-migration-change` | `database/migrations/{ts}_{change}.go`, plus `migrations.go` | written by `udo migrate` | `migration-alter` |
+
+There is no `lang` artifact: Laravel Go ships Laravel's English validation
+lines, which are the 422 messages of WIRE section 8.4. The one message it
+words differently (`date_format`, which would name the Go layout) is set on
+the rule.
+
+Opting out of `go-forms` or `go-resource` means writing the same names by
+hand in the handler package: `Store{R}`/`Update{R}` with `Rules`, `fill` and
+`values`, and `{model}Resource(m *models.{R}, relations bool) []byte`.
+
+### The runtime (`udogen`)
+
+The generated code depends on one small package udo gen copies into the app,
+`udogen`. It holds what the contract needs and Laravel Go does not do the
+Laravel PHP way by itself:
+
+- the resource value encoders (`Day`, `Instant`, `Decimal`, `JSONValue`, ...)
+  and an `Object` writer that keeps key order;
+- `JSON` and `TimeOfDay` column types, so a json column keeps its text (and
+  key order) and a time column reads as `HH:MM:SS` on every database;
+- `Paginate`, the `JsonResource::collection($paginator)` envelope with
+  `meta.links` and Laravel's `UrlWindow`, and `Page`, PHP's
+  `FILTER_VALIDATE_INT` reading of `?page=`;
+- `Invalid`, the 422 body with `message` before `errors`;
+- the rules Laravel has and Laravel Go lacks or words differently:
+  `NotNull` (a present `null` on update fails the field's type rule),
+  `Boolean` (Laravel's six values only), `Date` (a day, a date and time, or an
+  instant), `Array` and `ExistsInTenant`;
+- `NotFound`, `Message`, `RouteKey`, `Now`.
+
+## Type mapping
+
+| UDO type | Model field (nullable: pointer) | Schema column | Input type and type rule | JSON (resource) |
+| --- | --- | --- | --- | --- |
+| `string` | `string` | `table.String(c)` (`.Length(n)` from `length`) | `*string`, binder `string` | string |
+| `text`, `mediumText`, `longText` | `string` | `Text`, `MediumText`, `LongText` | `*string`, binder `string` | string |
+| `integer`, `bigInteger`, `tinyInteger`, `smallInteger` | `int64` | `Integer`, `BigInteger`, `TinyInteger`, `SmallInteger` | `*int64`, binder `integer` | number |
+| `unsigned*` | `int64` | the same with `.Unsigned()` | `*int64`, binder `integer` | number |
+| `foreignId` | `int64` | `ForeignID(c)`, `.References(t)` and `onDelete` when `references` | `*int64`, binder `integer`; `rule.Exists` or `udogen.ExistsInTenant` | number |
+| `decimal` | `numeric.Decimal` | `Decimal(c, precision ?? 8, scale ?? 2)` | `*numeric.Decimal`, binder `numeric` | `udogen.Decimal`: string at `scale`, half away from zero |
+| `float`, `double` | `float64` | `Float`, `Double` | `*float64`, binder `numeric` | number |
+| `boolean` | `bool` | `Boolean` (tinyint(1) on MySQL/MariaDB) | untyped, `udogen.Boolean` | `true`/`false` |
+| `date` | `date.Date` | `Date` | untyped, `udogen.Date` | `"YYYY-MM-DD"` |
+| `dateTime`, `timestamp` | `time.Time` | `DateTime`, `Timestamp` | untyped, `udogen.Date` | `udogen.Instant`: UTC, six fraction digits, `Z` |
+| `time` | `udogen.TimeOfDay` | `Time` | untyped, `rule.DateFormat("15:04:05")` worded `H:i:s` | `"HH:MM:SS"` |
+| `json` | `udogen.JSON` (raw text; nil is NULL) | `JSON` (`json` on PostgreSQL) | untyped, `udogen.Array`; stored from the raw request text | PHP's `json_decode`/`json_encode`: `{}` becomes `[]` |
+| `uuid` | `string` | `UUID` (`uuid` on PostgreSQL, `char(36)` on MySQL/MariaDB) | untyped, `rule.UUID` | string as stored |
+| `binary` | `[]byte` | `Binary` | `*string`, binder `string` | string (mark it `hidden`) |
+
+A field with a database `default` is a pointer tagged `db:"{column},default"`,
+so an omitted value takes the database default on create. Every field
+carries an explicit `db` tag. `created_at`/`updated_at` are `time.Time`,
+stamped by Laravel Go; `deleted_at` is `*time.Time`.
+
+Rules follow the generated FormRequest's order (WIRE 8.1): lead
+(`rule.Required` on create; `validation.Sometimes[*T]` plus `udogen.NotNull`
+on update), type, format (`rule.Email`, `rule.URL`, `rule.UUID`, `rule.IP`,
+`rule.Regex` for a slug), `rule.Size`/`Max`/`Min`, `rule.In(values...)`,
+`rule.Exists`, the `validation.backend` extras, the tenant-scoped existence
+check, and `rule.Unique(table, column)`, with `.Ignore(id)` on update. Extras
+with a Laravel Go twin (`email`, `url`, `uuid`, `ulid`, `ip`, `ipv4`, `ipv6`,
+`alpha`, `alpha_num`, `alpha_dash`, `ascii`, `lowercase`, `uppercase`,
+`hex_color`, `json`, `min`, `max`, `size`, `in`, `not_in`, `regex`, `exists`,
+`unique`, `starts_with`, `ends_with`, `digits`) are translated; any other is
+written as a comment in the form, to be added by hand. `unique:{own
+table},{column}` becomes the ignoring `rule.Unique`, as in PHP.
+
+Relations: an implied `belongsTo` for each `foreignId` that `references` a
+table, and the declared `hasOne`, `hasMany`, `belongsToMany` (`table=` from
+`pivot`) and `morphMany` (`name=` from `morphName`), as `model:"..."` tagged
+fields. A relation is declared only when its model exists under `models/`
+when udo gen runs (or is the resource itself), so the app always builds;
+the model's comment lists the ones it left out. Generating the related
+resource and running `udo gen` again adds them. `morphTo` is never generated:
+Laravel Go models it as an interface. A related object is encoded by the
+related model's own `MarshalJSON`, which udo gen writes as Eloquent's
+`toArray()` (every column but the hidden ones, dates as instants).
+
+## Tenancy and `ownedBy`
+
+The PHP adapter applies a configured trait; the Go equivalent is the
+developer-owned `udogen/hooks` package, scaffolded once:
+
+```go
+func User(r *web.Request) (*models.User, error)   // the API request guard
+func CurrentUser(r *web.Request) (int64, bool)     // the ownedBy key
+func CurrentTenant(r *web.Request) (int64, bool)   // the tenant key
+```
+
+- A tenant-scoped resource (the tenant key resolves as in SPEC section 5.2)
+  filters every query by `CurrentTenant`, stamps it on store, and leaves the
+  key out of the forms. With `tenant.parentValidation` on (the default),
+  each `foreignId` that `references` a table is checked by
+  `udogen.ExistsInTenant`, which looks the parent up in its table and, when
+  that table has the tenant column, in the current tenant only: a parent in
+  another tenant fails with `The selected {attribute} is invalid.`. Off, the
+  plain `rule.Exists` applies.
+- An `ownedBy` resource filters by `CurrentUser`, stamps it on store, leaves
+  the column out of the forms, and answers 404 for another user's row.
+- With no current tenant a tenant-scoped resource answers 403; with no
+  signed-in user an `ownedBy` resource answers 401. WIRE leaves both open.
+- The tenant key and the `ownedBy` column must be integer keys
+  (`foreignId`); udo gen refuses anything else.
+
+`CurrentUser` defaults to `models.CurrentUser(r)`, the user Laravel Go
+authenticated. `CurrentTenant` defaults to none, so a tenant-scoped project
+fills it in. No `udo/config.json` key was needed: `tenant.key` and
+`tenant.parentValidation` work as for PHP, and `tenant.trait` is ignored.
+
+### `routes.middleware`
+
+The routes go in one sentinel-delimited block at the end of `func API` in
+`routes/api.go`, a `route.Resource` call per resource (only `Index` and
+`Show` unless `writes` is `open`; none for `controller: "custom"`), each with
+its `Parameter`. With `routes.middleware` the block is wrapped in
+`route.Middleware(...).Group(...)`:
+
+- `auth`, `auth:sanctum`, `auth:api` (any `auth:*`) become
+  `auth.Via(hooks.User)`. Laravel Go API routes have no session and the
+  framework has no built-in token guard, so `hooks.User` is where the app
+  says how an API client signs in; a request it can't sign in gets
+  `401 {"message": "Unauthenticated."}`. (`auth.Authenticate{}` alone panics
+  on an API route without a guard.)
+- An entry holding `{` or `(` is a Go expression, used verbatim
+  (`"middleware.Throttle{...}"`); a framework package it names is imported.
+- Any other entry is an error naming it.
+
+Without `routes.middleware` the block is unwrapped and udo gen warns, as the
+PHP adapter does. A route already registered outside the block is left where
+it is.
+
+## `udo migrate` on Go
+
+Laravel Go migrations are forward-only functions registered in
+`database/migrations/migrations.go`'s `var All = []db.Migration{...}`. The
+`migrate` hook writes one migration per table change, because MySQL and
+MariaDB commit each DDL statement as it runs and a file that failed half way
+could not be rolled back:
+
+1. each rename (`renamedFrom`) as `table.RenameColumn(from, to)`,
+2. each added field, with its index and foreign key,
+3. each removed field (`DropForeign` first for a constrained key, then
+   `DropColumn`),
+4. each changed field as a stop-the-line migration: a `TODO(udo-gen)` comment
+   with the suggested `.Change()` call, and a body that returns an error, so
+   `migrate` stops until the ALTER is written by hand rather than recording
+   a change it never made. The CLI prints the same warning as the PHP
+   adapter.
+
+Files are timestamped by the run clock, a second apart in that order, and
+each is appended to `migrations.All` once. There is no down step. The CLI
+writes the snapshot after the hook. Run `udo gen` afterwards to regenerate
+the model, forms and resource.
+
+## Running the generated code
+
+The app needs the MySQL driver for MariaDB/MySQL: add `mysql.Driver`
+(`go.laravel.com/db/mysql`) to `Drivers` in `bootstrap/app.go` and run
+`go mod tidy`. Then `laravel migrate` (or `go run . migrate`) and `go run .
+serve`.
+
+## Database compatibility
+
+**Live-verified** (`tests/backends/go/live.test.ts`, `UDO_LIVE_GO=1`) on
+PostgreSQL 17 and on MariaDB 11.8.2, the same app and code on both: the
+create migrations of the wire fixture and all nine corpus UDOs; every one of
+the 18 exchanges in `tests/fixtures/wire/exchanges.json`, status and body
+compared as JSON values with keys in order, the clock frozen and the database
+reseeded per exchange; the extra checklist checks below; the generated URPC
+client against the served app; and `udo migrate` for an added and a renamed
+field, migrated again, the renamed column read back.
+
+**MySQL is not live-verified** (no server was available). The MySQL rules are
+handled in code:
+
+- no `RETURNING` in generated code: writes go through `model.Create` and
+  `model.Update`, which Laravel Go reads back per driver (PostgreSQL returns
+  rows; MariaDB and MySQL re-read by key);
+- no partial indexes, `jsonb`, concurrent index builds or native UUID binding:
+  UUIDs are bound as strings (`char(36)` on MySQL/MariaDB);
+- every index and foreign key name is at most 63 characters (PostgreSQL's
+  limit, inside MySQL's 64): a longer conventional name is cut and suffixed
+  with eight hex digits of its SHA-1, so it is deterministic and distinct; a
+  hand-chosen index `name` over 64 characters is refused;
+- utf8mb4 key length: an index whose columns need more than InnoDB's 3072
+  bytes (four bytes a character) is flagged in the migration and in the plan;
+- a literal `DEFAULT` on a `text`, `json` or `binary` column is applied only
+  when the dialect is not MySQL (MariaDB and PostgreSQL accept it);
+- booleans are `tinyint(1)` and are scanned into Go `bool`, so they encode as
+  `true`/`false`;
+- enums are validation only (`rule.In`): no database `ENUM` or check
+  constraint is generated, so the databases' differences there do not arise.
+
+### Time zones and precision
+
+What Laravel Go does, read from `db/mysql` and the schema grammar:
+
+- it writes every `time.Time` in UTC and reads times back in UTC. The MySQL
+  driver opens each connection with `parseTime=true`, `loc=UTC` and session
+  `time_zone='+00:00'`, whatever the server's zone (the MariaDB here runs at
+  -03);
+- `Timestamp` and `DateTime` columns are `datetime(6)` on MySQL/MariaDB (never
+  `TIMESTAMP`) and `timestamp(6) without time zone` on PostgreSQL;
+- times are truncated, not rounded, to the connection's precision,
+  microseconds by default (`DB_TIME_PRECISION`).
+
+The JSON is always the WIRE instant, in UTC with six digits. Laravel PHP
+writes whole seconds, into `TIMESTAMP` columns for `timestamps()`, in the app
+timezone. To match it byte for byte set `DB_TIME_PRECISION=0`. Sharing a
+database with a PHP app such as Implex, which writes local app time into
+`TIMESTAMP` columns under a pinned server zone: Laravel Go's `+00:00` session
+reads those `TIMESTAMP` values correctly as UTC, because MySQL/MariaDB store
+`TIMESTAMP` in UTC and convert by session zone. A `DATETIME` column that PHP
+filled with local wall-clock time would be read as UTC and be off by the
+offset, so keep such columns UTC or convert them first.
+
+### Known differences
+
+- The 404 body is `{"message": "Not Found."}` for every cause (WIRE leaves the
+  text open and asks not to leak class names).
+- PATCH or PUT on a row the API can't see answers 404 before validating; PHP
+  validates the body first for an `ownedBy` row.
+- An instant sent with a non-zero offset is converted to UTC, as WIRE section
+  11 recommends; PHP keeps the wall-clock time.
+- On create, a field that is nullable and has a database default, sent as an
+  explicit `null`, takes the default: Laravel Go's `model.Create` leaves out
+  a `,default` field holding nil. PHP stores `NULL`.
+- On create, an omitted field that is neither required nor nullable and has
+  no default is written as Go's zero value; PHP fails with 500 (outside the
+  contract).
+- MySQL's native `JSON` type re-orders object keys, on PHP too; PostgreSQL
+  (`json`) and MariaDB keep them.
+- PostgreSQL's `uuid` lower-cases a UUID, on PHP too.
+
+## WIRE checklist
+
+All verified live on PostgreSQL 17 and MariaDB 11.8.2 unless marked unit.
+
+| Item | Status | How |
+| --- | --- | --- |
+| WIRE-01 | passed | every route answers; `/api/projects/` reads as `/api/projects` (checklist test) |
+| WIRE-02 | passed | `PUT` replays both PATCH exchanges with the same bodies |
+| WIRE-03 | passed | `POST`, `PATCH`, `PUT`, `DELETE` on the readonly `ledgers` answer 405 with a JSON `message`; `writes: "custom"` takes the same path (unit) |
+| WIRE-04 | passed (unit) | `controller: "custom"` writes no route and no handlers |
+| WIRE-05 | passed | `show` |
+| WIRE-06 | passed | `show`; the unit test also checks the encoder's key order against the fixture |
+| WIRE-07 | passed (unit) | `timestamps: false` leaves out `created_at`/`updated_at`; no corpus UDO turns them off, so not live |
+| WIRE-08 | passed | `show`, `index page 1`, `index page 2` |
+| WIRE-09 | passed | `show` (`settings.limits`), `index page 2` (`settings`) |
+| WIRE-10 | passed | `"client": null` on index and show, none on store and update; a non-null related object is encoded by the related model's `MarshalJSON` (unit), not exercised live since the fixture has none |
+| WIRE-11 | passed | `index page 1` |
+| WIRE-12 | passed | `index page 1`, `index page 2`, and a 20-page result: `1 .. 10, ..., 19, 20` on page 1, `1, 2, ..., 7 .. 13, ..., 19, 20` on page 10 |
+| WIRE-13 | passed | `index past the last page`, `index with an invalid page reads page 1`, and an empty table (`last_page: 1`, `total: 0`) |
+| WIRE-14 | passed | `index page 1` (`-starts_on`, page size 2) |
+| WIRE-15 | passed | `store` (id 7, defaults filled, frozen clock) |
+| WIRE-16 | passed | `store` (`"  New wharf  "`); trimming and empty-to-null are Laravel Go's own global middleware; json values are re-normalised from the raw body |
+| WIRE-17 | passed | `store` (`unknown_key`, `organisation_id`, `owner_id` dropped; `secret_token` written, not read back) |
+| WIRE-18 | passed | both PATCH exchanges (unchanged row keeps `updated_at`) |
+| WIRE-19 | passed | `destroy`; the destroyed row then answers 404 |
+| WIRE-20 | passed | `store with nothing`, `update with null for a required field` |
+| WIRE-21 | passed | `store with bad values`, plus a day and an instant accepted for date and dateTime, and numbers failing the uuid, date and time type rules with their messages |
+| WIRE-22 | passed | `store with nothing`, `store with bad values` |
+| WIRE-23 | passed | update ignores its own row; a name held by a soft-deleted row or another tenant's row is taken; `exists` is `rule.Exists` on the table (unit) |
+| WIRE-24 | passed | the six 404 exchanges and the index `total` |
+| WIRE-25 | passed | `store` |
+| WIRE-26 | passed | `store with bad values` (`client_id` 11 in tenant 4) |
+| WIRE-27 | passed | `tests/backends/go/urpc-smoke.ts`: the generated `Project.urpc.ts`, with only `configureUrpc` (base URL, `data` unwrapped), completes `list`, `listPage`, `listAll`, `get`, `create`, `update` and `remove` against the served app, and every body has `DayString`, `InstantString` and decimal-string values |
+
+## Tests
+
+- `tests/generate/laravel-go.test.ts` (CI, no Go or database): every corpus
+  UDO and the wire fixture, key order against the fixture, the rules, scoping,
+  idempotence of every patch, scaffold-once, opt-outs, `routes.middleware`,
+  the registry, the migrate hook and the 63-character rule.
+- `tests/backends/go/live.test.ts` (`UDO_LIVE_GO=1`): copies the pristine
+  skeleton from `~/.cache/udo-gen-dev/laravel-go`, generates through the CLI,
+  checks `gofmt -l`, `go vet` and `go build`, then migrates, replays and runs
+  URPC and `udo migrate` on PostgreSQL (`udo_go_live_pg_*`) and MariaDB
+  (`udo_go_live_my_*`, user `udo_verify`, password read from
+  `~/.cache/udo-gen-dev/mariadb-udo-verify.pw`), dropping both databases and
+  the app afterwards. `tests/backends/go/harness/` holds the files it adds:
+  the scenario's parent tables and models, hooks returning user 7 and tenant
+  3, the `display_name` append, and the Go replay test.

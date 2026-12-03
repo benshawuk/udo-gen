@@ -1,12 +1,476 @@
-import { describe, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
+import { planAndGenerate, planMigration, type PlannedAction } from '../../src/generate/index.js';
+import { previewableArtifacts } from '../../src/generate/adapter.js';
+import { diffUdo } from '../../src/generate/migration-alter.js';
+import { parseUdoFile } from '../../src/parse.js';
+import type { ProjectConfig } from '../../src/config.js';
+import type { UdoDocument } from '../../src/types.js';
+import { fitName, MAX_IDENTIFIER } from '../../src/generate/go/names.js';
+import { patchRegistry } from '../../src/generate/go/migration.js';
+import { DEFAULT_API_ROUTES, patchRoutes } from '../../src/generate/go/routes.js';
 
 /**
- * The laravel-go backend adapter (src/generate/adapters/laravel-go.ts). Owned by the
- * laravel-go agent. Its tests should cover every artifact (names prefixed
- * `go-`), the migrate hook, and the docs/WIRE.md checklist against the
- * fixtures in tests/fixtures/wire/.
+ * The laravel-go backend (src/generate/adapters/laravel-go.ts), without Go or
+ * a database: what it writes for every corpus UDO and the wire fixture, that
+ * every patch is idempotent, that scaffold-once files stay the developer's,
+ * the migrate hook, and the 63-character name rule. The generated code is
+ * compiled and run against PostgreSQL and MariaDB by
+ * tests/backends/go/live.test.ts (UDO_LIVE_GO=1).
  */
-describe('laravel-go backend', () => {
-  it.skip('generates the Go API for every corpus UDO', () => {});
-  it.skip('answers the docs/WIRE.md contract for tests/fixtures/wire/Project.udo.json', () => {});
+
+const repo = join(__dirname, '../..');
+const wireUdo = join(repo, 'tests/fixtures/wire/Project.udo.json');
+const corpusDir = join(repo, 'tests/fixtures/corpus');
+const corpus = readdirSync(corpusDir)
+  .filter((f) => f.endsWith('.udo.json'))
+  .map((f) => join(corpusDir, f));
+const NOW = () => new Date(2026, 11, 3, 10, 15, 0);
+const WIRE_CONFIG: ProjectConfig = { tenant: { key: 'organisation_id' } };
+
+function load(path: string): UdoDocument {
+  const result = parseUdoFile(path);
+  if (!result.ok) throw new Error(result.errors.join('\n'));
+  return result.document;
+}
+
+/** A project root shaped like the Laravel Go skeleton: go.mod, routes/api.go, migrations.go. */
+function skeleton(): string {
+  const root = mkdtempSync(join(tmpdir(), 'udo-go-'));
+  writeFileSync(join(root, 'go.mod'), 'module app\n\ngo 1.27\n');
+  mkdirSync(join(root, 'routes'), { recursive: true });
+  writeFileSync(
+    join(root, 'routes/api.go'),
+    `package routes
+
+import (
+\tlaravel "go.laravel.com"
+\t"go.laravel.com/config"
+\t"go.laravel.com/routing"
+\t"go.laravel.com/web"
+)
+
+func API(route *routing.Router, cfg *config.Config) {
+\troute.Get("/version", version)
+}
+
+func version(*web.Request) *web.Response {
+\treturn web.JSON(map[string]string{"laravel": laravel.Version})
+}
+`,
+  );
+  mkdirSync(join(root, 'database/migrations'), { recursive: true });
+  writeFileSync(
+    join(root, 'database/migrations/migrations.go'),
+    `package migrations
+
+import "go.laravel.com/db"
+
+var All = []db.Migration{
+\t{Name: "0001_01_01_000000_create_users_table", Run: createUsersTable},
+}
+`,
+  );
+  writeFileSync(join(root, 'database/migrations/0001_01_01_000000_create_users_table.go'), 'package migrations\n');
+  mkdirSync(join(root, 'models'), { recursive: true });
+  writeFileSync(join(root, 'models/user.go'), 'package models\n\ntype User struct {\n\tID int64 `json:"id"`\n}\n');
+  return root;
+}
+
+async function gen(doc: UdoDocument, root: string, config: ProjectConfig = {}, extra: object = {}): Promise<PlannedAction[]> {
+  return planAndGenerate(doc, { out: root, backend: 'laravel-go', reactPage: false, now: NOW, config, ...extra });
+}
+
+const read = (root: string, path: string) => readFileSync(join(root, path), 'utf8');
+const goFiles = (plan: PlannedAction[]) => plan.filter((a) => a.path.endsWith('.go'));
+
+describe('laravel-go backend: every corpus UDO and the wire fixture', () => {
+  for (const path of [wireUdo, ...corpus]) {
+    it(`generates the Go API for ${basename(path)}`, async () => {
+      const doc = load(path);
+      const root = skeleton();
+      const plan = await gen(doc, root, path === wireUdo ? WIRE_CONFIG : {});
+
+      const backend = plan.filter((a) => a.path.endsWith('.go') || a.artifact === 'snapshot');
+      for (const a of backend) {
+        if (a.artifact !== 'snapshot') expect(a.artifact, a.path).toMatch(/^go-/);
+      }
+      for (const a of goFiles(plan)) {
+        const text = read(root, a.path.slice(root.length + 1));
+        expect(text.endsWith('\n'), a.path).toBe(true);
+        expect(text, a.path).not.toMatch(/[\u2013\u2014]/);
+        expect(text, a.path).not.toMatch(/ +\n/);
+        if (a.artifact !== 'go-runtime') expect(text.split('{').length, a.path).toBe(text.split('}').length);
+        if (a.path.endsWith('_udo.go')) expect(text, a.path).toMatch(/^\/\/ Code generated by udo-gen.*DO NOT EDIT\.$/m);
+      }
+      expect(plan.find((a) => a.artifact === 'go-migration' && a.kind === 'WRITE')).toBeDefined();
+      const table = doc.table ?? `${basename(path).split('.')[0]!.toLowerCase()}`;
+      expect(read(root, 'database/migrations/migrations.go')).toMatch(new RegExp(`_create_${doc.table ?? '\\w+'}_table", Run: create\\w+Table\\}`));
+      void table;
+    });
+  }
+
+  it('names every artifact with the go- prefix, unique across adapters for gen-preview', () => {
+    const names = [...previewableArtifacts('laravel-go').keys()];
+    const go = names.filter((n) => n.startsWith('go-'));
+    expect(go).toEqual(
+      expect.arrayContaining([
+        'go-runtime',
+        'go-hooks',
+        'go-model',
+        'go-model-extension',
+        'go-migration',
+        'go-forms',
+        'go-resource',
+        'go-factory',
+        'go-handlers',
+        'go-handlers-extension',
+      ]),
+    );
+    expect(new Set(names).size).toBe(names.length);
+  });
+});
+
+describe('laravel-go backend: the wire fixture (docs/WIRE.md)', () => {
+  async function wire(): Promise<string> {
+    const root = skeleton();
+    writeFileSync(
+      join(root, 'models/client.go'),
+      'package models\n\ntype Client struct {\n\tID int64 `json:"id" db:"id"`\n}\n',
+    );
+    await gen(load(wireUdo), root, WIRE_CONFIG);
+    return root;
+  }
+
+  it('encodes the resource keys in the order of the show exchange (WIRE-06, WIRE-10)', async () => {
+    const root = await wire();
+    const resource = read(root, 'handlers/projects/resource_udo.go');
+    const keys = [...resource.matchAll(/o\.(?:Raw|Value)\("([a-z_]+|[a-z][A-Za-z]*)"/g)].map((m) => m[1]);
+    const exchanges = JSON.parse(read(repo, 'tests/fixtures/wire/exchanges.json')) as {
+      name: string;
+      response: { body?: { data: Record<string, unknown> } };
+    }[];
+    const show = exchanges.find((x) => x.name === 'show')!.response.body!.data;
+    expect(keys).toEqual(Object.keys(show));
+    expect(resource).not.toContain('"secret_token"');
+    expect(resource).not.toContain('deleted_at');
+    expect(resource).toMatch(/if relations \{\n\t\to\.Raw\("client", udogen\.One\(m\.Client\)\)/);
+  });
+
+  it('encodes each type as WIRE section 6.1 says', async () => {
+    const resource = read(await wire(), 'handlers/projects/resource_udo.go');
+    expect(resource).toContain('o.Raw("budget", udogen.Decimal(m.Budget, 2))');
+    expect(resource).toContain('o.Raw("starts_on", udogen.Day(m.StartsOn))');
+    expect(resource).toContain('o.Raw("kickoff_at", udogen.InstantPtr(m.KickoffAt))');
+    expect(resource).toContain('o.Raw("daily_standup", udogen.ClockPtr(m.DailyStandup))');
+    expect(resource).toContain('o.Raw("settings", udogen.JSONValue(m.Settings))');
+    expect(resource).toContain('o.Raw("active", udogen.BoolPtr(m.Active))');
+    expect(resource).toContain('o.Value("display_name", m.DisplayName())');
+  });
+
+  it('declares the model with db tags, defaults and the loaded relation', async () => {
+    const model = read(await wire(), 'models/project_udo.go');
+    expect(model).toMatch(/Seats +\*int64 +`json:"seats" db:"seats,default"`/);
+    expect(model).toMatch(/SecretToken +\*string +`json:"-" db:"secret_token"`/);
+    expect(model).toMatch(/Client +\*Client +`json:"client,omitzero" model:"belongs_to,foreign_key=client_id"`/);
+    expect(model).toContain('func (Project) TableName() string { return "projects" }');
+    expect(model).toContain('o.Raw("starts_on", udogen.DayInstant(m.StartsOn))');
+    expect(model).toContain('organisation: no Go model Organisation under models/.');
+  });
+
+  it('builds the FormRequest rules in order, server-managed keys left out (WIRE-17, 20, 21, 23, 26)', async () => {
+    const forms = read(await wire(), 'handlers/projects/forms_udo.go');
+    expect(forms).not.toMatch(/OrganisationID|OwnerID/);
+    expect(forms).toContain('rule.Field(&f.ClientID, udogen.ExistsInTenant("clients", "id", "organisation_id", tenant)),');
+    expect(forms).toContain('rule.Field(&f.Name, rule.Required, rule.Max(120), rule.Unique("projects", "name")),');
+    expect(forms).toContain(
+      'rule.Field(&f.Name, udogen.NotNull("string"), rule.Max(120), rule.Unique("projects", "name").Ignore(id)),',
+    );
+    expect(forms).toContain('rule.Field(&f.Status, rule.In("draft", "live", "closed")),');
+    expect(forms).toContain('rule.Field(&f.Active, udogen.Boolean),');
+    expect(forms).toMatch(/DailyStandup, rule\.DateFormat\("15:04:05"\)\.Message\("The :attribute field must match the format H:i:s\."\)/);
+    expect(forms).toMatch(/Name +\*string +`json:"name"`/);
+    expect(forms).toMatch(/Hours +validation\.Sometimes\[\*float64\] +`json:"hours"`/);
+  });
+
+  it('scopes every query and stamps the server-managed keys (WIRE-24, WIRE-25)', async () => {
+    const handlers = read(await wire(), 'handlers/projects/projects_udo.go');
+    expect(handlers).toContain('query = query.WhereNull("deleted_at")');
+    expect(handlers).toContain('query = query.WhereEq("organisation_id", tenant)');
+    expect(handlers).toContain('query = query.WhereEq("owner_id", user)');
+    expect(handlers).toContain('row.OrganisationID = tenant');
+    expect(handlers).toContain('row.OwnerID = user');
+    expect(handlers).toContain('const udoPerPage = 2');
+    expect(handlers).toContain('.With("client").OrderByDesc("starts_on").Limit(udoPerPage)');
+    expect(handlers).toContain('db.Values{"deleted_at": udogen.Now(r)}');
+    expect(handlers).toContain('udogen.Message(http.StatusOK, "Project deleted.")');
+  });
+});
+
+describe('laravel-go backend: write modes and patches', () => {
+  it('is idempotent: a second run changes nothing', async () => {
+    const root = skeleton();
+    const doc = load(wireUdo);
+    await gen(doc, root, WIRE_CONFIG);
+    const routes = read(root, 'routes/api.go');
+    const registry = read(root, 'database/migrations/migrations.go');
+    const second = await gen(doc, root, WIRE_CONFIG);
+    for (const a of goFiles(second)) {
+      expect(['SKIP-UNCHANGED', 'SKIP-EXISTS', 'SKIP-PATCH-PRESENT', 'SKIP-MIGRATION-PRESENT'], `${a.artifact} ${a.path}`).toContain(a.kind);
+    }
+    expect(read(root, 'routes/api.go')).toBe(routes);
+    expect(read(root, 'database/migrations/migrations.go')).toBe(registry);
+    expect(routes.match(/\.Resource\("projects"/g)).toHaveLength(1);
+    expect(registry.match(/create_projects_table/g)).toHaveLength(1);
+  });
+
+  it('writes scaffold-once files once and leaves the developer edits alone', async () => {
+    const root = skeleton();
+    const doc = load(wireUdo);
+    await gen(doc, root, WIRE_CONFIG);
+    for (const path of ['models/project.go', 'handlers/projects/projects.go', 'udogen/hooks/hooks.go']) {
+      writeFileSync(join(root, path), `${read(root, path)}// edited\n`);
+    }
+    const plan = await gen(doc, root, WIRE_CONFIG);
+    for (const name of ['go-model-extension', 'go-handlers-extension', 'go-hooks']) {
+      expect(plan.find((a) => a.artifact === name)?.kind).toBe('SKIP-EXISTS');
+    }
+    expect(read(root, 'models/project.go')).toMatch(/\/\/ edited\n$/);
+    const forced = await gen(doc, root, WIRE_CONFIG, { forceScaffold: true });
+    expect(forced.find((a) => a.artifact === 'go-model-extension')?.kind).toBe('WRITE');
+    expect(read(root, 'models/project.go')).not.toContain('// edited');
+  });
+
+  it('scaffolds the appended value as a method the generated code calls', async () => {
+    const root = skeleton();
+    await gen(load(wireUdo), root, WIRE_CONFIG);
+    expect(read(root, 'models/project.go')).toContain('func (m Project) DisplayName() string {');
+    expect(read(root, 'handlers/projects/projects.go')).toContain('func Store(r *web.Request) *web.Response { return udoStore(r) }');
+  });
+
+  it('keeps the create migration once and registers it', async () => {
+    const root = skeleton();
+    const doc = load(wireUdo);
+    const plan = await gen(doc, root, WIRE_CONFIG);
+    const migration = plan.find((a) => a.artifact === 'go-migration' && a.kind === 'WRITE')!;
+    expect(basename(migration.path)).toBe('2026_12_03_101500_create_projects_table.go');
+    expect(read(root, 'database/migrations/migrations.go')).toContain(
+      '\t{Name: "2026_12_03_101500_create_projects_table", Run: createProjectsTable},\n}',
+    );
+    const text = read(root, 'database/migrations/2026_12_03_101500_create_projects_table.go');
+    expect(text).toContain('table.ForeignID("client_id").Nullable().References("clients").NullOnDelete()');
+    expect(text).toContain('table.Integer("seats").Unsigned().Default(1)');
+    expect(text).toContain('table.Unique("name")');
+    expect(text).toContain('table.SoftDeletes()');
+    expect(existsSync(join(root, 'udo/.snapshots/Project.snapshot.json'))).toBe(true);
+    const again = await gen(doc, root, WIRE_CONFIG, { now: () => new Date(2027, 0, 1) });
+    expect(again.find((a) => a.artifact === 'go-migration')?.kind).toBe('SKIP-MIGRATION-PRESENT');
+  });
+
+  it('honours the opt-outs: controller custom, request custom, transformer custom, factory false', async () => {
+    const root = skeleton();
+    const doc: UdoDocument = {
+      ...load(wireUdo),
+      controller: 'custom',
+      request: 'custom',
+      transformer: 'custom',
+      factory: false,
+    };
+    const plan = await gen(doc, root, WIRE_CONFIG);
+    for (const name of ['go-handlers', 'go-handlers-extension', 'go-forms', 'go-resource', 'go-factory']) {
+      expect(plan.find((a) => a.artifact === name)?.kind, name).toBe('SKIP-OPTED-OUT');
+    }
+    expect(plan.find((a) => a.artifact === 'go-routes')?.kind).toBe('SKIP-PATCH-PRESENT');
+    expect(read(root, 'routes/api.go')).not.toContain('udo-gen');
+  });
+
+  it('routes only index and show for a readonly resource, whose handlers have no writes (WIRE-03)', async () => {
+    const root = skeleton();
+    await gen(load(join(corpusDir, 'Ledger.udo.json')), root);
+    const routes = read(root, 'routes/api.go');
+    expect(routes).toContain('route.Resource("ledgers", routing.Resource{');
+    expect(routes).toMatch(/Index: +ledgers\.Index,\n\t\tShow: +ledgers\.Show,\n\t\tParameter: "ledger",/);
+    expect(routes).not.toContain('Store');
+    expect(read(root, 'handlers/ledgers/ledgers_udo.go')).not.toContain('udoStore');
+    expect(read(root, 'handlers/ledgers/ledgers.go')).not.toContain('Store');
+  });
+
+  it('omits the timestamps when the UDO turns them off (WIRE-07)', async () => {
+    const root = skeleton();
+    await gen({ udoVersion: 1, resource: 'Note', timestamps: false, fields: { body: { type: 'text', required: true } } }, root);
+    expect(read(root, 'handlers/notes/resource_udo.go')).not.toContain('created_at');
+    expect(read(root, 'models/note_udo.go')).not.toContain('CreatedAt');
+  });
+});
+
+describe('laravel-go backend: routes/api.go', () => {
+  const doc = (resource: string, extra: Partial<UdoDocument> = {}): UdoDocument => ({
+    udoVersion: 1,
+    resource,
+    fields: { name: { type: 'string' } },
+    ...extra,
+  });
+
+  it('wraps the block in routes.middleware, auth guards as auth.Via(hooks.User)', () => {
+    const first = patchRoutes(DEFAULT_API_ROUTES, doc('Widget'), { routes: { middleware: ['auth:sanctum'] } }, 'app');
+    expect(first.warning).toBeUndefined();
+    expect(first.contents).toContain('\troute.Middleware(auth.Via(hooks.User)).Group(func(route *routing.Router) {');
+    expect(first.contents).toContain('\t"go.laravel.com/auth"');
+    expect(first.contents).toContain('\t"app/udogen/hooks"');
+    expect(first.contents).toContain('\t"app/handlers/widgets"');
+    const second = patchRoutes(first.contents, doc('Gadget'), { routes: { middleware: ['auth:sanctum'] } }, 'app');
+    expect(second.contents.match(/>>> udo-gen:routes/g)).toHaveLength(1);
+    expect(second.contents.indexOf('udo-gen:Widget')).toBeLessThan(second.contents.indexOf('udo-gen:Gadget'));
+    const again = patchRoutes(second.contents, doc('Widget'), { routes: { middleware: ['auth:sanctum'] } }, 'app');
+    expect(again.changed).toBe(false);
+  });
+
+  it('warns without routes.middleware, and takes a Go expression verbatim', () => {
+    const bare = patchRoutes(DEFAULT_API_ROUTES, doc('Widget'), {}, 'app');
+    expect(bare.warning).toMatch(/outside every middleware group/);
+    expect(bare.contents).toMatch(/\troute\.Resource\("widgets", routing\.Resource\{/);
+    const expr = patchRoutes(DEFAULT_API_ROUTES, doc('Widget'), { routes: { middleware: ['middleware.Throttle{}'] } }, 'app');
+    expect(expr.contents).toContain('route.Middleware(middleware.Throttle{}).Group(');
+    expect(expr.contents).toContain('"go.laravel.com/middleware"');
+    expect(() => patchRoutes(DEFAULT_API_ROUTES, doc('Widget'), { routes: { middleware: ['verified'] } }, 'app')).toThrow(
+      /no Laravel Go equivalent/,
+    );
+  });
+
+  it('leaves a route registered outside the block where it is', () => {
+    const own = DEFAULT_API_ROUTES.replace('{\n}', '{\n\troute.Resource("widgets", routing.Resource{Index: widgets.Index})\n}');
+    const result = patchRoutes(own, doc('Widget'), {}, 'app');
+    expect(result.changed).toBe(false);
+    expect(result.reason).toMatch(/outside the managed block/);
+  });
+
+  it('aliases a handler package that would shadow an import', () => {
+    const result = patchRoutes(DEFAULT_API_ROUTES, doc('Config', { table: 'config' }), {}, 'app');
+    expect(result.contents).toContain('confighandlers "app/handlers/config"');
+    expect(result.contents).toContain('confighandlers.Index');
+  });
+});
+
+describe('laravel-go backend: migrations.All', () => {
+  it('appends each migration once, creating the list when the file is missing', () => {
+    const first = patchRegistry(null, [{ name: '2026_01_01_000000_create_a_table', func: 'createATable' }]);
+    expect(first.contents).toContain('var All = []db.Migration{\n\t{Name: "2026_01_01_000000_create_a_table", Run: createATable},\n}');
+    const again = patchRegistry(first.contents, [{ name: '2026_01_01_000000_create_a_table', func: 'createATable' }]);
+    expect(again.changed).toBe(false);
+    expect(() => patchRegistry('package migrations\n', [{ name: 'x', func: 'y' }])).toThrow(/var All/);
+  });
+});
+
+describe('laravel-go backend: udo migrate', () => {
+  const before: UdoDocument = {
+    udoVersion: 1,
+    resource: 'Widget',
+    fields: {
+      name: { type: 'string', required: true },
+      hours: { type: 'float', nullable: true },
+      old_note: { type: 'text', nullable: true },
+      size: { type: 'integer', nullable: true },
+    },
+  };
+  const after: UdoDocument = {
+    ...before,
+    fields: {
+      name: { type: 'string', required: true },
+      effort: { type: 'float', nullable: true, renamedFrom: 'hours' },
+      size: { type: 'bigInteger', nullable: true },
+      risk: { type: 'string', nullable: true, unique: true },
+    },
+  };
+
+  it('writes one forward-only migration per table change and registers them in order', async () => {
+    const root = skeleton();
+    const plan = await planMigration(after, before, diffUdo(before, after), { out: root, now: NOW, backend: 'laravel-go', config: {} });
+    const files = plan.filter((a) => a.path.endsWith('.go') && !a.path.endsWith('migrations.go')).map((a) => basename(a.path));
+    expect(files).toEqual([
+      '2026_12_03_101500_rename_hours_to_effort_in_widgets_table.go',
+      '2026_12_03_101501_add_risk_to_widgets_table.go',
+      '2026_12_03_101502_drop_old_note_from_widgets_table.go',
+      '2026_12_03_101503_change_size_in_widgets_table.go',
+    ]);
+    for (const a of plan.filter((p) => p.contents && !p.path.endsWith('migrations.go'))) {
+      expect((a.contents!.match(/schema\.Alter\(/g) ?? []).length, a.path).toBeLessThanOrEqual(1);
+      expect(a.contents, a.path).not.toMatch(/func \w*[Dd]own/);
+    }
+    const rename = read(root, 'database/migrations/2026_12_03_101500_rename_hours_to_effort_in_widgets_table.go');
+    expect(rename).toContain('table.RenameColumn("hours", "effort")');
+    const add = read(root, 'database/migrations/2026_12_03_101501_add_risk_to_widgets_table.go');
+    expect(add).toContain('table.String("risk").Nullable()');
+    expect(add).toContain('table.Unique("risk")');
+    const change = plan.find((a) => a.path.endsWith('change_size_in_widgets_table.go'))!;
+    expect(change.warning).toMatch(/Field 'size' changed \(type\)/);
+    expect(change.contents).toContain('TODO(udo-gen): widgets.size changed (type)');
+    expect(change.contents).toContain('return errors.New(');
+    const registry = read(root, 'database/migrations/migrations.go');
+    expect(registry.indexOf('rename_hours_to_effort')).toBeLessThan(registry.indexOf('add_risk'));
+    expect(registry).toContain('Run: renameWidgetsHoursToEffort20261203101500}');
+  });
+
+  it('writes nothing on a dry run', async () => {
+    const root = skeleton();
+    const registry = read(root, 'database/migrations/migrations.go');
+    await planMigration(after, before, diffUdo(before, after), { out: root, now: NOW, backend: 'laravel-go', dryRun: true, config: {} });
+    expect(read(root, 'database/migrations/migrations.go')).toBe(registry);
+    expect(readdirSync(join(root, 'database/migrations'))).toHaveLength(2);
+  });
+});
+
+describe('laravel-go backend: database names and MySQL rules', () => {
+  it('fits every index and constraint name in 63 characters, deterministically', async () => {
+    const long = 'an_extremely_long_column_name_that_goes_on_and_on';
+    const doc: UdoDocument = {
+      udoVersion: 1,
+      resource: 'VeryLongResourceNameForTesting',
+      fields: {
+        [`${long}_id`]: { type: 'foreignId', required: true, references: 'users.id' },
+        [long]: { type: 'string', unique: true, length: 40 },
+      },
+      indexes: [{ columns: [`${long}_id`, long] }],
+    };
+    const root = skeleton();
+    await gen(doc, root);
+    const file = readdirSync(join(root, 'database/migrations')).find((f) => f.includes('create_very_long'))!;
+    const text = read(root, `database/migrations/${file}`);
+    const names = [...text.matchAll(/\.Name\("([^"]+)"\)/g)].map((m) => m[1]!);
+    expect(names.length).toBe(3);
+    for (const n of names) expect(n.length).toBeLessThanOrEqual(MAX_IDENTIFIER);
+    expect(new Set(names).size).toBe(3);
+    expect(fitName(`${'x'.repeat(70)}_index`)).toBe(fitName(`${'x'.repeat(70)}_index`));
+    expect(fitName('short_name_index')).toBe('short_name_index');
+    await expect(
+      gen({ ...doc, resource: 'Other', indexes: [{ columns: [long], name: 'n'.repeat(65) }] }, skeleton()),
+    ).rejects.toThrow(/longer than 64/);
+  });
+
+  it('guards a literal default on TEXT and JSON for MySQL and warns about utf8mb4 key length', async () => {
+    const root = skeleton();
+    const plan = await gen(
+      {
+        udoVersion: 1,
+        resource: 'Page',
+        fields: {
+          body: { type: 'text', default: 'empty' },
+          slug: { type: 'string', length: 1000, unique: true },
+        },
+      },
+      root,
+    );
+    const migration = plan.find((a) => a.artifact === 'go-migration' && a.kind === 'WRITE')!;
+    expect(migration.contents).toContain('bodyColumn := table.Text("body")');
+    expect(migration.contents).toContain('if db.From(ctx).Dialect() != db.MySQL {\n\t\t\tbodyColumn.Default("empty")');
+    expect(migration.warning).toMatch(/4000 bytes on MySQL\/MariaDB with utf8mb4/);
+  });
+
+  it('copies the runtime unchanged into every app', async () => {
+    const root = skeleton();
+    await gen(load(wireUdo), root, WIRE_CONFIG);
+    const runtime = read(root, 'udogen/udogen_udo.go');
+    expect(runtime).toBe(read(repo, 'templates/go/runtime.go.eta'));
+  });
 });

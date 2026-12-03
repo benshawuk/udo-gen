@@ -1,0 +1,14 @@
+package models
+
+// udo gen wrote this file once and never touches it again: it is yours. The
+// <%= it.r.resource %> struct, its table and its JSON live in <%= it.r.modelFile %>_udo.go,
+// which udo gen rewrites. Add methods and model hooks (Creating, Updating,
+// ...) here.
+<% for (const a of it.r.appends) { %>
+// <%= a.go %> is the <%= a.name %> value the API appends to every <%= it.r.resource %>.
+func (m <%= it.r.resource %>) <%= a.go %>() <%= a.returnType %> {
+	var value <%= a.returnType %>
+
+	return value
+}
+<% } %>

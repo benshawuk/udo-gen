@@ -212,18 +212,26 @@ export const RESERVED_RESOURCE_NAMES = [
 const MANIFEST_NAMES = new Set(['Index', 'Urpc', 'WireTypes', 'ModelTypes']);
 
 /**
- * Public methods (and a few properties) of `Illuminate\Database\Eloquent\Model`
- * that a relation method of the same name would override in the generated
- * model base. PHP method names are case-insensitive, so these are compared
- * in lower case.
+ * Public methods of `Illuminate\Database\Eloquent\Model`, the static calls it
+ * forwards to its query builder, and a few names that would break the row
+ * itself, that a relation method of the same name would override in the
+ * generated model base. PHP method names are case-insensitive, so these are
+ * compared in lower case.
+ *
+ * Protected properties (`$connection`, `$attributes`, `$relations`) are left
+ * out on purpose: PHP keeps methods and properties apart, and reading
+ * `$model->connection` from outside the class reaches the relation through
+ * `__get`, so a relation of that name works. `exists` stays because it is a
+ * public property that would hide the relation, `pivot` because it is the
+ * pivot key on the wire, and `table` because the Go and Rust models use it.
  */
 export const RESERVED_RELATION_NAMES = [
-  'append', 'attributes', 'attributesToArray', 'casts', 'connection', 'create', 'decrement', 'delete',
+  'append', 'attributesToArray', 'casts', 'create', 'decrement', 'delete',
   'deleteQuietly', 'destroy', 'exists', 'fill', 'forceDelete', 'forceFill', 'fresh', 'getAttribute',
   'getAttributes', 'getChanges', 'getDirty', 'getKey', 'getKeyName', 'getOriginal', 'getRelation',
   'getRelations', 'getRouteKey', 'getRouteKeyName', 'getTable', 'increment', 'is', 'isClean', 'isDirty',
   'isNot', 'jsonSerialize', 'load', 'loadCount', 'loadMissing', 'loadMorph', 'makeHidden', 'makeVisible',
-  'newInstance', 'newQuery', 'only', 'pivot', 'push', 'query', 'refresh', 'relations', 'relationLoaded',
+  'newInstance', 'newQuery', 'only', 'pivot', 'push', 'query', 'refresh', 'relationLoaded',
   'replicate', 'resolveRouteBinding', 'restore', 'save', 'saveQuietly', 'setAttribute', 'setRelation',
   'table', 'toArray', 'toJson', 'touch', 'trashed', 'unsetRelation', 'update', 'updateQuietly',
   'wasChanged', 'with', 'without',

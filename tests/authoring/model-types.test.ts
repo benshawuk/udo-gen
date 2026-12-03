@@ -394,6 +394,15 @@ describe('model types: schema and semantic checks', () => {
     expect(errorsOf(base({ relationships: { queries: { type: 'hasMany', model: 'Thing' } } }))).toEqual([]);
   });
 
+  it('allows relations named after protected Model properties, which a method does not override', () => {
+    for (const name of ['connection', 'attributes', 'relations']) {
+      expect(errorsOf(base({ relationships: { [name]: { type: 'hasMany', model: 'Thing' } } }))).toEqual([]);
+    }
+    for (const name of ['exists', 'pivot', 'table', 'create']) {
+      expect(errorsOf(base({ relationships: { [name]: { type: 'hasMany', model: 'Thing' } } }))).toHaveLength(1);
+    }
+  });
+
   it('requires a hashed field to be hidden, and warns about a visible encrypted one', () => {
     expect(errorsOf(base({}, { pin: { type: 'string', cast: 'hashed' } }))).toEqual([
       '/fields/pin: a hashed field must be hidden: true, or its hash is sent by the resource and in every related object (inResource: false only drops it from the resource)',

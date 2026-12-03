@@ -1,0 +1,45 @@
+{
+  // The wire-contract fixture (docs/WIRE.md). One resource that carries every
+  // value encoding a backend must get right: a bare day, an instant, a decimal
+  // string, a float, an unsigned integer, a boolean, a time, a uuid, json, an
+  // enum, a hidden field, an append, a tenant key, an ownedBy column, a
+  // nullable belongsTo that is eager-loaded, a unique column and soft deletes.
+  // tests/fixtures/wire/*.json hold the exact HTTP bodies the Laravel adapter
+  // answers for it.
+  "$schema": "../../../schema/udo-v1.schema.json",
+  "udoVersion": 1,
+  "resource": "Project",
+  "softDeletes": true,
+  "controller": {
+    "mode": "auto",
+    "eagerLoad": ["client"],
+    "defaultSort": "-starts_on",
+    "pageSize": 2,
+    "ownedBy": "owner_id"
+  },
+  "fields": {
+    "organisation_id": { "type": "foreignId", "required": true, "references": "organisations.id" },
+    "owner_id": { "type": "foreignId", "required": true, "references": "users.id" },
+    "client_id": {
+      "type": "foreignId",
+      "nullable": true,
+      "references": "clients.id",
+      "onDelete": "set null"
+    },
+    "name": { "type": "string", "required": true, "max": 120, "unique": true },
+    "code": { "type": "uuid", "required": true },
+    "budget": { "type": "decimal", "required": true, "precision": 10, "scale": 2, "min": 0 },
+    "hours": { "type": "float", "nullable": true },
+    "seats": { "type": "unsignedInteger", "default": 1 },
+    "active": { "type": "boolean", "default": true },
+    "starts_on": { "type": "date", "required": true },
+    "kickoff_at": { "type": "dateTime", "nullable": true },
+    "daily_standup": { "type": "time", "nullable": true },
+    "settings": { "type": "json", "nullable": true },
+    "status": { "type": "string", "values": ["draft", "live", "closed"], "default": "draft" },
+    "secret_token": { "type": "string", "nullable": true, "hidden": true }
+  },
+  "appends": {
+    "display_name": { "type": "string" }
+  }
+}

@@ -1,0 +1,183 @@
+##### DRY RUN #####
+exit 0
+--- stdout ---
+Order - pending changes:
+  + ADD  golden_note (string)
+  ~ MOVE reference -> reference_renamed
+  - DROP shipped_at
+
+(dry-run) would write: database/migrations/<ts>_alter_orders_table.php
+--- stderr ---
+
+##### RUN #####
+exit 0
+--- stdout ---
+Order - pending changes:
+  + ADD  golden_note (string)
+  ~ MOVE reference -> reference_renamed
+  - DROP shipped_at
+
+✓ Wrote database/migrations/<ts>_alter_orders_table.php and updated snapshot.
+--- stderr ---
+
+##### AGAIN #####
+exit 0
+--- stdout ---
+● No changes detected for Order.
+--- stderr ---
+
+##### FILES #####
+===== database/migrations/<ts>_alter_orders_table.php =====
+<?php
+
+declare(strict_types=1);
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+
+/**
+ * Auto-generated ALTER migration from the Order UDO diff by udo-gen.
+ *
+ * Added, dropped and explicitly renamed (renamedFrom) columns are emitted
+ * automatically. Type and constraint changes are flagged as warnings - fill
+ * those in by hand before running.
+ */
+return new class extends Migration
+{
+    public function up(): void
+    {
+        Schema::table('orders', function (Blueprint $table) {
+            $table->renameColumn('reference', 'reference_renamed');
+        });
+
+        Schema::table('orders', function (Blueprint $table) {
+            $table->string('golden_note')->nullable();
+            $table->dropColumn('shipped_at');
+        });
+    }
+
+    public function down(): void
+    {
+        Schema::table('orders', function (Blueprint $table) {
+            $table->dropColumn('golden_note');
+            $table->timestamp('shipped_at')->nullable();
+        });
+
+        Schema::table('orders', function (Blueprint $table) {
+            $table->renameColumn('reference_renamed', 'reference');
+        });
+    }
+};
+
+===== udo/.snapshots/Order.snapshot.json =====
+{
+  "$schema": "../../../schema/udo-v1.schema.json",
+  "udoVersion": 1,
+  "resource": "Order",
+  "softDeletes": true,
+  "controller": {
+    "mode": "auto",
+    "eagerLoad": [
+      "customer"
+    ],
+    "defaultSort": "-created_at",
+    "search": [
+      "reference"
+    ],
+    "pageSize": 25
+  },
+  "fields": {
+    "reference_renamed": {
+      "type": "string",
+      "required": true,
+      "unique": true,
+      "max": 32,
+      "renamedFrom": "reference"
+    },
+    "customer_id": {
+      "type": "foreignId",
+      "required": true,
+      "references": "users.id",
+      "onDelete": "restrict"
+    },
+    "status": {
+      "type": "string",
+      "required": true,
+      "values": [
+        "pending",
+        "paid",
+        "shipped",
+        "delivered",
+        "cancelled",
+        "refunded"
+      ],
+      "default": "pending"
+    },
+    "subtotal": {
+      "type": "decimal",
+      "format": "currency",
+      "required": true,
+      "precision": 12,
+      "scale": 2,
+      "min": 0
+    },
+    "tax": {
+      "type": "decimal",
+      "format": "currency",
+      "required": true,
+      "precision": 12,
+      "scale": 2,
+      "min": 0
+    },
+    "total": {
+      "type": "decimal",
+      "format": "currency",
+      "required": true,
+      "precision": 12,
+      "scale": 2,
+      "min": 0
+    },
+    "discount_percent": {
+      "type": "decimal",
+      "format": "percent",
+      "nullable": true,
+      "precision": 5,
+      "scale": 2
+    },
+    "notes": {
+      "type": "longText",
+      "nullable": true
+    },
+    "metadata": {
+      "type": "json",
+      "nullable": true
+    },
+    "placed_at": {
+      "type": "dateTime",
+      "nullable": true,
+      "index": true
+    },
+    "golden_note": {
+      "type": "string",
+      "nullable": true,
+      "max": 120
+    }
+  },
+  "indexes": [
+    {
+      "columns": [
+        "status",
+        "placed_at"
+      ]
+    },
+    {
+      "columns": [
+        "customer_id",
+        "created_at"
+      ],
+      "unique": false,
+      "name": "orders_customer_recent"
+    }
+  ]
+}

@@ -5,7 +5,7 @@ use rudo::prelude::*;
 pub fn define() -> Resource {
     Resource::new()
         .timestamps(false)
-        .controller(Controller::auto().search(["title"]).default_sort("title").owned_by("owner_id").unpaginated())
+        .controller(Controller::auto().scopes(["upcoming"]).search(["title"]).default_sort("title").owned_by("owner_id").unpaginated())
         .fields(|t| {
             t.string("title").required().max(120);
             t.foreign_id("owner_id").nullable().references("users.id");

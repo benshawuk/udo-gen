@@ -6,7 +6,7 @@
   "udoVersion": 1,
   "resource": "Booking",
   "timestamps": false,
-  "controller": { "mode": "auto", "search": ["title"], "defaultSort": "title", "ownedBy": "owner_id", "paginate": false },
+  "controller": { "mode": "auto", "scopes": ["upcoming"], "search": ["title"], "defaultSort": "title", "ownedBy": "owner_id", "paginate": false },
   "fields": {
     "title": { "type": "string", "required": true, "max": 120 },
     "owner_id": { "type": "foreignId", "nullable": true, "references": "users.id" },

@@ -126,6 +126,9 @@ function buildApp(): void {
 
   cpSync(join(harness, 'udogen/hooks/hooks.go'), join(app, 'udogen/hooks/hooks.go'));
   cpSync(join(harness, 'models/project.go'), join(app, 'models/project.go'));
+  // The Berth scope written by hand, and a Booking extension that predates its scope.
+  cpSync(join(harness, 'models/berth.go'), join(app, 'models/berth.go'));
+  cpSync(join(harness, 'models/booking.go'), join(app, 'models/booking.go'));
   cpSync(join(harness, 'tests/feature/udo_wire_test.go'), join(app, 'tests/feature/udo_wire_test.go'));
   cpSync(join(harness, 'tests/feature/udo_fixes_test.go'), join(app, 'tests/feature/udo_fixes_test.go'));
   if (!existsSync(join(app, 'node_modules'))) symlinkSync(join(repo, 'node_modules'), join(app, 'node_modules'));

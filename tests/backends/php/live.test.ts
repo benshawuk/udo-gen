@@ -20,6 +20,26 @@ import { checkBodies, type ContractBody } from '../../support/model-contract.js'
  */
 
 const LIVE = process.env.UDO_LIVE_PHP === '1';
+
+/** The wire scenario's charted scope on Berth (docs/WIRE.md section 10.2), as a developer writes it. */
+const BERTH_EXTENSION = `<?php
+
+declare(strict_types=1);
+
+namespace App\\Models;
+
+use App\\Models\\Generated\\BerthBase;
+use Illuminate\\Database\\Eloquent\\Builder;
+
+class Berth extends BerthBase
+{
+    /** A charted berth has its length on record. */
+    public function scopeCharted(Builder $query): void
+    {
+        $query->whereNotNull('length_m');
+    }
+}
+`;
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, '../../..');
 const pw = join(homedir(), '.cache', 'udo-gen-dev', 'mariadb-udo-verify.pw');
@@ -71,6 +91,9 @@ describe.skipIf(!LIVE)('laravel (PHP) route keys live (UDO_LIVE_PHP=1)', () => {
     for (const name of ['Supplier', 'Berth']) {
       run('npx', ['tsx', 'src/cli.ts', 'gen', `tests/fixtures/wire/reads/${name}.udo.json`, '-o', app, '--no-react-page']);
     }
+    // The scaffolded Berth extension stubs its charted scope; the scenario's is written here.
+    expect(readFileSync(join(app, 'app/Models/Berth.php'), 'utf8')).toContain('public function scopeCharted(Builder $query): void');
+    writeFileSync(join(app, 'app/Models/Berth.php'), BERTH_EXTENSION);
     run('createdb', ['-h', '127.0.0.1', pg]);
     run('mariadb', ['-h127.0.0.1', '-uudo_verify', '-e', `create database ${my}`], mariaEnv());
   }, 120_000);

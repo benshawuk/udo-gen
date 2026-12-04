@@ -166,6 +166,31 @@ function factoryRows(app: string, driver: Driver, database: string): Step {
   }
 }
 
+/** The wire scenario's `charted` scope on Berth, written where a developer would write it. */
+const BERTH_EXTENSION = `//! The Berth model: the wire scenario's \`charted\` scope.
+
+use laravel::db::Builder;
+use laravel::http::Request;
+
+pub use super::generated::berth::*;
+
+impl Berth {
+    /// A charted berth has its length on record (docs/WIRE.md section 10.2).
+    pub fn charted_scope(_request: &Request, query: Builder<Self>) -> Builder<Self> {
+        query.filter(Berth::length_m.is_not_null())
+    }
+}
+`;
+
+/**
+ * A Booking extension written before the UDO named its `upcoming` scope: the generated index
+ * falls back to keeping every row, and the app still builds.
+ */
+const BOOKING_EXTENSION = `//! The Booking model, as an app written before the UDO named its scopes has it.
+
+pub use super::generated::booking::*;
+`;
+
 export interface Step {
   name: string;
   ok: boolean;
@@ -604,6 +629,8 @@ export async function runLive(options: { keep?: boolean; drivers?: Driver[] } = 
     const udoMod = join(app, 'src', 'udo', 'mod.rs');
     writeFileSync(udoMod, `pub mod test_guard;\n\n${readFileSync(udoMod, 'utf8')}`);
     writeFileSync(join(app, 'src', 'models', 'project.rs'), PROJECT_EXTENSION);
+    writeFileSync(join(app, 'src', 'models', 'berth.rs'), BERTH_EXTENSION);
+    writeFileSync(join(app, 'src', 'models', 'booking.rs'), BOOKING_EXTENSION);
     writeFileSync(join(app, 'src', 'http', 'handlers', 'documents.rs'), DOCUMENT_HANDLERS);
     writeFileSync(join(app, 'src', 'console', 'udo_factory.rs'), FACTORY_COMMAND);
     const consoleMod = join(app, 'src', 'console', 'mod.rs');

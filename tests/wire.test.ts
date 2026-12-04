@@ -218,7 +218,7 @@ describe('read wire fixtures: search and unpaginated', () => {
     const c = buildControllerBaseContext(supplier);
     expect([c.search, c.pageSize, c.paginate, c.defaultSortColumn]).toEqual([['name', 'email'], 2, true, 'name']);
     const b = buildControllerBaseContext(berth);
-    expect([b.search, b.paginate, b.defaultSortColumn]).toEqual([['name', 'group'], false, 'name']);
+    expect([b.search, b.paginate, b.defaultSortColumn, b.scopes]).toEqual([['name', 'group'], false, 'name', ['charted']]);
   });
 
   it('searches any column, ignoring case, inside the tenant and soft-delete scopes, with the term in every link', () => {
@@ -270,6 +270,13 @@ describe('read wire fixtures: search and unpaginated', () => {
     }
   });
 
+  it('keeps a scoped-out row addressable by show', () => {
+    const hidden = seeded.berths.find((r) => r.length_m === null)!;
+    expect(byName('scopes: a named scope keeps a row out of the index, not out of show').response.body).toEqual({
+      data: encodeResource(berth, hidden),
+    });
+  });
+
   it('answers the exclusive group\'s writes with the FormRequest\'s messages, and a store with one column', () => {
     const prohibits = (c: string, o: string) => `The ${c} field prohibits ${o} from being present.`;
     expect(byName('exclusive: a store that fills both columns of a group fails on each').response.body).toEqual(
@@ -281,7 +288,8 @@ describe('read wire fixtures: search and unpaginated', () => {
   });
 
   it('answers an unpaginated collection whole, sorted, with no links or meta', () => {
-    const all = [...seeded.berths].sort(byNameColumn).map((r) => encodeResource(berth, r));
+    // The charted scope keeps berths with a length on record (docs/WIRE.md 10.2).
+    const all = seeded.berths.filter((r) => r.length_m !== null).sort(byNameColumn).map((r) => encodeResource(berth, r));
     expect(byName('unpaginated: index answers the whole collection with no links or meta').response.body).toEqual({ data: all });
     expect(byName('unpaginated: search narrows the whole collection').response.body).toEqual({
       data: all.filter((r) => String(r.name).toLowerCase().includes('quay')),

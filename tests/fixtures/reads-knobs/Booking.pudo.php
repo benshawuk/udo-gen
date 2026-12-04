@@ -12,7 +12,7 @@ class Booking extends Resource
 
     public function controller(): Controller
     {
-        return Controller::auto()->search('title')->defaultSort('title')->unpaginated()->ownedBy('owner_id');
+        return Controller::auto()->scopes('upcoming')->search('title')->defaultSort('title')->unpaginated()->ownedBy('owner_id');
     }
 
     public function fields(Blueprint $table): void

@@ -8,7 +8,7 @@ import "github.com/benshawuk/udo-gen/go/gudo"
 
 func Booking(r *gudo.Resource) {
 	r.Timestamps(false)
-	r.Controller(gudo.AutoController().Search("title").DefaultSort("title").OwnedBy("owner_id").Unpaginated())
+	r.Controller(gudo.AutoController().Scopes("upcoming").Search("title").DefaultSort("title").OwnedBy("owner_id").Unpaginated())
 
 	t := r.Fields()
 	t.String("title").Required().Max(120)

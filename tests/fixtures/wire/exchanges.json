@@ -1714,14 +1714,6 @@
       "body": {
         "data": [
           {
-            "id": 2,
-            "name": "East Wall",
-            "group": null,
-            "length_m": null,
-            "pontoon": null,
-            "buoy": "B2"
-          },
-          {
             "id": 1,
             "name": "North Quay",
             "group": "Inner basin",
@@ -1790,6 +1782,26 @@
             "buoy": null
           }
         ]
+      }
+    }
+  },
+  {
+    "name": "scopes: a named scope keeps a row out of the index, not out of show",
+    "request": {
+      "method": "GET",
+      "path": "/api/berths/2"
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "data": {
+          "id": 2,
+          "name": "East Wall",
+          "group": null,
+          "length_m": null,
+          "pontoon": null,
+          "buoy": "B2"
+        }
       }
     }
   },

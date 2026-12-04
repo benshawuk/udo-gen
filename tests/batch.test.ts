@@ -96,6 +96,22 @@ describe('dependencyOrder', () => {
     expect((error as Error).message).toContain('Make one of those foreign keys nullable');
   });
 
+  it('names the nullable key a composite index keeps from breaking a cycle (review N11)', () => {
+    const team = doc('Team', { owner_id: fk('members', true) }, { indexes: [{ columns: ['owner_id', 'name'] }] });
+    const member = doc('Member', { team_id: fk('teams') });
+    let error: unknown;
+    try {
+      dependencyOrder([team, member].map((d) => ({ doc: d })));
+    } catch (e) {
+      error = e;
+    }
+    expect(error).toBeInstanceOf(DependencyCycleError);
+    const message = (error as Error).message;
+    expect(message).toContain('Team.owner_id is nullable, but a composite index names it');
+    expect(message).toContain('Drop it from the composite index, or make another key of the cycle nullable');
+    expect(message).not.toContain('Make one of those foreign keys nullable');
+  });
+
   it('breaks a cycle at a nullable key, deferring it', () => {
     const team = doc('Team', { owner_id: fk('members', true) });
     const member = doc('Member', { team_id: fk('teams', true) });

@@ -100,7 +100,7 @@ export async function checkProject(paths: string[], options: CheckOptions): Prom
     docs = dependencyOrder(docs, { root: resolve(options.out) });
   } catch (e) {
     if (!(e instanceof DependencyCycleError)) throw e;
-    inputDiagnostics.push(plainDiagnostic('order', e.message, { hint: 'Make one foreign key in the cycle nullable; udo gen then adds it in a migration of its own.' }));
+    inputDiagnostics.push(plainDiagnostic('order', e.message, { hint: e.hint }));
   }
 
   let config: ProjectConfig;

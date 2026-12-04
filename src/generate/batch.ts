@@ -190,6 +190,8 @@ export interface DependencyEdge {
    * none of which can is a cycle no rows could ever be inserted into.
    */
   deferrable: boolean;
+  /** Whether the key is nullable (deferrable unless a composite index names it). */
+  nullable: boolean;
 }
 
 /**
@@ -215,7 +217,8 @@ export function dependencyEdges(docs: UdoDocument[], options: OrderOptions = {})
       if (field.type !== 'foreignId' || !field.references) continue;
       const target = byTable.get(field.references.split('.')[0]!);
       if (target === undefined || target === doc.resource) continue;
-      edges.push({ from: doc.resource, to: target, field: name, deferrable: field.nullable === true && !indexed.has(name) });
+      const nullable = field.nullable === true;
+      edges.push({ from: doc.resource, to: target, field: name, deferrable: nullable && !indexed.has(name), nullable });
     }
   }
   return edges;
@@ -279,15 +282,28 @@ function relativeDir(root: string, dir: string): string {
   return rel === '' ? './' : rel.startsWith('..') ? `${dir}/` : `${rel}/`;
 }
 
-/** A foreign-key cycle that cannot be broken: every key in it is required. */
+/** A foreign-key cycle that cannot be broken: every key in it is required, or nullable but in a composite index. */
 export class DependencyCycleError extends Error {
-  constructor(readonly cycle: string[]) {
+  /** What to change: make a key nullable, or take a nullable one out of its composite index. */
+  readonly hint: string;
+  constructor(
+    readonly cycle: string[],
+    /** The keys of the cycle, when known: they say which advice fits. */
+    readonly keys: DependencyEdge[] = [],
+  ) {
+    const indexed = keys.filter((k) => k.nullable);
+    const advice =
+      indexed.length > 0
+        ? `${indexed.map((k) => `${k.from}.${k.field}`).join(' and ')} ${indexed.length === 1 ? 'is' : 'are'} nullable, but a composite index names ${indexed.length === 1 ? 'it' : 'them'}, ` +
+          `so ${indexed.length === 1 ? 'it' : 'they'} cannot be added after the tables. Drop ${indexed.length === 1 ? 'it' : 'one'} from the composite index, or make another key of the cycle nullable: ` +
+          `udo gen then creates the tables and adds that key in a migration of its own.`
+        : `Make one of those foreign keys nullable: udo gen then creates the tables and adds that key in a migration of its own.`;
     super(
       `Foreign keys form a cycle: ${cycle.join(' -> ')}, and every key in it is required (or in a composite index), ` +
-        `so no row of any of those tables could ever be inserted first. Make one of those foreign keys nullable: ` +
-        `udo gen then creates the tables and adds that key in a migration of its own.`,
+        `so no row of any of those tables could ever be inserted first. ${advice}`,
     );
     this.name = 'DependencyCycleError';
+    this.hint = advice;
   }
 }
 
@@ -332,7 +348,7 @@ export function planDependencies<T extends { doc: UdoDocument }>(
       const breakable = live
         .filter((e) => e.deferrable && pairs.has(`${e.from}\0${e.to}`))
         .sort((a, b) => (a.from + '\0' + a.field < b.from + '\0' + b.field ? -1 : 1))[0];
-      if (!breakable) throw new DependencyCycleError(cycle);
+      if (!breakable) throw new DependencyCycleError(cycle, live.filter((e) => pairs.has(`${e.from}\0${e.to}`)));
       deferred.push({ resource: breakable.from, field: breakable.field, references: breakable.to });
       edges = edges.filter((e) => e !== breakable);
       continue;

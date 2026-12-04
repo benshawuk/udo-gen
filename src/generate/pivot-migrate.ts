@@ -41,6 +41,8 @@ export function pivotMigrationView(spec: PivotSpec): UdoDocument {
   const doc = pivotDocument(spec);
   return {
     ...doc,
+    // Named after the UDO that declares the pivot, which the migrations' comments name.
+    resource: spec.owner,
     timestamps: false,
     fields: { ...doc.fields, ...(spec.timestamps ? { created_at: TIMESTAMP, updated_at: TIMESTAMP } : {}) },
   };

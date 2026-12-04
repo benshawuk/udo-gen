@@ -3,14 +3,16 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
-import { planAndGenerate, type PlannedAction } from '../../src/generate/index.js';
+import { planAndGenerate, planPivotMigrations, type PlannedAction } from '../../src/generate/index.js';
+import { planPivotChanges } from '../../src/generate/pivot-migrate.js';
+import { readSnapshot } from '../../src/generate/snapshot.js';
 import { renderControllerBase } from '../../src/generate/controller-base.js';
 import { renderFormRequest } from '../../src/generate/form-request.js';
 import { injectRoutes, parseEntries } from '../../src/generate/routes.js';
 import { renderTsModule } from '../../src/generate/ts-module.js';
 import { parseUdoFile, validateDocument } from '../../src/parse.js';
 import type { ProjectConfig } from '../../src/config.js';
-import type { UdoDocument } from '../../src/types.js';
+import type { UdoDocument, UdoPivot } from '../../src/types.js';
 import { formatDiagnostic, projectRoot, typecheckFiles, strictOptions } from '../support/typecheck.js';
 import { pivotDir } from '../support/pivot-replay.js';
 
@@ -397,5 +399,73 @@ describe('relation writes: laravel-rust', () => {
       expect(res.status, `${file}: ${res.stderr}`).toBe(0);
       expect(res.stdout, file).toBe(source);
     }
+  });
+});
+
+describe('udo migrate for pivots', () => {
+  const changed = (): UdoDocument => {
+    const board = load('Board');
+    const pivot = board.relationships!.labels!.pivot as UdoPivot;
+    const columns = pivot.columns!;
+    delete columns.pinned_on;
+    columns.remark = { ...columns.note!, renamedFrom: 'note' };
+    delete columns.note;
+    columns.colour = { type: 'string', nullable: true, max: 10 };
+    pivot.timestamps = false;
+    return board;
+  };
+
+  for (const backend of ['laravel', 'laravel-go', 'laravel-rust'] as const) {
+    it(`alters the pivot table for an added, dropped and renamed column and timestamps turned off (${backend})`, async () => {
+      const { root } = await generateAll(backend);
+      const plan = planPivotChanges(readSnapshot(root, 'Board')!, changed(), root);
+      expect(plan.warnings).toEqual([]);
+      expect(plan.changes.map((c) => c.spec.table)).toEqual(['board_label']);
+      const diff = plan.changes[0]!.diff;
+      expect(diff.added.map((a) => a.name)).toEqual(['colour']);
+      expect(diff.removed.map((a) => a.name)).toEqual(['pinned_on', 'created_at', 'updated_at']);
+      expect(diff.renamed.map((r) => `${r.from}->${r.to}`)).toEqual(['note->remark']);
+      const actions = await planPivotMigrations(plan.changes, { out: root, backend, now: () => new Date(2026, 0, 3, 3, 4, 5) });
+      const written = actions.filter((a) => a.kind === 'WRITE').map((a) => a.contents!).join('\n');
+      if (backend === 'laravel') {
+        expect(written).toContain("Schema::table('board_label', function (Blueprint $table) {\n            $table->renameColumn('note', 'remark');");
+        expect(written).toContain("$table->string('colour')->nullable();");
+        expect(written).toContain("$table->dropColumn('created_at');");
+        expect(written).toContain("$table->timestamp('created_at')->nullable();");
+      } else if (backend === 'laravel-go') {
+        expect(written).toContain('table.RenameColumn("note", "remark")');
+        expect(written).toContain('table.String("colour").Nullable()');
+        expect(written).toContain('table.DropColumn("updated_at")');
+        expect(actions.some((a) => a.kind === 'PATCH' && a.path.endsWith('migrations.go'))).toBe(true);
+      } else {
+        expect(written).toContain('table.rename_column("note", "remark");');
+        expect(written).toContain('table.string("colour").nullable();');
+        expect(written).toContain('table.drop_column("pinned_on");');
+      }
+      expect(written).toContain('Board');
+      expect(written).not.toContain('BoardLabelsPivot');
+    });
+  }
+
+  it('adds the timestamps of a pivot that turns them on, and leaves an unchanged pivot alone', async () => {
+    const { root } = await generateAll('laravel');
+    const author = load('Author');
+    expect(planPivotChanges(readSnapshot(root, 'Author')!, author, root).changes).toEqual([]);
+    (author.relationships!.follows!.pivot as UdoPivot).timestamps = true;
+    const plan = planPivotChanges(readSnapshot(root, 'Author')!, author, root);
+    expect(plan.changes[0]!.diff.added.map((a) => `${a.name} ${a.field.type}`)).toEqual(['created_at timestamp', 'updated_at timestamp']);
+  });
+
+  it('reports a renamed pivot table or key instead of migrating it, and skips a pivot not yet created', async () => {
+    const { root } = await generateAll('laravel');
+    const author = load('Author');
+    (author.relationships!.follows!.pivot as UdoPivot).relatedPivotKey = 'author_followed_id';
+    const plan = planPivotChanges(readSnapshot(root, 'Author')!, author, root);
+    expect(plan.changes).toEqual([]);
+    expect(plan.warnings[0]).toMatch(/Author\.follows: the pivot's table or keys changed .*write that migration by hand/);
+    // Before the pivot's create migration exists there is nothing to alter.
+    const fresh = skeleton('laravel');
+    await planAndGenerate(load('Board'), { out: fresh, backend: 'laravel', now: NOW, reactPage: false });
+    expect(planPivotChanges(readSnapshot(fresh, 'Board')!, changed(), fresh).changes).toEqual([]);
   });
 });

@@ -985,6 +985,7 @@ export function renderHandlers(r: GoResource): string {
     // A belongsToMany's rows of an owned related model are the user's own (udogen.OwnRows),
     // whichever side writes the pivot (docs/WIRE.md 5.4).
     const ownable = new Set(eager.filter((rel) => rel.pivot).map((rel) => rel.key));
+    // Read only for an owned related model (udogen.OwnRowsOf).
     const userNeeded = ownable.size > 0;
     if (tenantNeeded || userNeeded) imports.add(`${r.module}/udogen/hooks`);
     L.push("// udoWith eager-loads the UDO's eagerLoad relations for index and show. A");
@@ -994,7 +995,7 @@ export function renderHandlers(r: GoResource): string {
     L.push("// and a belongsToMany of an owned related model loads the user's rows only.");
     L.push(`func udoWith(r *web.Request, query *model.Builder[${M}]) *model.Builder[${M}] {`);
     if (tenantNeeded) L.push('\ttenant, hasTenant := hooks.CurrentTenant(r)');
-    if (userNeeded) L.push(userLine);
+    if (userNeeded) L.push('\tuser := func() (int64, bool) { return hooks.CurrentUser(r) }');
     if (!tenantNeeded && !userNeeded) L.push('\t_ = r');
     L.push('');
     L.push('\treturn query.');
@@ -1007,7 +1008,7 @@ export function renderHandlers(r: GoResource): string {
       }
       const B = `*model.Builder[models.${rel.model}]`;
       L.push(`\t\tWithQuery(${goString(rel.loadName)}, func(q ${B}) ${B} {`);
-      if (own) L.push(`\t\t\tq = udogen.OwnRows(q, ${goString(rel.table)}, user, signedIn)`);
+      if (own) L.push(`\t\t\tq = udogen.OwnRowsOf(q, ${goString(rel.table)}, user)`);
       if (rel.filterDeleted) L.push(`\t\t\tq = q.WhereNull(${goString(`${rel.table}.deleted_at`)})`);
       if (rel.tenantColumn !== null) {
         L.push('\t\t\tif !hasTenant {');

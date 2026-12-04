@@ -1230,6 +1230,19 @@ func OwnRows[M any](q *model.Builder[M], table string, user int64, signedIn bool
 	return q.WhereEq(table+"."+owner, user)
 }
 
+// OwnRowsOf is OwnRows for an eager load: it asks user for the current user
+// only when M's resource is owned, so the eager load of a model that is not
+// owned never reads one, and a project without authentication still loads it
+// (CurrentUser panics where no guard runs).
+func OwnRowsOf[M any](q *model.Builder[M], table string, user func() (int64, bool)) *model.Builder[M] {
+	if ownerOf[M]() == "" {
+		return q
+	}
+	id, signedIn := user()
+
+	return OwnRows(q, table, id, signedIn)
+}
+
 // LockForRelations locks the row of table whose id is id until the
 // transaction ctx belongs to ends, so two relation writes of one row run one
 // after the other: two attaches of the same new id never both insert it

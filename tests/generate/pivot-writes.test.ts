@@ -687,7 +687,7 @@ describe('relation writes: laravel-go', () => {
     );
     // The answer and the eager loads read an owned related model's rows through OwnRows.
     expect(handlers).toContain('\t\tq = udogen.OwnRows(q, "notes", user, signedIn)\n\n\t\treturn q.OrderBy("notes.id")');
-    expect(handlers).toContain('\t\tWithQuery("notes", func(q *model.Builder[models.Note]) *model.Builder[models.Note] {\n\t\t\tq = udogen.OwnRows(q, "notes", user, signedIn)');
+    expect(handlers).toContain('\t\tWithQuery("notes", func(q *model.Builder[models.Note]) *model.Builder[models.Note] {\n\t\t\tq = udogen.OwnRowsOf(q, "notes", user)');
     expect(readFileSync(join(root, 'routes/api.go'), 'utf8')).toContain('\tboards.Routes(route)\n');
   });
 
@@ -721,7 +721,7 @@ describe('relation writes: laravel-go', () => {
     const { root } = await generateAll('laravel-go');
     const shelves = readFileSync(join(root, 'handlers/shelves/shelves_udo.go'), 'utf8');
     expect(shelves).toContain(
-      '\tuser, signedIn := hooks.CurrentUser(r)\n\n\treturn query.\n\t\tWithQuery("notes", func(q *model.Builder[models.Note]) *model.Builder[models.Note] {\n\t\t\tq = udogen.OwnRows(q, "notes", user, signedIn)',
+      '\tuser := func() (int64, bool) { return hooks.CurrentUser(r) }\n\n\treturn query.\n\t\tWithQuery("notes", func(q *model.Builder[models.Note]) *model.Builder[models.Note] {\n\t\t\tq = udogen.OwnRowsOf(q, "notes", user)',
     );
     // Note is outside tenancy; Shelf is tenant-scoped, so its ids are read in the tenant.
     const notes = readFileSync(join(root, 'handlers/notes/forms_udo.go'), 'utf8');

@@ -110,7 +110,11 @@ function buildApp(): void {
   );
 
   const routeKeyed = ['Matter', 'Invoice'].map((n) => join(wireDir, 'route-key', `${n}.udo.json`));
-  const reads = ['Supplier', 'Berth'].map((n) => join(wireDir, 'reads', `${n}.udo.json`));
+  const reads = [
+    ...['Supplier', 'Berth'].map((n) => join(wireDir, 'reads', `${n}.udo.json`)),
+    // An exclusive group, so its factory builds.
+    join(repo, 'tests/fixtures/reads-knobs/Booking.udo.json'),
+  ];
   for (const udoFile of [join(wireDir, 'Project.udo.json'), ...routeKeyed, ...reads, ...corpus()]) {
     udo('gen', udoFile, '--backend', 'laravel-go', '-o', app, '--no-react-page');
   }

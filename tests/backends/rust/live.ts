@@ -40,6 +40,7 @@ export const UDOS = [
   'tests/fixtures/wire/route-key/Invoice.udo.json',
   'tests/fixtures/wire/reads/Supplier.udo.json',
   'tests/fixtures/wire/reads/Berth.udo.json',
+  'tests/fixtures/reads-knobs/Booking.udo.json',
   'tests/backends/rust/fixtures/Post.udo.json',
   'tests/backends/rust/fixtures/Product.udo.json',
   'tests/fixtures/corpus/Company.udo.json',

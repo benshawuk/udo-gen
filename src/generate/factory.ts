@@ -2,12 +2,15 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Eta } from 'eta';
 import type { UdoDocument, UdoField } from '../types.js';
-import { issuedReferenceColumn } from '../utils/doc.js';
+import { exclusiveRole, issuedReferenceColumn } from '../utils/doc.js';
 import { deriveBelongsTo } from '../utils/naming.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const templateDir = resolve(here, '..', '..', 'templates');
 const eta = new Eta({ views: templateDir, autoEscape: false, autoTrim: false });
+
+/** Column types a nullable value of which a factory leaves null. */
+const TEMPORAL_TYPES = new Set(['date', 'dateTime', 'timestamp', 'time']);
 
 function fakeForField(name: string, field: UdoField): string {
   if (field.default !== undefined) {
@@ -17,7 +20,9 @@ function fakeForField(name: string, field: UdoField): string {
     return `'${field.default.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
   }
 
-  if (field.nullable && (field.type === 'dateTime' || field.type === 'timestamp')) return 'null';
+  // A nullable moment or day is usually "not yet" (completed_at, starts_on):
+  // left empty, so a factory row is never cheerfully half-finished.
+  if (field.nullable && TEMPORAL_TYPES.has(field.type)) return 'null';
 
   // Enum: random element from list
   if (Array.isArray(field.values) && field.values.length > 0) {
@@ -143,10 +148,14 @@ export function buildFactoryContext(doc: UdoDocument): FactoryContext {
   const issued = issuedReferenceColumn(doc);
   const rows: FactoryRow[] = Object.entries(doc.fields)
     .filter(([name]) => name !== issued)
-    .map(([name, field]) => ({
-      name,
-      expression: fakeForField(name, field),
-    }));
+    .map(([name, field]) => {
+      // Of an exclusive group, the first column holds the row's one value and
+      // the others stay empty, so a factory row is always a valid one.
+      const role = exclusiveRole(doc, name);
+      const expression =
+        role === 'empty' ? 'null' : fakeForField(name, role === 'fill' ? { ...field, nullable: false } : field);
+      return { name, expression };
+    });
   return { resource: doc.resource, rows };
 }
 

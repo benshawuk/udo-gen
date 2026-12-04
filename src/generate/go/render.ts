@@ -5,7 +5,8 @@ import { Eta } from 'eta';
 import type { UdoField } from '../../types.js';
 import { alignFields, alignKeyValues, goString, importBlock } from './names.js';
 import { localName, SOFT_DELETE_SCOPE, type GoField, type GoResource } from './resource.js';
-import { goLiteral, hasDefault, isNumeric, STRING_TYPES } from './types.js';
+import { goLiteral, hasDefault, isNumeric, modelPointer, STRING_TYPES } from './types.js';
+import { exclusiveRole } from '../../utils/doc.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const templateDir = resolve(here, '..', '..', '..', 'templates', 'go');
@@ -1314,7 +1315,10 @@ export function renderFactory(r: GoResource, factories: Set<string>): string {
   const unset: string[] = [];
   const body: string[] = [];
   for (const f of r.fields) {
-    if (f.field.nullable || hasDefault(f.field)) continue;
+    // The first column of an exclusive group holds the row's one value, so it
+    // is filled even though it is nullable; the others stay empty (nil).
+    const fill = exclusiveRole(r.doc, f.name) === 'fill' && !hasDefault(f.field);
+    if (!fill && (f.field.nullable || hasDefault(f.field))) continue;
     if (f.field.type === 'foreignId') {
       const rel = r.relations.find((x) => x.foreignKey === f.name);
       if (rel && rel.model !== r.resource && factories.has(rel.model)) parents.push(`.For(${goString(rel.loadName)}, ${rel.model})`);
@@ -1328,6 +1332,10 @@ export function renderFactory(r: GoResource, factories: Set<string>): string {
     } else if (f.cast === 'encrypted') {
       imports.add('go.laravel.com/crypt');
       value = `crypt.NewEncrypted(${value})`;
+    }
+    if (fill && modelPointer(f.field)) {
+      imports.add(`${r.module}/udogen`);
+      value = `udogen.Ptr(${value})`;
     }
     body.push(`\tm.${f.go} = ${value}`);
   }

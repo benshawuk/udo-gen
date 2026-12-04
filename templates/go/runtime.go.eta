@@ -643,6 +643,10 @@ func PaginateSearch(r *web.Request, items [][]byte, total int64, page, perPage i
 		Bytes()
 }
 
+// Ptr returns a pointer to a copy of value, for a factory filling a nullable
+// column.
+func Ptr[T any](value T) *T { return &value }
+
 // rawURLEncode is PHP's rawurlencode (RFC 3986), which Laravel's page links
 // encode their query with: every byte but A-Z a-z 0-9 - _ . ~ as %XX.
 func rawURLEncode(text string) string {

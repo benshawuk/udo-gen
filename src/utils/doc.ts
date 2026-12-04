@@ -263,3 +263,18 @@ export function modelRelations(doc: UdoDocument): ModelRelation[] {
 export function inResourceForm(field: { hidden?: boolean; inResource?: boolean }): boolean {
   return field.hidden !== true && field.inResource !== false;
 }
+
+/**
+ * A column's part in its `exclusive` group, for the factories: `fill` for the
+ * first column of a group (generated even when nullable, so the row holds
+ * one value), `empty` for the others (always null), and null outside any
+ * group (docs/specs/07-factory-and-exclusive-columns.md).
+ */
+export function exclusiveRole(doc: UdoDocument, column: string): 'fill' | 'empty' | null {
+  for (const group of doc.exclusive ?? []) {
+    const at = group.columns.indexOf(column);
+    if (at === 0) return 'fill';
+    if (at > 0) return 'empty';
+  }
+  return null;
+}

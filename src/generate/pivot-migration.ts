@@ -141,6 +141,8 @@ interface Candidate {
   own: boolean;
   /** Set when both sides declare columns or timestamps and they differ. */
   differs?: string;
+  /** Set when the two sides name the pivot's keys other than as each other's mirror image. */
+  keys?: string;
 }
 
 function describeColumns(spec: PivotSpec): Map<string, string> {
@@ -178,6 +180,15 @@ function candidates(ctx: ArtifactContext, docs: UdoDocument[]): Candidate[] {
       // opts it out and a `migration: true` on either confirms it; the side
       // that declares columns decides what it holds, whichever is generated
       // first, and two sides that both declare columns must agree.
+      // Each side names its own key first: the other side must name the same two, swapped.
+      if (spec.owner !== seen.spec.owner && (spec.ownKey !== seen.spec.relatedKey || spec.relatedKey !== seen.spec.ownKey)) {
+        seen.keys ??=
+          `${seen.spec.owner}.${seen.spec.relation} names its keys ${seen.spec.ownKey}, ${seen.spec.relatedKey} and ` +
+          `${spec.owner}.${spec.relation} names them ${spec.ownKey}, ${spec.relatedKey}, but each side names its own key first, ` +
+          `so the two must be the same pair swapped (to match ${seen.spec.owner}.${seen.spec.relation}, ${spec.owner}.${spec.relation} ` +
+          `would say "foreignPivotKey": "${seen.spec.relatedKey}", "relatedPivotKey": "${seen.spec.ownKey}"); ` +
+          `as they are, one side's relation loads columns ${spec.table} does not have.`;
+      }
       const migration = seen.spec.migration && spec.migration;
       const migrationDeclared = seen.spec.migrationDeclared || spec.migrationDeclared;
       if (seen.spec.extended && spec.extended) seen.differs ??= difference(seen.spec, spec) ?? undefined;
@@ -245,14 +256,20 @@ export async function planPivotMigrations(
     return text;
   };
 
-  for (const { spec: declared, own, differs } of candidates(ctx, docs)) {
+  for (const { spec: declared, own, differs, keys } of candidates(ctx, docs)) {
     const spec: PivotSpec = { ...declared, relatedTable: tables.get(declared.model) ?? declared.relatedTable };
     const files = migrationFiles(dirs, format.ext, helpers);
     const named = (table: string) => files.find((f) => f.name.endsWith(`_create_${table}_table${format.ext}`)) ?? null;
     const creator = (table: string) => named(table) ?? files.find((f) => createsTable(source(f), table)) ?? null;
-    const both = differs
-      ? `${spec.table}: both sides of the relation declare pivot columns, and ${differs}. Declare the columns on one side and a bare pivot on the other; the migration holds one side's.`
-      : undefined;
+    const both =
+      [
+        differs
+          ? `${spec.table}: both sides of the relation declare pivot columns, and ${differs}. Declare the columns on one side and a bare pivot on the other; the migration holds one side's.`
+          : '',
+        keys ? `${spec.table}: ${keys}` : '',
+      ]
+        .filter(Boolean)
+        .join(' ') || undefined;
     const skip = (kind: PlannedAction['kind'], path: string, reason: string, warning?: string) => {
       const said = [warning, both].filter(Boolean).join(' ');
       if (own) actions.push({ artifact: format.artifact, kind, path, reason, ...(said ? { warning: said } : {}) });

@@ -281,7 +281,13 @@ not diff pivots yet.
     term, ignoring case, inside the usual tenant, ownership and soft-delete
     scopes, sorted and paged as ever, with the term carried into the page
     links (WIRE section 10.1). The TS module exports `searchColumns` and a
-    `ListParams` type, which the URPC client's list calls take.
+    `ListParams` type, which the URPC client's list calls take. Validation
+    refuses a column that is not a text field, is named twice, or is one the
+    API never sends (`hidden`, `inResource: false`, cast `hashed` or
+    `encrypted*`): a substring search lets a reader recover such a value one
+    character at a time. Columns are quoted, so `key` or `group` are fine.
+    Search also works on SQLite, the default database of a Laravel app's own
+    tests, though only ASCII letters fold case there.
   - `ownedBy` - a FK column tied to `auth()->id()`: index is scoped to the
     owner, store forces the column, show/update/destroy 404 for non-owners, and
     the column is excluded from the FormRequest and the TS write payloads.

@@ -425,29 +425,31 @@ pub fn page_number(request: &Request) -> u64 {
 }
 
 fn decode_component(text: &str) -> String {
+    String::from_utf8_lossy(&decode_bytes(text)).into_owned()
+}
+
+/// A query string component decoded as PHP's `urldecode` does: a `+` is a space, `%` and two hex
+/// digits are that byte, and any other `%` stands for itself.
+fn decode_bytes(text: &str) -> Vec<u8> {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut index = 0;
     while index < bytes.len() {
         match bytes[index] {
             b'+' => out.push(b' '),
-            b'%' if index + 2 < bytes.len() => {
-                match std::str::from_utf8(&bytes[index + 1..index + 3])
-                    .ok()
-                    .and_then(|hex| u8::from_str_radix(hex, 16).ok())
-                {
-                    Some(byte) => {
-                        out.push(byte);
-                        index += 2;
-                    }
-                    None => out.push(b'%'),
-                }
+            b'%' if index + 2 < bytes.len()
+                && bytes[index + 1].is_ascii_hexdigit()
+                && bytes[index + 2].is_ascii_hexdigit() =>
+            {
+                let hex = std::str::from_utf8(&bytes[index + 1..index + 3]).unwrap_or("00");
+                out.push(u8::from_str_radix(hex, 16).unwrap_or(0));
+                index += 2;
             }
             byte => out.push(byte),
         }
         index += 1;
     }
-    String::from_utf8_lossy(&out).into_owned()
+    out
 }
 
 fn php_int(text: &str) -> Option<i64> {
@@ -462,26 +464,76 @@ fn php_int(text: &str) -> Option<i64> {
     text.parse().ok()
 }
 
-/// `?q=` as Laravel leaves it after `TrimStrings` and `ConvertEmptyStringsToNull`: the last `q`
-/// of the query, trimmed; `None` when there is none or it is blank, which searches nothing
-/// (docs/WIRE.md section 10.1).
+/// `?q=` as Laravel leaves it after `TrimStrings` and `ConvertEmptyStringsToNull` (docs/WIRE.md
+/// section 10.1); `None` when there is no term, which searches nothing.
 pub fn search_term(request: &Request) -> Option<String> {
-    let query = request.uri().query().unwrap_or("");
-    query
-        .split('&')
-        .filter_map(|pair| pair.split_once('=').or(Some((pair, ""))))
-        .filter(|(key, _)| decode_component(key) == "q")
-        .map(|(_, value)| decode_component(value))
-        .next_back()
-        .map(|term| term.trim().to_owned())
-        .filter(|term| !term.is_empty())
+    query_term(request.uri().query().unwrap_or(""))
 }
 
-/// The condition a search column (`lower(column)`, as raw SQL) matches `term` by: the term found
-/// anywhere, its `\`, `%` and `_` matching only themselves, both sides lower-cased by the
-/// database and compared byte for byte on MySQL and MariaDB, whose default collations would also
-/// ignore accents, which PostgreSQL does not.
-pub fn search_match(column: laravel::db::Raw, term: &str) -> laravel::db::Condition {
+/// The search term of a raw query string, read as PHP reads it: each component decoded as
+/// `urldecode` does, a key's leading spaces dropped, the last `q` or `q[...]` key deciding (an
+/// array is no term), then trimmed as `Str::trim` trims. `None` when there is none, it is an
+/// array, it is not valid UTF-8, or it is blank once trimmed.
+fn query_term(query: &str) -> Option<String> {
+    let mut term = None;
+    for pair in query.split('&') {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        let key = decode_component(key);
+        let key = key.trim_start_matches(' ');
+        if key == "q" {
+            term = Some(decode_bytes(value));
+        } else if key.strip_prefix("q[").is_some_and(|rest| rest.contains(']')) {
+            term = None;
+        }
+    }
+    let term = String::from_utf8(term?).ok()?;
+    let term = term.trim_matches(trimmed);
+    (!term.is_empty()).then(|| term.to_owned())
+}
+
+/// What Laravel's `Str::trim` strips from both ends of input: whitespace and the invisible
+/// characters of `Str::INVISIBLE_CHARACTERS` (zero-width spaces, joiners, marks, fillers).
+fn trimmed(character: char) -> bool {
+    matches!(
+        u32::from(character),
+        0x00 | 0x09..=0x0d
+            | 0x20
+            | 0x85
+            | 0xa0
+            | 0xad
+            | 0x34f
+            | 0x61c
+            | 0x115f
+            | 0x1160
+            | 0x1680
+            | 0x17b4
+            | 0x17b5
+            | 0x180e
+            | 0x2000..=0x200f
+            | 0x2028
+            | 0x2029
+            | 0x202f
+            | 0x205f
+            | 0x2060..=0x2065
+            | 0x206a..=0x206f
+            | 0x2800
+            | 0x3000
+            | 0x3164
+            | 0xfeff
+            | 0xffa0
+            | 0x1d159
+            | 0x1d173..=0x1d17a
+            | 0xe0020
+    )
+}
+
+/// The condition a row matches the search by: one of `columns` contains `term`, its `\`, `%`
+/// and `_` matching only themselves. Each column is quoted for the connection's database, and
+/// both sides are lower-cased by the database and compared byte for byte on MySQL and MariaDB,
+/// whose default collations would also ignore accents, which PostgreSQL does not. SQLite takes
+/// the term as a case-blind `like` with a backslash escape.
+pub fn search(columns: &[&str], term: &str) -> laravel::Result<laravel::db::Condition> {
+    let driver = laravel::db::default_connection()?.driver();
     let mut pattern = String::with_capacity(term.len() + 2);
     pattern.push('%');
     for character in term.chars() {
@@ -491,7 +543,17 @@ pub fn search_match(column: laravel::db::Raw, term: &str) -> laravel::db::Condit
         pattern.push(character);
     }
     pattern.push('%');
-    laravel::db::expr(column).like_case_sensitive(laravel::db::raw!("lower({pattern})"))
+    Ok(laravel::db::any(columns.iter().map(|column| {
+        let quoted = laravel::db::identifier::quote(driver, column);
+        let lowered = laravel::db::expr(laravel::db::raw!(laravel::db::sqlx::AssertSqlSafe(format!(
+            "lower({quoted})"
+        ))));
+        if matches!(driver, laravel::db::Driver::Sqlite) {
+            lowered.contains(term)
+        } else {
+            lowered.like_case_sensitive(laravel::db::raw!("lower({pattern})"))
+        }
+    })))
 }
 
 /// PHP's `rawurlencode` (RFC 3986), which Laravel's page links encode their query with: every
@@ -805,7 +867,7 @@ impl ValidationRule for JsonArray {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_KEY, OwnerKey, ToWire, decimal_text, page_offset, php_int, window, with_pivot};
+    use super::{MAX_KEY, OwnerKey, ToWire, decimal_text, page_offset, php_int, query_term, window, with_pivot};
     use serde_json::{Value, json};
 
     fn labels(current: u64, last: u64) -> String {
@@ -833,6 +895,23 @@ mod tests {
         assert_eq!(php_int("02"), None);
         assert_eq!(php_int("abc"), None);
         assert_eq!(php_int("-1"), Some(-1));
+    }
+
+    #[test]
+    fn search_terms_are_read_as_laravel_leaves_them() {
+        assert_eq!(query_term("q=+quay+traders+").as_deref(), Some("quay traders"));
+        assert_eq!(query_term("q=100%").as_deref(), Some("100%"));
+        assert_eq!(query_term("q=%zz%4").as_deref(), Some("%zz%4"));
+        assert_eq!(query_term("q=a&q=b").as_deref(), Some("b"));
+        assert_eq!(query_term("q=a&q[]=b"), None);
+        assert_eq!(query_term("q[]=b&q=a").as_deref(), Some("a"));
+        assert_eq!(query_term("q[=b").as_deref(), None);
+        assert_eq!(query_term("%20q=a").as_deref(), Some("a"));
+        assert_eq!(query_term("q=%E2%80%8Bquay%E2%80%8B").as_deref(), Some("quay"));
+        assert_eq!(query_term("q=%E2%80%8B"), None);
+        assert_eq!(query_term("q=%FF"), None);
+        assert_eq!(query_term("q=%20%20"), None);
+        assert_eq!(query_term("page=2"), None);
     }
 
     #[test]

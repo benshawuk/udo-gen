@@ -29,6 +29,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"go.laravel.com/auth"
 	"go.laravel.com/crypt"
@@ -664,17 +665,76 @@ func rawURLEncode(text string) string {
 }
 
 // SearchTerm reads ?q= as Laravel leaves it after TrimStrings and
-// ConvertEmptyStringsToNull: the last q of the query, trimmed. It reports
-// false when there is none or it is blank, which searches nothing
-// (WIRE section 10.1).
+// ConvertEmptyStringsToNull (WIRE section 10.1). It reports false when there
+// is no term, which searches nothing.
 func SearchTerm(r *web.Request) (string, bool) {
-	values := r.URL.Query()["q"]
-	if len(values) == 0 {
+	return queryTerm(r.URL.RawQuery)
+}
+
+// queryTerm is the search term of a raw query string, read as PHP reads it:
+// each component decoded as urldecode does, a key's leading spaces dropped,
+// the last q or q[...] key deciding (an array is no term), then trimmed as
+// Str::trim trims. It reports false when there is none, it is an array, it is
+// not valid UTF-8, or it is blank once trimmed.
+func queryTerm(query string) (string, bool) {
+	term, found := "", false
+	for _, pair := range strings.Split(query, "&") {
+		key, value, _ := strings.Cut(pair, "=")
+		key = strings.TrimLeft(phpDecode(key), " ")
+		switch {
+		case key == "q":
+			term, found = phpDecode(value), true
+		case strings.HasPrefix(key, "q[") && strings.Contains(key[2:], "]"):
+			term, found = "", false
+		}
+	}
+	if !found || !utf8.ValidString(term) {
 		return "", false
 	}
-	term := strings.TrimSpace(values[len(values)-1])
+	term = strings.TrimFunc(term, trimmed)
 
 	return term, term != ""
+}
+
+// phpDecode decodes a query string component as PHP's urldecode does: a + is
+// a space, % and two hex digits are that byte, and any other % stands for
+// itself.
+func phpDecode(text string) string {
+	var out strings.Builder
+	for i := 0; i < len(text); i++ {
+		switch c := text[i]; {
+		case c == '+':
+			out.WriteByte(' ')
+		case c == '%' && i+2 < len(text) && isHex(text[i+1]) && isHex(text[i+2]):
+			b, _ := strconv.ParseUint(text[i+1:i+3], 16, 8)
+			out.WriteByte(byte(b))
+			i += 2
+		default:
+			out.WriteByte(c)
+		}
+	}
+
+	return out.String()
+}
+
+func isHex(c byte) bool {
+	return '0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F'
+}
+
+// trimmed is what Laravel's Str::trim strips from both ends of input:
+// whitespace and the invisible characters of Str::INVISIBLE_CHARACTERS
+// (zero-width spaces, joiners, marks, fillers).
+func trimmed(c rune) bool {
+	switch {
+	case c == 0x00, 0x09 <= c && c <= 0x0d, c == 0x20, c == 0x85, c == 0xa0, c == 0xad, c == 0x34f,
+		c == 0x61c, c == 0x115f, c == 0x1160, c == 0x1680, c == 0x17b4, c == 0x17b5, c == 0x180e,
+		0x2000 <= c && c <= 0x200f, c == 0x2028, c == 0x2029, c == 0x202f, c == 0x205f,
+		0x2060 <= c && c <= 0x2065, 0x206a <= c && c <= 0x206f, c == 0x2800, c == 0x3000, c == 0x3164,
+		c == 0xfeff, c == 0xffa0, c == 0x1d159, 0x1d173 <= c && c <= 0x1d17a, c == 0xe0020:
+		return true
+	}
+
+	return false
 }
 
 // SearchPattern is the LIKE pattern that finds term anywhere in a column, its
@@ -683,14 +743,18 @@ func SearchPattern(term string) string {
 	return "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(term) + "%"
 }
 
-// SearchMatch is the condition a search column matches SearchPattern by: both
-// sides lower-cased by the database, and compared byte for byte on MySQL and
-// MariaDB, whose default collations would also ignore accents, which
-// PostgreSQL does not.
+// SearchMatch is the condition a search column matches SearchPattern by: the
+// column quoted for the database, both sides lower-cased by it, and compared
+// byte for byte on MySQL and MariaDB, whose default collations would also
+// ignore accents, which PostgreSQL does not. SQLite has no escape character
+// unless told.
 func SearchMatch(d db.Dialect, column string) string {
 	match := "lower(" + d.Quote(column) + ") like lower(?)"
-	if d == db.MySQL || d == db.MariaDB {
+	switch d {
+	case db.MySQL, db.MariaDB:
 		match += " collate utf8mb4_bin"
+	case db.SQLite:
+		match += ` escape '\'`
 	}
 
 	return match

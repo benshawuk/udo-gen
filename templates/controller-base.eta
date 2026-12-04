@@ -34,15 +34,23 @@ abstract class <%= it.resource %>ControllerBase extends Controller
 <% } %><% if (it.eagerLoad.length > 0) { %>        $query->with([<%= it.eagerLoad.map(function (r) { return "'" + r + "'"; }).join(', ') %>]);
 <% } %><% if (it.defaultSortColumn) { %>        $query->orderBy('<%= it.defaultSortColumn %>', '<%= it.defaultSortDirection %>');
 <% } %><% if ((it.search || []).length > 0) { %>        $search = request()->query('q');
-        $searching = is_string($search) && $search !== '';
+        // A term as Laravel's input normalisation leaves it: text, not blank,
+        // and valid UTF-8; anything else searches nothing (docs/WIRE.md 10.1).
+        $searching = is_string($search) && $search !== '' && mb_check_encoding($search, 'UTF-8');
         if ($searching) {
             // Any search column contains the term, case folded by the
-            // database on both sides; the binary collation keeps MySQL and
-            // MariaDB from also ignoring accents, as PostgreSQL does not.
-            $like = '%' . addcslashes($search, '\\%_') . '%';
-            $collate = in_array($query->getConnection()->getDriverName(), ['mysql', 'mariadb'], true) ? ' collate utf8mb4_bin' : '';
-            $query->where(function ($where) use ($like, $collate): void {
-<% it.search.forEach(function (column, i) { %>                $where-><%= i === 0 ? 'whereRaw' : 'orWhereRaw' %>('lower(<%= column %>) like lower(?)' . $collate, [$like]);
+            // database on both sides. The binary collation keeps MySQL and
+            // MariaDB from also ignoring accents, as PostgreSQL does not, and
+            // SQLite has no escape character unless told.
+            $like = '%'.addcslashes($search, '\\%_').'%';
+            $match = 'lower(%s) like lower(?)'.match ($query->getConnection()->getDriverName()) {
+                'mysql', 'mariadb' => ' collate utf8mb4_bin',
+                'sqlite' => " escape '\\'",
+                default => '',
+            };
+            $grammar = $query->getQuery()->getGrammar();
+            $query->where(function ($where) use ($like, $match, $grammar): void {
+<% it.search.forEach(function (column, i) { %>                $where-><%= i === 0 ? 'whereRaw' : 'orWhereRaw' %>(sprintf($match, $grammar->wrap('<%= column %>')), [$like]);
 <% }) %>            });
         }
 <% } %>
@@ -75,6 +83,7 @@ abstract class <%= it.resource %>ControllerBase extends Controller
 <% if (it.ownedBy) { %>        $this->authorizeOwnership($<%= it.modelVar %>);
 
 <% } %><% if (it.eagerLoad.length > 0) { %>        $<%= it.modelVar %>->load([<%= it.eagerLoad.map(function (r) { return "'" + r + "'"; }).join(', ') %>]);
+
 <% } %>        return new <%= it.resource %>Resource($<%= it.modelVar %>);
     }
 <% if (it.emitWrites !== false) { %>

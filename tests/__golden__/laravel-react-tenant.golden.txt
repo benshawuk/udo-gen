@@ -554,16 +554,24 @@ abstract class ArticleControllerBase extends Controller
         $query->with(['author', 'tags']);
         $query->orderBy('published_at', 'desc');
         $search = request()->query('q');
-        $searching = is_string($search) && $search !== '';
+        // A term as Laravel's input normalisation leaves it: text, not blank,
+        // and valid UTF-8; anything else searches nothing (docs/WIRE.md 10.1).
+        $searching = is_string($search) && $search !== '' && mb_check_encoding($search, 'UTF-8');
         if ($searching) {
             // Any search column contains the term, case folded by the
-            // database on both sides; the binary collation keeps MySQL and
-            // MariaDB from also ignoring accents, as PostgreSQL does not.
-            $like = '%' . addcslashes($search, '\\%_') . '%';
-            $collate = in_array($query->getConnection()->getDriverName(), ['mysql', 'mariadb'], true) ? ' collate utf8mb4_bin' : '';
-            $query->where(function ($where) use ($like, $collate): void {
-                $where->whereRaw('lower(title) like lower(?)' . $collate, [$like]);
-                $where->orWhereRaw('lower(body) like lower(?)' . $collate, [$like]);
+            // database on both sides. The binary collation keeps MySQL and
+            // MariaDB from also ignoring accents, as PostgreSQL does not, and
+            // SQLite has no escape character unless told.
+            $like = '%'.addcslashes($search, '\\%_').'%';
+            $match = 'lower(%s) like lower(?)'.match ($query->getConnection()->getDriverName()) {
+                'mysql', 'mariadb' => ' collate utf8mb4_bin',
+                'sqlite' => " escape '\\'",
+                default => '',
+            };
+            $grammar = $query->getQuery()->getGrammar();
+            $query->where(function ($where) use ($like, $match, $grammar): void {
+                $where->whereRaw(sprintf($match, $grammar->wrap('title')), [$like]);
+                $where->orWhereRaw(sprintf($match, $grammar->wrap('body')), [$like]);
             });
         }
 
@@ -588,6 +596,7 @@ abstract class ArticleControllerBase extends Controller
     public function show(Article $article): ArticleResource
     {
         $article->load(['author', 'tags']);
+
         return new ArticleResource($article);
     }
 
@@ -931,15 +940,23 @@ abstract class OrderControllerBase extends Controller
         $query->with(['customer']);
         $query->orderBy('created_at', 'desc');
         $search = request()->query('q');
-        $searching = is_string($search) && $search !== '';
+        // A term as Laravel's input normalisation leaves it: text, not blank,
+        // and valid UTF-8; anything else searches nothing (docs/WIRE.md 10.1).
+        $searching = is_string($search) && $search !== '' && mb_check_encoding($search, 'UTF-8');
         if ($searching) {
             // Any search column contains the term, case folded by the
-            // database on both sides; the binary collation keeps MySQL and
-            // MariaDB from also ignoring accents, as PostgreSQL does not.
-            $like = '%' . addcslashes($search, '\\%_') . '%';
-            $collate = in_array($query->getConnection()->getDriverName(), ['mysql', 'mariadb'], true) ? ' collate utf8mb4_bin' : '';
-            $query->where(function ($where) use ($like, $collate): void {
-                $where->whereRaw('lower(reference) like lower(?)' . $collate, [$like]);
+            // database on both sides. The binary collation keeps MySQL and
+            // MariaDB from also ignoring accents, as PostgreSQL does not, and
+            // SQLite has no escape character unless told.
+            $like = '%'.addcslashes($search, '\\%_').'%';
+            $match = 'lower(%s) like lower(?)'.match ($query->getConnection()->getDriverName()) {
+                'mysql', 'mariadb' => ' collate utf8mb4_bin',
+                'sqlite' => " escape '\\'",
+                default => '',
+            };
+            $grammar = $query->getQuery()->getGrammar();
+            $query->where(function ($where) use ($like, $match, $grammar): void {
+                $where->whereRaw(sprintf($match, $grammar->wrap('reference')), [$like]);
             });
         }
 
@@ -964,6 +981,7 @@ abstract class OrderControllerBase extends Controller
     public function show(Order $order): OrderResource
     {
         $order->load(['customer']);
+
         return new OrderResource($order);
     }
 
@@ -1093,6 +1111,7 @@ abstract class ProductControllerBase extends Controller
     public function show(Product $product): ProductResource
     {
         $product->load(['category']);
+
         return new ProductResource($product);
     }
 
@@ -1228,6 +1247,7 @@ abstract class ProjectControllerBase extends Controller
         $this->authorizeOwnership($project);
 
         $project->load(['client']);
+
         return new ProjectResource($project);
     }
 

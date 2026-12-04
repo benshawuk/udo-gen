@@ -671,10 +671,23 @@ section 7.4), with relations loaded.
 A resource whose controller declares `search` (a list of text columns) reads
 `q` on index:
 
-1. The term is `q` as Laravel leaves it after input normalisation (section
-   3.2): trimmed, so `?q=%20%20` and `?q=` are no term at all, and a `+` in
-   the query is a space. When `q` appears more than once the last one counts;
-   a `q[]` array is no term.
+1. The term is `q` as PHP reads the query string and Laravel's input
+   normalisation (section 3.2) leaves it:
+   - Each key and value is decoded as PHP's `urldecode` does: a `+` is a
+     space, `%` and two hex digits are that byte, and any other `%` stands
+     for itself, so `?q=50%` searches for `50%`. Leading spaces of a key are
+     dropped.
+   - When `q` appears more than once the last one counts. A `q[...]` key
+     makes `q` an array, which is no term, so `?q=a&q[]=b` searches nothing
+     and `?q[]=b&q=a` searches for `a`.
+   - A term that is not valid UTF-8 (`?q=%FF`) is no term.
+   - The term is trimmed as Laravel's `Str::trim` trims: whitespace and the
+     invisible characters Laravel lists (U+0000, U+0009 to U+000D, U+0020,
+     U+0085, U+00A0, U+00AD, U+034F, U+061C, U+115F, U+1160, U+1680, U+17B4,
+     U+17B5, U+180E, U+2000 to U+200F, U+2028, U+2029, U+202F, U+205F, U+2060
+     to U+2065, U+206A to U+206F, U+2800, U+3000, U+3164, U+FEFF, U+FFA0,
+     U+1D159, U+1D173 to U+1D17A, U+E0020). So `?q=`, `?q=%20%20` and a lone
+     zero width space (`?q=%E2%80%8B`) are no term at all.
 2. With no term, the index is exactly what it is without search.
 3. With a term, a row matches when any search column contains the term as a
    substring. Case is ignored by lower-casing both sides in the database
@@ -697,8 +710,17 @@ accents. The ASCII letters fold alike everywhere; how a database lower-cases
 other letters (`É` to `é`) follows its own Unicode tables and, on PostgreSQL,
 the database's locale, so terms and data outside ASCII should be compared in
 the case they are stored in. Search columns are text types only (validation
-refuses others), and a term is matched as given: there is no splitting into
-words, no ranking and no full-text index.
+refuses others, and also refuses a column that is `hidden`, not in the
+resource, `hashed` or encrypted, whose value a reader could otherwise recover
+one character at a time from which terms match), and a term is matched as
+given: there is no splitting into words, no ranking and no full-text index.
+Each search column is quoted as an identifier for the database, so a column
+named `key`, `group` or `user` is searched like any other.
+
+SQLite is outside the supported pair, but a Laravel app's own feature tests
+run on it by default, so every backend searches there too: SQLite's `like`
+has no escape character unless told, and every backend adds `escape '\'`
+on SQLite only. SQLite's `lower` and `like` fold ASCII letters only.
 
 ## 11. Not part of the contract
 
@@ -750,7 +772,8 @@ resource:
   `tests/fixtures/wire/*.udo.json`, does not include them.
 - `reads/Supplier.udo.json` and `reads/Berth.udo.json`: the read knobs
   (sections 7.4 and 10.1), a tenant-scoped, soft-deleting resource searched
-  over two columns with a page size of 2, and an unpaginated, searchable one.
+  over two columns with a page size of 2, and an unpaginated one searched
+  over `name` and a column named `group`, an SQL reserved word.
   `scenario.json` seeds `suppliers` (including a soft-deleted row and another
   tenant's, both matching the search term) and `berths`; the exchanges named
   `search: ...` and `unpaginated: ...` cover them. The PHP live suite answers
@@ -821,12 +844,24 @@ the fixture exchange that tests it, where there is one.
   (`search: ?q= matches any search column, ignoring case`), and carries the
   term into every page link before `page` (`search: the term is kept in every
   page link`).
-- [ ] WIRE-39 A search term is trimmed, `+` is a space, `%` and `_` match only
-  themselves and are `%25` and `_` in the links, accents are significant on
-  PostgreSQL and MariaDB alike, and a blank term searches nothing (`search: %
-  and _ in the term match only themselves`, `search: a plus is a space and
-  the term is trimmed`, `search: accents are significant`, `search: a term
-  with an accent matches it`, `search: a blank term lists everything`).
+- [ ] WIRE-39 A search term is trimmed (invisible characters too), `+` is a
+  space, a `%` that starts no escape stands for itself, `\`, `%` and `_`
+  match only themselves and are `%5C`, `%25` and `_` in the links, accents
+  are significant on PostgreSQL and MariaDB alike, and a blank term, a term
+  that is not UTF-8 and a `q` array search nothing (`search: % and _ in the
+  term match only themselves`, `search: a backslash in the term matches only
+  itself`, `search: a plus is a space and the term is trimmed`, `search:
+  invisible characters around the term are trimmed`, `search: a percent sign
+  that starts no escape stands for itself`, `search: accents are
+  significant`, `search: a term with an accent matches it`, `search: a blank
+  term lists everything`, `search: a term that is not UTF-8 lists
+  everything`, `search: a q array after the term lists everything`). The
+  seeded rows include ones only an unescaped pattern would match (`Dock 10
+  Ltd`, `Pier 0x`, `Glass Works`), so an implementation that does not escape
+  fails these exchanges.
+- [ ] WIRE-40 Search columns are quoted as identifiers: a column named
+  `group` searches like any other on PostgreSQL and MariaDB (`search: a
+  column named after a reserved word is quoted`).
 
 **Writes**
 

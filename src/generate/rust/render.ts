@@ -1105,27 +1105,20 @@ export function routeLines(doc: RustResource['doc'], config: ProjectConfig | und
 }
 
 /**
- * The index's search condition, laid out as rustfmt lays it out (100 columns):
- * one column is a plain filter, several are ORed with `laravel::db::any`, and
- * a call too wide for its line opens onto one argument per line.
+ * The index's search condition (`wire::search`, which quotes each column for the connection's
+ * database), laid out as rustfmt lays it out: on one line when its arguments fit the call width,
+ * else one argument per line, and the column list one column per line when its items are wider
+ * than the array width (both 72 under max_width 120).
  */
 function searchFilter(columns: string[]): string[] {
-  const call = (indent: string, column: string, end: string): string[] => {
-    const line = `${indent}wire::search_match(laravel::db::raw!("lower(${column})"), term)${end}`;
-    return line.length <= 100
-      ? [line]
-      : [`${indent}wire::search_match(`, `${indent}    laravel::db::raw!("lower(${column})"),`, `${indent}    term,`, `${indent})${end}`];
-  };
-  if (columns.length === 1) {
-    const line = `        query = query.filter(wire::search_match(laravel::db::raw!("lower(${columns[0]})"), term));`;
-    return line.length <= 100
-      ? [line]
-      : [
-          '        query = query.filter(wire::search_match(',
-          `            laravel::db::raw!("lower(${columns[0]})"),`,
-          '            term,',
-          '        ));',
-        ];
-  }
-  return ['        query = query.filter(laravel::db::any([', ...columns.flatMap((c) => call('            ', c, ',')), '        ]));'];
+  const items = columns.map((c) => str(c)).join(', ');
+  const args = `&[${items}], term`;
+  const line = `        query = query.filter(wire::search(${args})?);`;
+  if (args.length <= CALL_WIDTH && line.length <= MAX_WIDTH) return [line];
+  return [
+    '        query = query.filter(wire::search(',
+    ...(items.length <= CALL_WIDTH ? [`            &[${items}],`] : ['            &[', ...columns.map((c) => `                ${str(c)},`), '            ],']),
+    '            term,',
+    '        )?);',
+  ];
 }

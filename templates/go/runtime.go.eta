@@ -1193,23 +1193,30 @@ func Links(ids []int64) map[int64]db.Values {
 // Attach is a relation write's attach (docs/WIRE.md section 5.4, Laravel's
 // syncWithoutDetaching): every key in links that m does not link yet is
 // linked with its values, and a key it already links keeps its row, whose
-// pivot columns are set to the values sent; nothing is detached. table,
-// parentColumn and parentID name m's rows of the join table.
+// pivot columns are set to the values sent; nothing is detached, so a link
+// another request makes meanwhile is never undone. table, parentColumn and
+// parentID name m's rows of the join table.
 func Attach[T any](ctx context.Context, m *T, relation, table, parentColumn, relatedColumn string, parentID int64, links map[int64]db.Values) error {
 	linked, err := db.Table(table).WhereEq(parentColumn, parentID).Pluck[int64](ctx, relatedColumn)
 	if err != nil {
 		return err
 	}
-	all := make(map[int64]db.Values, len(linked)+len(links))
-	for _, key := range linked {
-		all[key] = db.Values{}
-	}
+	fresh := make(map[int64]db.Values, len(links))
 	for key, values := range links {
-		all[key] = values
-	}
-	_, err = model.SyncWith(ctx, m, relation, all)
+		if !slices.Contains(linked, key) {
+			fresh[key] = values
 
-	return err
+			continue
+		}
+		if err := model.UpdateJoinRow(ctx, m, relation, key, values); err != nil {
+			return err
+		}
+	}
+	if len(fresh) == 0 {
+		return nil
+	}
+
+	return model.AttachWith(ctx, m, relation, fresh)
 }
 
 // Boolean is Laravel's boolean rule: true, false, 0, 1, "0" and "1" pass,

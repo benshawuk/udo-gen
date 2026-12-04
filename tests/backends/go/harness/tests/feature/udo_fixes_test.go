@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"go.laravel.com/db"
+
+	"app/database/factories"
 )
 
 const badges = "badges_awarded_for_truly_exceptional_contributions_to_squad"
@@ -211,4 +213,29 @@ func TestUdoReviewFixes(t *testing.T) {
 			t.Fatalf("show decrypts: %s", res)
 		}
 	})
+}
+
+// TestUdoExclusiveFactory creates Bookings through the generated factory
+// (review I3 and M4): the first column of each exclusive group is filled, a
+// nullable foreign key through its parent's factory, and the others are left
+// empty, so every row keeps its groups' rules.
+func TestUdoExclusiveFactory(t *testing.T) {
+	s, _ := fixtures(t)
+	client := newClient(t, s)
+	ctx := client.Context()
+	seed(t, ctx, s)
+	empty(t, ctx, "bookings")
+	if _, err := factories.Booking.CreateMany(ctx, 3); err != nil {
+		t.Fatalf("factory: %v", err)
+	}
+	total, err := db.Table("bookings").Count(ctx)
+	if err != nil || total != 3 {
+		t.Fatalf("want 3 bookings, got %d (%v)", total, err)
+	}
+	broken, err := db.Table("bookings").
+		WhereRaw("starts_at is null or starts_on is not null or berth_id is null or supplier_id is not null").
+		Count(ctx)
+	if err != nil || broken != 0 {
+		t.Fatalf("%d bookings break an exclusive group (%v)", broken, err)
+	}
 }

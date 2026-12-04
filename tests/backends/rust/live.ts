@@ -127,6 +127,45 @@ impl Project {
 }
 `;
 
+/**
+ * A console command a developer might write, which creates three Bookings through the generated
+ * factory (review I3 and M4: exclusive groups, one over nullable foreign keys).
+ */
+const FACTORY_COMMAND = `//! The live check's factory run: three Bookings from the generated factory.
+
+use laravel::console::{Console, command};
+
+use crate::models::Booking;
+
+/// Create three Bookings through the generated factory.
+#[command("udo:factory-bookings")]
+async fn factory_bookings(console: &mut Console) -> laravel::Result<()> {
+    let bookings = Booking::factory().count(3).create().await?;
+    console.line(format!("{} bookings", bookings.len()));
+
+    Ok(())
+}
+`;
+
+/** The Booking factory's rows on `driver`: three, each with exactly the first column of each group. */
+function factoryRows(app: string, driver: Driver, database: string): Step {
+  const name = `the Booking factory keeps its exclusive groups on ${driver}`;
+  try {
+    runSql(driver, database, 'DELETE FROM bookings;', sqlEnv(driver));
+    const made = run(binary(app), ['udo:factory-bookings'], app, appEnv(driver, database));
+    if (!made.ok) return { name, ok: false, detail: made.out.slice(-1500) };
+    const total = queryValue(driver, database, 'SELECT COUNT(*) FROM bookings');
+    const broken = queryValue(
+      driver,
+      database,
+      'SELECT COUNT(*) FROM bookings WHERE starts_at IS NULL OR starts_on IS NOT NULL OR berth_id IS NULL OR supplier_id IS NOT NULL',
+    );
+    return { name, ok: total === '3' && broken === '0', detail: `total ${total}, breaking a group ${broken}` };
+  } catch (error) {
+    return { name, ok: false, detail: String(error).slice(0, 1500) };
+  }
+}
+
 export interface Step {
   name: string;
   ok: boolean;
@@ -566,6 +605,9 @@ export async function runLive(options: { keep?: boolean; drivers?: Driver[] } = 
     writeFileSync(udoMod, `pub mod test_guard;\n\n${readFileSync(udoMod, 'utf8')}`);
     writeFileSync(join(app, 'src', 'models', 'project.rs'), PROJECT_EXTENSION);
     writeFileSync(join(app, 'src', 'http', 'handlers', 'documents.rs'), DOCUMENT_HANDLERS);
+    writeFileSync(join(app, 'src', 'console', 'udo_factory.rs'), FACTORY_COMMAND);
+    const consoleMod = join(app, 'src', 'console', 'mod.rs');
+    writeFileSync(consoleMod, readFileSync(consoleMod, 'utf8').replace('mod inspire;', 'mod inspire;\nmod udo_factory;'));
 
     const env = toolchainEnv();
     // The copy carries the skeleton's own binary; only a build of the generated code may run.
@@ -596,6 +638,8 @@ export async function runLive(options: { keep?: boolean; drivers?: Driver[] } = 
       runSql(driver, database, sql, sqlEnv(driver));
       for (const s of await concurrentIssue(port, 8)) steps.push({ ...s, name: `${s.name} on ${driver}` });
       for (const s of await regressionProbes(port, driver, database)) steps.push({ ...s, name: `${s.name} on ${driver}` });
+      runSql(driver, database, sql, sqlEnv(driver));
+      steps.push(factoryRows(app, driver, database));
       runSql(driver, database, sql, sqlEnv(driver));
       const proof = urpcProof(app, port, work);
       steps.push({ ...proof, name: `${proof.name} on ${driver}` });

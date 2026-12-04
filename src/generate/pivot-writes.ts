@@ -28,8 +28,9 @@ export interface PivotWrite {
   /**
    * A related id is checked through the related model, in the current tenant
    * and not soft-deleted (the owner is tenant-scoped and parent validation is
-   * on, as for a foreignId, WIRE section 9.1), rather than by a plain
-   * `exists` on its table.
+   * on, as for a foreignId, WIRE section 9.1), rather than on its table
+   * directly. Either way a related model whose resource is `ownedBy` has
+   * only the current user's rows.
    */
   scoped: boolean;
   /** The pivot columns an item may carry, each with its lead (WIRE 5.4). */
@@ -114,8 +115,10 @@ export function phpRuleRows(
   return rows;
 }
 
-/** The PHP expression that checks one related id: through the model in the tenant, or a plain exists on its table. */
+/**
+ * The PHP expression that checks one related id: through the model in the tenant, or on its
+ * table directly, and only among the current user's rows when the related model is owned.
+ */
 export function phpExists(write: PivotWrite, receiver: '$this'): string {
-  const model = `\\App\\Models\\${write.spec.model}::class`;
-  return write.scoped ? `${receiver}->existsInTenantItem(${model})` : `'exists:' . ${model.replace(/::class$/, '')}::class . ',id'`;
+  return `${receiver}->existsRelatedItem(\\App\\Models\\${write.spec.model}::class, ${write.scoped})`;
 }

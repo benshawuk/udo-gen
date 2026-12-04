@@ -740,6 +740,75 @@ func (e existsInTenant) Validate(ctx context.Context, f validation.Field) error 
 	return nil
 }
 
+// ExistsRelated checks one related id of a relation write (docs/WIRE.md
+// section 5.4): a row of table, M's table, with that id, read directly as
+// Laravel's exists rule reads it, or, after InTenant, as ExistsInTenant reads
+// a parent key. Either way, when M's resource is owned (controller.ownedBy,
+// which M's UdoOwnedBy names), the row must be the current user's, so a write
+// never links, or answers, another user's row; a guest owns none.
+func ExistsRelated[M any](table string, user int64, signedIn bool) RelatedRule {
+	var m M
+	owner := ""
+	if owned, ok := any(&m).(interface{ UdoOwnedBy() string }); ok {
+		owner = owned.UdoOwnedBy()
+	}
+
+	return RelatedRule{table: table, owner: owner, user: user, signedIn: signedIn}
+}
+
+// RelatedRule is the rule ExistsRelated makes.
+type RelatedRule struct {
+	table, owner, tenantColumn string
+	user                       int64
+	signedIn, scoped           bool
+	tenant                     any
+}
+
+// InTenant reads the related row through its tenancy and soft deletes, as
+// ExistsInTenant does: in the current tenant when the table has the tenant
+// column, and not soft-deleted.
+func (e RelatedRule) InTenant(tenantColumn string, tenant any) RelatedRule {
+	e.scoped, e.tenantColumn, e.tenant = true, tenantColumn, tenant
+
+	return e
+}
+
+// Validate fails a related id that names no row the caller may link.
+func (e RelatedRule) Validate(ctx context.Context, f validation.Field) error {
+	if e.owner != "" && !e.signedIn {
+		return &validation.Failure{Rule: "exists"}
+	}
+	query := db.Table(e.table).Where("id", "=", bindable(f.Value))
+	if e.scoped {
+		tenanted, err := hasColumn(ctx, e.table, e.tenantColumn)
+		if err != nil {
+			return err
+		}
+		if tenanted {
+			query = query.Where(e.tenantColumn, "=", e.tenant)
+		}
+		trashable, err := hasColumn(ctx, e.table, "deleted_at")
+		if err != nil {
+			return err
+		}
+		if trashable {
+			query = query.WhereNull("deleted_at")
+		}
+	}
+	if e.owner != "" {
+		query = query.Where(e.owner, "=", e.user)
+	}
+	found, err := query.Exists(ctx)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return &validation.Failure{Rule: "exists"}
+	}
+
+	return nil
+}
+
 var uuidText = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
 // WhenUUID runs rule, a database lookup on a uuid column, only for a value

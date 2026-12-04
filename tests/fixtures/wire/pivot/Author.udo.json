@@ -1,7 +1,8 @@
 {
   // A non-tenant resource related to itself: an author follows other authors
   // through author_follows, whose keys are not the conventional author_id,
-  // written through the follows endpoints.
+  // written through the follows endpoints; and its notes, each private to its
+  // user, outside tenancy.
   "$schema": "../../../../schema/udo-v1.schema.json",
   "udoVersion": 1,
   "resource": "Author",
@@ -24,6 +25,7 @@
         "columns": { "muted": { "type": "boolean", "default": false } },
         "sync": ["endpoint"]
       }
-    }
+    },
+    "notes": { "type": "belongsToMany", "model": "Note", "pivot": { "table": "author_note", "sync": ["endpoint"] } }
   }
 }

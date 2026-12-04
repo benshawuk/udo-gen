@@ -66,7 +66,7 @@ function skeleton(backend: string): string {
 
 async function generateAll(backend: string, root = skeleton(backend)): Promise<{ root: string; plans: PlannedAction[][] }> {
   const plans: PlannedAction[][] = [];
-  for (const name of ['Author', 'Label', 'Board']) {
+  for (const name of ['Note', 'Author', 'Label', 'Board']) {
     plans.push(await planAndGenerate(load(name), { out: root, backend, now: NOW, reactPage: false }));
   }
   return { root, plans };
@@ -124,20 +124,24 @@ describe('relation writes: Laravel', () => {
       [
         "            'name' => [$isUpdate ? 'sometimes' : 'required', 'string', 'max:100'],",
         "            'labels' => ['sometimes', 'array'],",
-        "            'labels.*.id' => ['bail', 'required', 'integer', $this->existsInTenantItem(\\App\\Models\\Label::class)],",
+        "            'labels.*.id' => ['bail', 'required', 'integer', $this->existsRelatedItem(\\App\\Models\\Label::class, true)],",
         "            'labels.*.position' => ['required', 'integer', 'max:99'],",
         "            'labels.*.note' => ['nullable', 'string', 'max:20'],",
         "            'labels.*.pinned_on' => ['nullable', 'date'],",
         "            'author_ids' => ['sometimes', 'array'],",
-        "            'author_ids.*' => ['bail', 'integer', $this->existsInTenantItem(\\App\\Models\\Author::class)],",
+        "            'author_ids.*' => ['bail', 'integer', $this->existsRelatedItem(\\App\\Models\\Author::class, true)],",
+        "            'note_ids' => ['sometimes', 'array'],",
+        "            'note_ids.*' => ['bail', 'integer', $this->existsRelatedItem(\\App\\Models\\Note::class, true)],",
       ].join('\n'),
     );
-    expect(php).toContain('protected function existsInTenantItem(string $model): \\Closure');
+    expect(php).toContain('protected function existsRelatedItem(string $model, bool $scoped): \\Closure');
     expect(php).toContain("$fail('validation.exists')->translate(['attribute' => $attribute]);");
-    // Without tenancy the related id is a plain exists on the related model's table.
+    // A related model whose resource is ownedBy has only the current user's rows.
+    expect(php).toContain("if (method_exists($model, 'udoOwnedBy')) {\n                $query->where($model::udoOwnedBy(), auth()->id());");
+    // Without tenancy the related id is read from the related model's table directly.
     const plain = await renderFormRequest(load('Board'));
-    expect(plain).toContain("'author_ids.*' => ['bail', 'integer', 'exists:' . \\App\\Models\\Author::class . ',id'],");
-    expect(plain).not.toContain('existsInTenantItem');
+    expect(plain).toContain("'author_ids.*' => ['bail', 'integer', $this->existsRelatedItem(\\App\\Models\\Author::class, false)],");
+    expect(plain).toContain('(new $model())->newQueryWithoutScopes()');
   });
 
   it('syncs the body\'s relations in the transaction that stores or updates the row', async () => {
@@ -179,12 +183,15 @@ describe('relation writes: Laravel', () => {
         "    Route::put('boards/{board}/labels', [BoardController::class, 'syncLabels']);",
         "    Route::post('boards/{board}/labels', [BoardController::class, 'attachLabels']);",
         "    Route::delete('boards/{board}/labels', [BoardController::class, 'detachLabels']);",
+        "    Route::put('boards/{board}/notes', [BoardController::class, 'syncNotes']);",
+        "    Route::post('boards/{board}/notes', [BoardController::class, 'attachNotes']);",
+        "    Route::delete('boards/{board}/notes', [BoardController::class, 'detachNotes']);",
         '});',
       ].join('\n'),
     );
     const twice = injectRoutes(once.contents, doc, { ...CONFIG, routes: { middleware: ['auth:sanctum'] } });
     expect(twice.changed).toBe(false);
-    expect(parseEntries(once.contents).map((e) => e.lines.length)).toEqual([4]);
+    expect(parseEntries(once.contents).map((e) => e.lines.length)).toEqual([7]);
     const old = '// >>> udo-gen:routes\n// >>> udo-gen:Tag\nRoute::apiResource(\'tags\', TagController::class);\n\n// >>> udo-gen:Note\nRoute::apiResource(\'notes\', NoteController::class);\n// <<< udo-gen:routes\n';
     expect(parseEntries(old)).toEqual([
       { resource: 'Tag', lines: ["Route::apiResource('tags', TagController::class);"] },
@@ -232,7 +239,9 @@ describe('relation writes: the frontend', () => {
         'export type LabelsItem = z.infer<typeof labelsItemSchema>;',
       ].join('\n'),
     );
-    expect(ts).toContain('  labels: z.array(labelsItemSchema).optional(),\n  author_ids: z.array(z.number().int()).optional(),\n});');
+    expect(ts).toContain(
+      '  labels: z.array(labelsItemSchema).optional(),\n  author_ids: z.array(z.number().int()).optional(),\n  note_ids: z.array(z.number().int()).optional(),\n});',
+    );
     const author = await renderTsModule(load('Author'), CONFIG);
     expect(author).toContain('export const followsItemSchema = z.object({\n  id: z.number().int(),\n  muted: z.boolean().optional(),\n});');
     expect(author).not.toContain('follows: z.array');
@@ -333,14 +342,15 @@ describe('relation writes: laravel-go', () => {
     expect(forms).toContain('\tLabels    validation.Sometimes[[]LabelsItem] `json:"labels"`');
     expect(forms).toContain('\tAuthorIDs validation.Sometimes[[]int64]      `json:"author_ids"`');
     expect(forms).toContain(
-      '\t\trule.Field(&f.AuthorIDs, udogen.NotNull("array"), rule.Each(udogen.ExistsInTenant("authors", "id", "organisation_id", tenant)).Invalid("The :attribute field must be an integer.")).Invalid("The :attribute field must be an array."),',
+      '\t\trule.Field(&f.AuthorIDs, udogen.NotNull("array"), rule.Each(udogen.ExistsRelated[models.Author]("authors", user, signedIn).InTenant("organisation_id", tenant)).Invalid("The :attribute field must be an integer.")).Invalid("The :attribute field must be an array."),',
     );
-    expect(forms).toContain('\t\trule.Field(&f.ID, rule.Required, udogen.ExistsInTenant("labels", "id", "organisation_id", tenant)),');
+    expect(forms).toContain('\t\trule.Field(&f.ID, rule.Required, udogen.ExistsRelated[models.Label]("labels", user, signedIn).InTenant("organisation_id", tenant)),');
+    expect(forms).toContain('\tuser, signedIn := hooks.CurrentUser(r)');
     expect(forms).toContain('\t\tif _, err := model.SyncWith(ctx, m, "labels", labelsLinks(list)); err != nil {');
     const handlers = readFileSync(join(root, 'handlers/boards/boards_udo.go'), 'utf8');
     expect(handlers).toContain('\t\tif err := form.writeRelations(ctx, &attempt); err != nil {');
     expect(handlers).toContain(
-      '\t\treturn udogen.InvalidIn(err, "name", "labels", "labels.*.id", "labels.*.position", "labels.*.note", "labels.*.pinned_on", "author_ids", "author_ids.*")',
+      '\t\treturn udogen.InvalidIn(err, "name", "labels", "labels.*.id", "labels.*.position", "labels.*.note", "labels.*.pinned_on", "author_ids", "author_ids.*", "note_ids", "note_ids.*")',
     );
     expect(handlers).toContain('func Routes(route *routing.Router) {');
     expect(handlers).toContain('\troute.Put("/boards/{board}/labels", udoAction(&Override.SyncLabels, udoSyncLabels))');
@@ -381,7 +391,8 @@ describe('relation writes: laravel-rust', () => {
     const input = readFileSync(join(root, 'src/http/handlers/generated/boards_input.rs'), 'utf8');
     expect(input).toContain('    #[fill(skip)]\n    #[validate(invalid = "The :attribute field must be an array.")]\n    pub labels: Sometimes<Vec<LabelsItem>>,');
     expect(input).toContain('#[laravel::input(fills = BoardLabelsPivot)]');
-    expect(input).toContain('pub struct AuthorsIdInTenant;');
+    expect(input).toContain('pub struct AuthorsIdExists;');
+    expect(input).toContain('        runtime::exists_related(field, find, true).await');
     expect(input).toContain('            record.labels().sync(labels_links(list)).await?;');
     expect(input).toContain('runtime::rule_position(');
     const handlers = readFileSync(join(root, 'src/http/handlers/generated/boards.rs'), 'utf8');

@@ -1,0 +1,26 @@
+    /**
+     * Existence check for one related id of a relation write (udo-gen
+     * docs/WIRE.md section 5.4). Scoped, it reads through the related model,
+     * so its global scopes apply: another tenant's row and a soft-deleted one
+     * do not exist. Otherwise it reads the related table directly, as the
+     * plain exists rule does. Either way, when the related model's resource is
+     * owned (`controller.ownedBy`, which its udoOwnedBy() names), only a row
+     * the current user owns exists, so a write never links, or answers,
+     * another user's row. The attribute is named as Laravel names a list item,
+     * its path as it is (`label_ids.0`), so the message reads as the exists
+     * rule's would.
+     *
+     * @param  class-string<\Illuminate\Database\Eloquent\Model>  $model
+     */
+    protected function existsRelatedItem(string $model, bool $scoped): \Closure
+    {
+        return function (string $attribute, mixed $value, \Closure $fail) use ($model, $scoped): void {
+            $query = $scoped ? $model::query() : (new $model())->newQueryWithoutScopes();
+            if (method_exists($model, 'udoOwnedBy')) {
+                $query->where($model::udoOwnedBy(), auth()->id());
+            }
+            if (! $query->whereKey($value)->exists()) {
+                $fail('validation.exists')->translate(['attribute' => $attribute]);
+            }
+        };
+    }

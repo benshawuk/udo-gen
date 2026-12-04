@@ -21,6 +21,7 @@ func Board(r *gudo.Resource) {
 		t.Date("pinned_on").Nullable()
 	}).PivotTimestamps().SyncVia("payload", "endpoint")
 	rel.BelongsToMany("authors", "Author").Pivot("board_author").SyncVia("payload")
+	rel.BelongsToMany("notes", "Note").Pivot("board_note").SyncVia("payload", "endpoint")
 
 	r.Controller(gudo.AutoController().EagerLoad("labels", "authors"))
 }

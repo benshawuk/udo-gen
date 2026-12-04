@@ -1,5 +1,6 @@
 <?php
 
+use Illuminate\Auth\GenericUser;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 
@@ -11,4 +12,13 @@ if ($clock = getenv('UDO_CLOCK')) {
 }
 
 $app = require __DIR__ . '/../bootstrap/app.php';
+
+// The scenario's signed-in user (its authUserId), whom an ownedBy model's
+// rows belong to: no guard authenticates anyone in this bare app.
+if ($user = getenv('UDO_AUTH_USER')) {
+    $app->booted(function ($app) use ($user): void {
+        $app['auth']->guard()->setUser(new GenericUser(['id' => (int) $user]));
+    });
+}
+
 $app->handleRequest(Request::capture());

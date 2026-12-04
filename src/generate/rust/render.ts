@@ -173,6 +173,19 @@ export function renderModel(doc: RustResource['doc'], config?: ProjectConfig): s
       ].join('\n'),
     );
   }
+  if (r.ownedBy) {
+    // A relation write elsewhere links only the rows the current user owns (WIRE 5.4).
+    const column = r.columns.find((c) => c.name === r.ownedBy)!;
+    scopes.push(
+      [
+        '    const OWNED: bool = true;',
+        '',
+        '    fn owned_by(query: Builder<Self>, user: u64) -> Builder<Self> {',
+        ...call('        ', 'query.filter', [`Self::${column.ident}.eq(user)`], ''),
+        '    }',
+      ].join('\n'),
+    );
+  }
   if (scopes.length > 0) imports.add('laravel::db::Builder');
   const joinRows = r.relations.flatMap((rel) => (rel.joinRow ? [joinRowItem(r, rel, imports)] : []));
   return render('model', {
@@ -806,6 +819,15 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
   ];
   const owned = (binding: string) => (r.ownedBy ? [`    wire::ensure_owned(${binding}.${r.columns.find((c) => c.name === r.ownedBy)!.ident}, user)?;`] : []);
   const validateTenant = r.tenant ? 'Some(tenant)' : 'None';
+  /**
+   * A relation write's body is validated with the authenticated user in scope, for a related
+   * model that is `ownedBy` (WIRE 5.4): the user the handler already holds, or read for it.
+   * `required` is the store's `user`, a plain id under `ownedBy`.
+   */
+  const validateAs = (lhs: string, required: boolean): string[] => [
+    ...(r.ownedBy ? [] : assign('    ', 'let user', `${hooks.user}(&request).await?`)),
+    ...assign('    ', lhs, `wire::validate_as(&request, ${validateTenant}, ${r.ownedBy && required ? 'Some(user)' : 'user'}).await?`),
+  ];
 
   const visible = [
     `/// The rows this API can see${r.softDeletes ? ': not soft-deleted' : ''}${r.tenant ? `${r.softDeletes ? ',' : ':'} in the current tenant` : ''}`,
@@ -876,7 +898,9 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
     'pub async fn store(request: Request) -> laravel::Result<(StatusCode, Json<Value>)> {',
     ...tenantLine,
     ...userLine(true),
-    ...assign('    ', `let ${payload ? 'mut ' : ''}input: Store${R}`, `wire::validate(&request, ${validateTenant}).await?`),
+    ...(payload
+      ? validateAs(`let mut input: Store${R}`, true)
+      : assign('    ', `let input: Store${R}`, `wire::validate(&request, ${validateTenant}).await?`)),
     // The relations the body names are written in the row's transaction (WIRE 5.4).
     ...(payload ? ['    let relations = input.take_relations();'] : []),
     ...hashLines(true),
@@ -923,7 +947,9 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
     'pub async fn update(request: Request) -> laravel::Result<Json<Value>> {',
     ...find,
     ...lookup('mut record', false),
-    ...assign('    ', `let ${payload ? 'mut ' : ''}input: Update${R}`, `wire::validate(&request, ${validateTenant}).await?`),
+    ...(payload
+      ? validateAs(`let mut input: Update${R}`, false)
+      : assign('    ', `let input: Update${R}`, `wire::validate(&request, ${validateTenant}).await?`)),
     ...owned('record'),
     ...(payload ? ['    let relations = input.take_relations();'] : []),
     ...(hashed.length > 0
@@ -962,7 +988,7 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
   ];
   const writes = r.writes === 'open';
   const relationImports = new Set<string>();
-  const relationActions = relationHandlers(r, { find, lookup, owned, validateTenant, scope, hooks }, relationImports);
+  const relationActions = relationHandlers(r, { find, lookup, owned, validateAs, scope, hooks }, relationImports);
   const actions = [
     index,
     show,
@@ -1195,7 +1221,7 @@ interface HandlerParts {
   find: string[];
   lookup: (binding: string, eager: boolean) => string[];
   owned: (binding: string) => string[];
-  validateTenant: string;
+  validateAs: (lhs: string, required: boolean) => string[];
   scope: string;
   hooks: { tenant: string; user: string };
 }
@@ -1227,7 +1253,7 @@ function relationHandlers(r: RustResource, p: HandlerParts, imports: Set<string>
       ...p.find,
       ...p.lookup('record', false),
       ...p.owned('record'),
-      ...assign('    ', `let input: ${type}`, `wire::validate(&request, ${p.validateTenant}).await?`),
+      ...p.validateAs(`let input: ${type}`, false),
     ];
     const answer = `    ${w.snake}_answer(record.id${r.tenant ? ', tenant' : ''}).await`;
     out.push([

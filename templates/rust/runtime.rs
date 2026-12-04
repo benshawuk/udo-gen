@@ -539,6 +539,7 @@ fn window(current: u64, last: u64) -> Vec<Option<u64>> {
 
 tokio::task_local! {
     static TENANT: Option<u64>;
+    static USER: Option<u64>;
 }
 
 /// A generated input: the position of each field in UDO order, the order the 422 body lists them in.
@@ -557,6 +558,16 @@ where
         Err(ValidationError::Invalid(errors)) => Err(in_field_order(&errors, T::position).into()),
         Err(ValidationError::Failed(error)) => Err(error),
     }
+}
+
+/// [`validate`], with the authenticated user (`None` for a guest) visible to the relation write
+/// rules too: a related model whose resource is `ownedBy` has only that user's rows (docs/WIRE.md
+/// section 5.4).
+pub async fn validate_as<T>(request: &Request, tenant: Option<u64>, user: Option<u64>) -> laravel::Result<T>
+where
+    T: DeserializeOwned + ValidatesRequest + WireInput + Send,
+{
+    USER.scope(user, validate(request, tenant)).await
 }
 
 /// A failing key's place among `rules`, the input's rule keys in Laravel's order (docs/WIRE.md
@@ -622,6 +633,16 @@ pub trait TenantScope: Model + Sized {
     fn without_trashed(query: Builder<Self>) -> Builder<Self> {
         query
     }
+
+    /// Whether the model's resource is `ownedBy` a user, so a relation write links only the rows
+    /// the current user owns (docs/WIRE.md section 5.4).
+    const OWNED: bool = false;
+
+    /// `query` narrowed to the rows `user` owns, for an `OWNED` model; unchanged for any other.
+    fn owned_by(query: Builder<Self>, user: u64) -> Builder<Self> {
+        let _ = user;
+        query
+    }
 }
 
 /// `query` as a scoped model query sees it: not soft-deleted and, given a tenant, in it.
@@ -663,6 +684,47 @@ where
     } else {
         Err(field.reject("The selected :attribute is invalid."))
     }
+}
+
+/// Whether a row of `M` with this key may be linked by a relation write (docs/WIRE.md section
+/// 5.4): seen through [`TenantScope`] when `in_tenant` (in the current tenant, not soft-deleted),
+/// else read from the table directly; and, for an `OWNED` model, owned by the current user, so a
+/// write never links or answers another user's row (a guest owns none).
+///
+/// Fails closed: a tenant-scoped check outside [`validate`], or an owned model's check outside
+/// [`validate_as`], answers a 500 instead of accepting the row.
+pub async fn exists_related<M, F>(field: &Field<'_>, find: F, in_tenant: bool) -> Result<(), RuleError>
+where
+    M: TenantScope,
+    F: FnOnce(u64) -> Builder<M>,
+{
+    // A value that is no key at all fails the field's own type rule.
+    let Some(key) = field.value.and_then(input_key) else {
+        return Ok(());
+    };
+    let rejected = || Err(field.reject("The selected :attribute is invalid."));
+    if key > MAX_KEY {
+        return rejected();
+    }
+    let mut query = find(key);
+    if in_tenant {
+        let Some(tenant) = current_tenant() else {
+            let message = "A tenant-scoped rule ran without a tenant: validate with crate::udo::runtime::validate.";
+            return Err(RuleError::Failed(laravel::abort_with(500, message)));
+        };
+        query = scoped(query, Some(tenant));
+    }
+    if M::OWNED {
+        let Ok(user) = USER.try_with(|user| *user) else {
+            let message = "An ownedBy rule ran without the user: validate with crate::udo::runtime::validate_as.";
+            return Err(RuleError::Failed(laravel::abort_with(500, message)));
+        };
+        let Some(user) = user else {
+            return rejected();
+        };
+        query = M::owned_by(query, user);
+    }
+    if query.exists().await? { Ok(()) } else { rejected() }
 }
 
 fn input_key(value: &InputValue) -> Option<u64> {

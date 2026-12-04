@@ -1,5 +1,5 @@
 {
-  "udos": ["Author.udo.json", "Label.udo.json", "Board.udo.json"],
+  "udos": ["Note.udo.json", "Author.udo.json", "Label.udo.json", "Board.udo.json"],
   "baseUrl": "http://localhost",
   "config": { "tenant": { "key": "organisation_id" } },
   "authUserId": 7,
@@ -12,7 +12,17 @@
       [
         { "id": 1, "reference": "aut-2026-0001", "name": "Ada", "created_at": "2026-04-01 09:00:00", "updated_at": "2026-04-01 09:00:00" },
         { "id": 2, "reference": "aut-2026-0002", "name": "Grace", "created_at": "2026-04-01 09:00:00", "updated_at": "2026-04-01 09:00:00" },
-        { "id": 3, "reference": "aut-2026-0003", "name": "Linus", "created_at": "2026-04-01 09:00:00", "updated_at": "2026-04-01 09:00:00" }
+        { "id": 3, "reference": "aut-2026-0003", "name": "Linus", "created_at": "2026-04-01 09:00:00", "updated_at": "2026-04-01 09:00:00" },
+        { "id": 4, "reference": "aut-2026-0004", "name": "Barbara", "created_at": "2026-04-01 09:00:00", "updated_at": "2026-04-01 09:00:00" }
+      ]
+    ],
+    [
+      "notes",
+      [
+        { "id": 1, "user_id": 7, "reference": "nte-2026-0001", "title": "Mine", "created_at": "2026-04-01 09:00:00", "updated_at": "2026-04-01 09:00:00", "deleted_at": null },
+        { "id": 2, "user_id": 8, "reference": "nte-2026-0002", "title": "Another user's", "created_at": "2026-04-01 09:00:00", "updated_at": "2026-04-01 09:00:00", "deleted_at": null },
+        { "id": 3, "user_id": 7, "reference": "nte-2026-0003", "title": "Mine, deleted", "created_at": "2026-04-01 09:00:00", "updated_at": "2026-04-01 09:00:00", "deleted_at": "2026-04-03 09:00:00" },
+        { "id": 4, "user_id": 7, "reference": "nte-2026-0004", "title": "Mine too", "created_at": "2026-04-01 09:00:00", "updated_at": "2026-04-01 09:00:00", "deleted_at": null }
       ]
     ],
     [
@@ -39,6 +49,9 @@
       ]
     ],
     ["board_author", [{ "board_id": 1, "author_id": 1 }]],
-    ["author_follows", [{ "follower_id": 1, "followed_id": 2, "muted": false }]]
-  ]
+    ["author_follows", [{ "follower_id": 1, "followed_id": 2, "muted": false }]],
+    ["board_note", [{ "board_id": 1, "note_id": 1 }]],
+    ["author_note", []]
+  ],
+  "checks": [["board_author", "board_author_udo_atomicity", "author_id <> 4"]]
 }

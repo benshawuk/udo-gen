@@ -73,6 +73,16 @@ abstract class <%= it.resource %>Base extends Model
     {
         return '<%= it.routeKey %>';
     }
+<% } %><% if (it.ownedBy) { %>
+    /**
+     * The column holding the id of the user who owns each row
+     * (controller.ownedBy): a relation write that links this model links only
+     * the current user's rows (udo-gen docs/WIRE.md section 5.4).
+     */
+    public static function udoOwnedBy(): string
+    {
+        return '<%= it.ownedBy %>';
+    }
 <% } %><% if (it.issue) { %>
     /**
      * Whether '<%= it.issue.column %>' was set before the insert began (a seeder's own

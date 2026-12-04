@@ -30,6 +30,9 @@ class Author extends Resource
                 $t->boolean('muted')->default(false);
             })
             ->syncVia('endpoint');
+        $relations->belongsToMany('notes', 'Note')
+            ->pivot('author_note')
+            ->syncVia('endpoint');
     }
 
     public function controller(): Controller

@@ -21,6 +21,7 @@ pub fn define() -> Resource {
                 .pivot_timestamps()
                 .sync_via(["payload", "endpoint"]);
             r.belongs_to_many("authors", "Author").pivot("board_author").sync_via(["payload"]);
+            r.belongs_to_many("notes", "Note").pivot("board_note").sync_via(["payload", "endpoint"]);
         })
         .controller(Controller::auto().eager_load(["labels", "authors"]))
 }

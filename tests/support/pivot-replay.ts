@@ -40,6 +40,12 @@ export interface PivotScenario {
   tenantId: number;
   clock: string;
   tables: [string, Record<string, unknown>[]][];
+  /**
+   * Check constraints the rules cannot see, `[table, name, condition]`, made
+   * on every reseed, so a relation write can fail after its row is written
+   * (the atomicity exchange: author 4 is never a board's).
+   */
+  checks?: [string, string, string][];
 }
 
 export const pivotScenario = (): PivotScenario =>
@@ -85,7 +91,13 @@ export function pivotSeedSql(
           .filter(([, rows]) => rows.length > 0 && 'id' in rows[0]!)
           .map(([t]) => `SELECT setval(pg_get_serial_sequence('${t}', 'id'), (SELECT MAX(id) FROM ${t}));`)
       : [];
-  return [...reset, ...inserts, ...sequences].join('\n');
+  const checks = (pivotScenario().checks ?? [])
+    .filter(([table]) => names.includes(table))
+    .flatMap(([table, name, condition]) => [
+      `ALTER TABLE ${table} DROP CONSTRAINT IF EXISTS ${name};`,
+      `ALTER TABLE ${table} ADD CONSTRAINT ${name} CHECK (${condition});`,
+    ]);
+  return [...reset, ...inserts, ...sequences, ...checks].join('\n');
 }
 
 /** Runs SQL through the database's own client; `env` carries any password (never logged). */

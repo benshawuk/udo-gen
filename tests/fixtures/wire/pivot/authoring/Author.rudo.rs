@@ -19,6 +19,7 @@ pub fn define() -> Resource {
                     t.boolean("muted").default(false);
                 })
                 .sync_via(["endpoint"]);
+            r.belongs_to_many("notes", "Note").pivot("author_note").sync_via(["endpoint"]);
         })
         .controller(Controller::auto().eager_load(["follows"]))
 }

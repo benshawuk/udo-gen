@@ -9,6 +9,7 @@ import {
   goPayloadWrites,
   payloadFields,
   payloadRuleLines,
+  userLine,
   relationActions,
   relationFormItems,
   relationRoutes,
@@ -93,6 +94,15 @@ export function renderModel(r: GoResource): string {
     lines.push(`// RouteKeyName is the column URLs name a ${r.resource} by, never its id.`);
     lines.push(`func (${r.resource}) RouteKeyName() string {`);
     lines.push(`\treturn ${goString(r.routeKey.name)}`);
+    lines.push('}');
+    lines.push('');
+  }
+  if (r.ownedBy) {
+    lines.push(`// UdoOwnedBy names the column holding the key of the user who owns each`);
+    lines.push(`// ${r.resource} (controller.ownedBy): a relation write that links a ${r.resource}`);
+    lines.push("// links only the current user's rows (docs/WIRE.md section 5.4).");
+    lines.push(`func (${r.resource}) UdoOwnedBy() string {`);
+    lines.push(`\treturn ${goString(r.ownedBy)}`);
     lines.push('}');
     lines.push('');
   }
@@ -644,13 +654,17 @@ export function renderForms(r: GoResource): string {
       imports.add(`${r.module}/udogen/hooks`);
       body.push('\ttenant, _ := hooks.CurrentTenant(r)');
     }
+    if (relationRules.usesUser) {
+      imports.add(`${r.module}/udogen/hooks`);
+      body.push(userLine);
+    }
     if (usesID && r.routeKey) {
       body.push(`\tkey := r.PathValue(${goString(r.routeParam)})`);
     } else if (usesID) {
       imports.add(`${r.module}/udogen`);
       body.push(`\tid, _ := udogen.RouteKey(r, ${goString(r.routeParam)})`);
     }
-    if (!usesTenant && !usesID) body.push('\t_ = r');
+    if (!usesTenant && !usesID && !relationRules.usesUser) body.push('\t_ = r');
     body.push('');
     const ruleLines = withRules.filter((s) => s.set.rules.length > 0);
     if (ruleLines.length === 0 && relationRules.lines.length === 0) {

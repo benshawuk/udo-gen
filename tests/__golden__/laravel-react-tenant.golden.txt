@@ -3435,6 +3435,16 @@ abstract class ProjectBase extends Model
         'settings' => 'array',
     ];
 
+    /**
+     * The column holding the id of the user who owns each row
+     * (controller.ownedBy): a relation write that links this model links only
+     * the current user's rows (udo-gen docs/WIRE.md section 5.4).
+     */
+    public static function udoOwnedBy(): string
+    {
+        return 'owner_id';
+    }
+
     public function organisation(): BelongsTo
     {
         return $this->belongsTo(\App\Models\Organisation::class);

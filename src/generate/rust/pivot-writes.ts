@@ -39,7 +39,7 @@ export function rustEndpointWrites(r: RustResource): RustPivotWrite[] {
 export const itemType = (w: RustPivotWrite) => `${w.name}Item`;
 export const itemsBody = (w: RustPivotWrite) => `${w.name}Items`;
 export const idsBody = (w: RustPivotWrite) => `${w.name}Ids`;
-export const idRule = (w: RustPivotWrite) => `${w.name}IdInTenant`;
+export const idRule = (w: RustPivotWrite) => `${w.name}IdExists`;
 export const linksFn = (w: RustPivotWrite) => `${w.snake}_links`;
 export const relationsType = (r: RustResource) => `${r.resource}Relations`;
 
@@ -61,9 +61,12 @@ export function pivotColumn(r: RustResource, name: string, field: RustColumn['ud
   };
 }
 
-/** The rule one related id is checked by: through the related model in the tenant, or a plain exists. */
-function existsRule(r: RustResource, w: RustPivotWrite): string {
-  return r.scopeParents ? idRule(w) : `exists(${w.rel.model}::id)`;
+/**
+ * The rule one related id is checked by: through the related model in the tenant, or on its table
+ * directly, and either way only among the current user's rows when the related model is owned.
+ */
+function existsRule(_r: RustResource, w: RustPivotWrite): string {
+  return idRule(w);
 }
 
 const ARRAY = '"The :attribute field must be an array."';
@@ -169,25 +172,32 @@ export function relationInputItems(
         wireInput(idsBody(w), ['ids', 'ids.*']),
       );
     }
-    if (r.scopeParents) {
-      imports.add(`crate::models::${w.rel.model}`);
-      ['Field', 'RuleError', 'ValidationRule'].forEach((n) => imports.add(`laravel::validation::${n}`));
-      const M = w.rel.model;
-      items.push(
-        [
-          `/// Each id of \`${w.write.relation}\` must name a \`${M}\` row of the current tenant that is not soft-deleted`,
-          '/// (seen through `TenantScope`). It fails closed: validate with `runtime::validate`.',
-          `pub struct ${idRule(w)};`,
-          '',
-          `impl ValidationRule for ${idRule(w)} {`,
-          "    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {",
-          ...letClosure('        ', 'find', 'key: u64', `${M}::query()`, `filter(${M}::id.eq(key))`),
-          '        runtime::exists_in_tenant(field, find).await',
-          '    }',
-          '}',
-        ].join('\n'),
-      );
-    }
+    imports.add(`crate::models::${w.rel.model}`);
+    ['Field', 'RuleError', 'ValidationRule'].forEach((n) => imports.add(`laravel::validation::${n}`));
+    const M = w.rel.model;
+    items.push(
+      [
+        ...(r.scopeParents
+          ? [
+              `/// Each id of \`${w.write.relation}\` must name a \`${M}\` row of the current tenant that is not soft-deleted`,
+              '/// (seen through `TenantScope`), and, when its resource is `ownedBy`, one the current user owns.',
+              '/// It fails closed: validate with `runtime::validate_as`.',
+            ]
+          : [
+              `/// Each id of \`${w.write.relation}\` must name a row of the \`${M}\` table, read directly, and, when its`,
+              '/// resource is `ownedBy`, one the current user owns. It fails closed: validate with',
+              '/// `runtime::validate_as`.',
+            ]),
+        `pub struct ${idRule(w)};`,
+        '',
+        `impl ValidationRule for ${idRule(w)} {`,
+        "    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {",
+        ...letClosure('        ', 'find', 'key: u64', `${M}::query()`, `filter(${M}::id.eq(key))`),
+        `        runtime::exists_related(field, find, ${r.scopeParents}).await`,
+        '    }',
+        '}',
+      ].join('\n'),
+    );
   }
   if (payload.length > 0) {
     const R = r.resource;

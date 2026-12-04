@@ -5,7 +5,7 @@ import type { ProjectConfig } from '../config.js';
 import type { UdoDocument, UdoField, UdoRelationship } from '../types.js';
 import { deriveBelongsTo, pascalToSnake, snakeToCamel, defaultTable } from '../utils/naming.js';
 import { appendEncoding } from './resource-transformer.js';
-import { dayCast, referenceIssue, routeKeyColumn, tenantColumn, tenantTrait, type ReferenceIssue } from '../utils/doc.js';
+import { dayCast, ownedByColumn, referenceIssue, routeKeyColumn, tenantColumn, tenantTrait, type ReferenceIssue } from '../utils/doc.js';
 import { pivotSpec, pivotSpecs, pivotTypeName, type PivotSpec } from '../utils/pivot.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -184,6 +184,8 @@ export interface ModelBaseContext {
   routeKey: string | null;
   /** How the routeKey is issued on store, when it is an issued reference. */
   issue: ReferenceIssue | null;
+  /** The controller's ownedBy column, which relation writes elsewhere filter this model by. */
+  ownedBy: string | null;
 }
 
 export function buildModelBaseContext(
@@ -237,6 +239,7 @@ export function buildModelBaseContext(
     tenantTraitShort: trait ? (trait.split('\\').pop() ?? trait) : null,
     routeKey: routeKeyColumn(doc),
     issue,
+    ownedBy: ownedByColumn(doc),
   };
 }
 

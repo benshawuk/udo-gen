@@ -13,6 +13,7 @@ import {
   checkMigratedPivot,
   migratedPivotSeedSql,
   pivotExchanges,
+  pivotScenario,
   pivotSeedSql,
   pivotUdos,
   replayPivots,
@@ -333,6 +334,7 @@ describe.skipIf(!LIVE)('laravel (PHP) relation writes live (UDO_LIVE_PHP=1)', ()
     SESSION_DRIVER: 'array',
     LOG_CHANNEL: 'stderr',
     UDO_CLOCK: '2026-05-02T10:00:00Z',
+    UDO_AUTH_USER: String(pivotScenario().authUserId),
   });
 
   it('generates the fixtures into a bare Laravel app, with each resource\'s relation routes after its apiResource line', () => {
@@ -353,7 +355,9 @@ describe.skipIf(!LIVE)('laravel (PHP) relation writes live (UDO_LIVE_PHP=1)', ()
         "Route::post('boards/{board}/labels', [BoardController::class, 'attachLabels']);\n" +
         "Route::delete('boards/{board}/labels', [BoardController::class, 'detachLabels']);\n",
     );
-    expect(readdirSync(join(pvApp, 'database/migrations')).filter((f) => /_create_(board_label|board_author|author_follows)_table\.php$/.test(f))).toHaveLength(3);
+    expect(
+      readdirSync(join(pvApp, 'database/migrations')).filter((f) => /_create_(board_label|board_author|board_note|author_follows|author_note)_table\.php$/.test(f)),
+    ).toHaveLength(5);
     run('createdb', ['-h', '127.0.0.1', pvPg]);
     run('mariadb', ['-h127.0.0.1', '-uudo_verify', '-e', `create database ${pvMy}`], mariaEnv());
   }, 180_000);

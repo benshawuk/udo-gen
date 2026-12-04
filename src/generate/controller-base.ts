@@ -324,8 +324,8 @@ function pivotParts(
       '    }',
     );
   }
-  if (endpoints.some((w) => w.scoped)) {
-    out.push('', partial('exists-in-tenant-item').replace(/\n$/, ''));
+  if (endpoints.length > 0) {
+    out.push('', partial('exists-related-item').replace(/\n$/, ''));
   }
 
   return {

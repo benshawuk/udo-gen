@@ -55,5 +55,5 @@ class <%= it.resource %>Request extends FormRequest
             }
         };
     }
-<% } %><% if (it.tenantScopedItems) { %>
-<%~ include('partials/exists-in-tenant-item') %><% } %>}
+<% } %><% if (it.relatedItems) { %>
+<%~ include('partials/exists-related-item') %><% } %>}

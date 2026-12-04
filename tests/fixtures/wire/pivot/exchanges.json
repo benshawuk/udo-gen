@@ -650,13 +650,11 @@
     }
   },
   {
-    "name": "pivot: another tenant's board answers 404",
+    "name": "pivot: another tenant's board answers 404, before its body is validated",
     "request": {
       "method": "PUT",
       "path": "/api/boards/abc-2026-0001/labels",
-      "body": {
-        "items": []
-      }
+      "body": {}
     },
     "response": {
       "status": 404,
@@ -790,17 +788,504 @@
     }
   },
   {
-    "name": "pivot: a numeric id in the path answers 404",
+    "name": "pivot: a numeric id in the path answers 404, before the body is validated",
     "request": {
       "method": "PUT",
       "path": "/api/authors/1/follows",
       "body": {
-        "items": []
+        "items": "not a list"
       }
     },
     "response": {
       "status": 404,
       "bodyShape": "message"
+    }
+  },
+  {
+    "name": "pivot: an item's id that is not an integer is invalid",
+    "request": {
+      "method": "PUT",
+      "path": "/api/boards/scc-2026-0001/labels",
+      "body": {
+        "items": [
+          {
+            "id": "x",
+            "position": 1
+          }
+        ]
+      }
+    },
+    "response": {
+      "status": 422,
+      "body": {
+        "message": "The items.0.id field must be an integer.",
+        "errors": {
+          "items.0.id": [
+            "The items.0.id field must be an integer."
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "pivot: keys an item carries beyond its pivot columns are dropped",
+    "request": {
+      "method": "PUT",
+      "path": "/api/boards/scc-2026-0001/labels",
+      "body": {
+        "items": [
+          {
+            "id": 1,
+            "position": 3,
+            "board_id": 2,
+            "label_id": 9,
+            "created_at": "2020-01-01 00:00:00",
+            "updated_at": "2020-01-01 00:00:00"
+          }
+        ]
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "data": [
+          {
+            "id": 1,
+            "organisation_id": 3,
+            "name": "Urgent",
+            "created_at": "2026-04-01T09:00:00.000000Z",
+            "updated_at": "2026-04-01T09:00:00.000000Z",
+            "pivot": {
+              "board_id": 1,
+              "label_id": 1,
+              "position": 3,
+              "note": "first",
+              "pinned_on": "2026-03-01",
+              "created_at": "2026-04-02T09:00:00.000000Z",
+              "updated_at": "2026-05-02T10:00:00.000000Z"
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "pivot: a repeated item counts once, its last values kept",
+    "request": {
+      "method": "POST",
+      "path": "/api/boards/scc-2026-0001/labels",
+      "body": {
+        "items": [
+          {
+            "id": 3,
+            "position": 4,
+            "note": "first try"
+          },
+          {
+            "id": 3,
+            "position": 5
+          }
+        ]
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "data": [
+          {
+            "id": 1,
+            "organisation_id": 3,
+            "name": "Urgent",
+            "created_at": "2026-04-01T09:00:00.000000Z",
+            "updated_at": "2026-04-01T09:00:00.000000Z",
+            "pivot": {
+              "board_id": 1,
+              "label_id": 1,
+              "position": 1,
+              "note": "first",
+              "pinned_on": "2026-03-01",
+              "created_at": "2026-04-02T09:00:00.000000Z",
+              "updated_at": "2026-04-02T09:00:00.000000Z"
+            }
+          },
+          {
+            "id": 2,
+            "organisation_id": 3,
+            "name": "Backlog",
+            "created_at": "2026-04-01T09:00:00.000000Z",
+            "updated_at": "2026-04-01T09:00:00.000000Z",
+            "pivot": {
+              "board_id": 1,
+              "label_id": 2,
+              "position": 2,
+              "note": null,
+              "pinned_on": null,
+              "created_at": "2026-04-02T09:00:00.000000Z",
+              "updated_at": "2026-04-02T09:00:00.000000Z"
+            }
+          },
+          {
+            "id": 3,
+            "organisation_id": 3,
+            "name": "Review",
+            "created_at": "2026-04-01T09:00:00.000000Z",
+            "updated_at": "2026-04-01T09:00:00.000000Z",
+            "pivot": {
+              "board_id": 1,
+              "label_id": 3,
+              "position": 5,
+              "note": null,
+              "pinned_on": null,
+              "created_at": "2026-05-02T10:00:00.000000Z",
+              "updated_at": "2026-05-02T10:00:00.000000Z"
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "pivot: attach with bare ids adds each id once, a repeated one too",
+    "request": {
+      "method": "POST",
+      "path": "/api/boards/scc-2026-0001/notes",
+      "body": {
+        "ids": [
+          4,
+          4,
+          1
+        ]
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "data": [
+          {
+            "id": 1,
+            "user_id": 7,
+            "reference": "nte-2026-0001",
+            "title": "Mine",
+            "created_at": "2026-04-01T09:00:00.000000Z",
+            "updated_at": "2026-04-01T09:00:00.000000Z",
+            "deleted_at": null,
+            "pivot": {
+              "board_id": 1,
+              "note_id": 1
+            }
+          },
+          {
+            "id": 4,
+            "user_id": 7,
+            "reference": "nte-2026-0004",
+            "title": "Mine too",
+            "created_at": "2026-04-01T09:00:00.000000Z",
+            "updated_at": "2026-04-01T09:00:00.000000Z",
+            "deleted_at": null,
+            "pivot": {
+              "board_id": 1,
+              "note_id": 4
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "pivot: sync with bare ids makes the notes exactly the ones sent",
+    "request": {
+      "method": "PUT",
+      "path": "/api/boards/scc-2026-0001/notes",
+      "body": {
+        "ids": [
+          4,
+          4
+        ]
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "data": [
+          {
+            "id": 4,
+            "user_id": 7,
+            "reference": "nte-2026-0004",
+            "title": "Mine too",
+            "created_at": "2026-04-01T09:00:00.000000Z",
+            "updated_at": "2026-04-01T09:00:00.000000Z",
+            "deleted_at": null,
+            "pivot": {
+              "board_id": 1,
+              "note_id": 4
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "pivot: another user's note is invalid, and is neither linked nor answered",
+    "request": {
+      "method": "POST",
+      "path": "/api/boards/scc-2026-0001/notes",
+      "body": {
+        "ids": [
+          4,
+          2
+        ]
+      }
+    },
+    "response": {
+      "status": 422,
+      "body": {
+        "message": "The selected ids.1 is invalid.",
+        "errors": {
+          "ids.1": [
+            "The selected ids.1 is invalid."
+          ]
+        }
+      }
+    },
+    "then": {
+      "request": {
+        "method": "POST",
+        "path": "/api/boards/scc-2026-0001/notes",
+        "body": {
+          "ids": []
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "data": [
+            {
+              "id": 1,
+              "user_id": 7,
+              "reference": "nte-2026-0001",
+              "title": "Mine",
+              "created_at": "2026-04-01T09:00:00.000000Z",
+              "updated_at": "2026-04-01T09:00:00.000000Z",
+              "deleted_at": null,
+              "pivot": {
+                "board_id": 1,
+                "note_id": 1
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "pivot: an update body cannot link another user's note",
+    "request": {
+      "method": "PATCH",
+      "path": "/api/boards/scc-2026-0001",
+      "body": {
+        "note_ids": [
+          2
+        ]
+      }
+    },
+    "response": {
+      "status": 422,
+      "body": {
+        "message": "The selected note_ids.0 is invalid.",
+        "errors": {
+          "note_ids.0": [
+            "The selected note_ids.0 is invalid."
+          ]
+        }
+      }
+    },
+    "then": {
+      "request": {
+        "method": "POST",
+        "path": "/api/boards/scc-2026-0001/notes",
+        "body": {
+          "ids": []
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "data": [
+            {
+              "id": 1,
+              "user_id": 7,
+              "reference": "nte-2026-0001",
+              "title": "Mine",
+              "created_at": "2026-04-01T09:00:00.000000Z",
+              "updated_at": "2026-04-01T09:00:00.000000Z",
+              "deleted_at": null,
+              "pivot": {
+                "board_id": 1,
+                "note_id": 1
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "pivot: an update body links the user's own notes",
+    "request": {
+      "method": "PATCH",
+      "path": "/api/boards/scc-2026-0001",
+      "body": {
+        "note_ids": [
+          4
+        ]
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "data": {
+          "id": 1,
+          "organisation_id": 3,
+          "reference": "scc-2026-0001",
+          "name": "Roadmap",
+          "created_at": "2026-04-01T09:00:00.000000Z",
+          "updated_at": "2026-04-01T09:00:00.000000Z"
+        }
+      }
+    },
+    "then": {
+      "request": {
+        "method": "POST",
+        "path": "/api/boards/scc-2026-0001/notes",
+        "body": {
+          "ids": []
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "data": [
+            {
+              "id": 4,
+              "user_id": 7,
+              "reference": "nte-2026-0004",
+              "title": "Mine too",
+              "created_at": "2026-04-01T09:00:00.000000Z",
+              "updated_at": "2026-04-01T09:00:00.000000Z",
+              "deleted_at": null,
+              "pivot": {
+                "board_id": 1,
+                "note_id": 4
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "pivot: under tenancy a soft-deleted note is invalid",
+    "request": {
+      "method": "PUT",
+      "path": "/api/boards/scc-2026-0001/notes",
+      "body": {
+        "ids": [
+          3
+        ]
+      }
+    },
+    "response": {
+      "status": 422,
+      "body": {
+        "message": "The selected ids.0 is invalid.",
+        "errors": {
+          "ids.0": [
+            "The selected ids.0 is invalid."
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "pivot: outside tenancy another user's note is invalid",
+    "request": {
+      "method": "PUT",
+      "path": "/api/authors/aut-2026-0001/notes",
+      "body": {
+        "ids": [
+          2
+        ]
+      }
+    },
+    "response": {
+      "status": 422,
+      "body": {
+        "message": "The selected ids.0 is invalid.",
+        "errors": {
+          "ids.0": [
+            "The selected ids.0 is invalid."
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "pivot: outside tenancy a soft-deleted note is read from its table, so it is linked but not answered",
+    "request": {
+      "method": "PUT",
+      "path": "/api/authors/aut-2026-0001/notes",
+      "body": {
+        "ids": [
+          3,
+          1
+        ]
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "data": [
+          {
+            "id": 1,
+            "user_id": 7,
+            "reference": "nte-2026-0001",
+            "title": "Mine",
+            "created_at": "2026-04-01T09:00:00.000000Z",
+            "updated_at": "2026-04-01T09:00:00.000000Z",
+            "deleted_at": null,
+            "pivot": {
+              "author_id": 1,
+              "note_id": 1
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "pivot: a relation write that fails after its row is written leaves neither",
+    "request": {
+      "method": "POST",
+      "path": "/api/boards",
+      "body": {
+        "name": "Doomed",
+        "author_ids": [
+          4
+        ]
+      }
+    },
+    "response": {
+      "status": 500
+    },
+    "then": {
+      "request": {
+        "method": "GET",
+        "path": "/api/boards/scc-2026-0002"
+      },
+      "response": {
+        "status": 404,
+        "bodyShape": "message"
+      }
     }
   }
 ]

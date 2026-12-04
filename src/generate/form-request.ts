@@ -136,8 +136,8 @@ export interface FormRequestContext {
   tenantScopedExists: boolean;
   /** True when at least one rule is a Rule::unique() object. */
   usesUniqueRule: boolean;
-  /** True when a relation write checks its ids through the related model (existsInTenantItem). */
-  tenantScopedItems: boolean;
+  /** True when the body writes a relation, whose ids existsRelatedItem checks. */
+  relatedItems: boolean;
 }
 
 /**
@@ -237,9 +237,9 @@ export function buildFormRequestContext(
       rows.push({ field: row.key, expression: row.expression });
     }
   }
-  const tenantScopedItems = writes.some((w) => w.scoped);
+  const relatedItems = writes.length > 0;
 
-  return { resource: doc.resource, rows, tenantScopedExists, usesUniqueRule, tenantScopedItems };
+  return { resource: doc.resource, rows, tenantScopedExists, usesUniqueRule, relatedItems };
 }
 
 export async function renderFormRequest(

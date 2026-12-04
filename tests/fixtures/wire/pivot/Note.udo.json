@@ -1,0 +1,19 @@
+{
+  // A private note: each user sees only their own (controller.ownedBy), so
+  // another user's note does not exist for a board's or an author's note
+  // writes, and is never linked or answered by them. Soft-deleted.
+  "$schema": "../../../../schema/udo-v1.schema.json",
+  "udoVersion": 1,
+  "resource": "Note",
+  "tenant": false,
+  "routeKey": "reference",
+  "reference": { "prefix": "nte" },
+  "softDeletes": true,
+  "factory": false,
+  "controller": { "mode": "auto", "ownedBy": "user_id" },
+  "fields": {
+    "user_id": { "type": "foreignId", "required": true, "belongsTo": false },
+    "reference": { "type": "string", "format": "reference", "unique": true, "max": 40 },
+    "title": { "type": "string", "required": true, "max": 100 }
+  }
+}

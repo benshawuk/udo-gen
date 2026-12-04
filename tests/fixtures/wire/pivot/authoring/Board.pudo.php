@@ -32,6 +32,9 @@ class Board extends Resource
         $relations->belongsToMany('authors', 'Author')
             ->pivot('board_author')
             ->syncVia('payload');
+        $relations->belongsToMany('notes', 'Note')
+            ->pivot('board_note')
+            ->syncVia('payload', 'endpoint');
     }
 
     public function controller(): Controller

@@ -50,13 +50,19 @@ export const itemsBody = (w: GoPivotWrite) => `${w.name}Items`;
 export const idsBody = (w: GoPivotWrite) => `${w.name}IDs`;
 export const linksFunc = (w: GoPivotWrite) => `${w.name.charAt(0).toLowerCase()}${w.name.slice(1)}Links`;
 
-/** The existence rule for one related id: in the current tenant, or a plain exists on the related table. */
+/**
+ * The existence rule for one related id: in the current tenant, or on the related table directly
+ * (soft-deleted rows included, as Laravel's exists rule reads it), and either way only among the
+ * current user's rows when the related model is owned. It reads `user` and `signedIn`, and
+ * under tenancy `tenant`: see `userLine`.
+ */
 export function existsRule(r: GoResource, w: GoPivotWrite): string {
-  const parent = [...r.models.values()].find((m) => m.table === w.rel.table);
-  if (r.scopeParents) return `udogen.ExistsInTenant(${goString(w.rel.table)}, "id", ${goString(r.tenant!)}, tenant)`;
-  const trashed = parent?.columns.has('deleted_at') ? '.Where("deleted_at", nil)' : '';
-  return `rule.Exists(${goString(w.rel.table)}, "id")${trashed}`;
+  const base = `udogen.ExistsRelated[models.${w.rel.model}](${goString(w.rel.table)}, user, signedIn)`;
+  return r.scopeParents ? `${base}.InTenant(${goString(r.tenant!)}, tenant)` : base;
 }
+
+/** The line that gives a Rules method the current user, for existsRule. */
+export const userLine = '\tuser, signedIn := hooks.CurrentUser(r)';
 
 /** Laravel's rule order for a form's errors, as WIRE 8.5 and 5.4 order them: the fields, then each relation's keys. */
 export function ruleOrder(fieldNames: string[], writes: { key: string; w: GoPivotWrite }[]): string[] {
@@ -101,11 +107,16 @@ export function relationFormItems(
     imports.add(`${r.module}/udogen/hooks`);
     return '\ttenant, _ := hooks.CurrentTenant(r)';
   };
+  const userOf = () => {
+    imports.add(`${r.module}/udogen/hooks`);
+    return userLine;
+  };
   for (const w of writes) {
     const exists = existsRule(r, w);
-    const scoped = exists.startsWith('udogen.ExistsInTenant');
+    const scoped = r.scopeParents;
     imports.add('go.laravel.com/validation/rule');
-    if (exists.includes('udogen.')) imports.add(`${r.module}/udogen`);
+    imports.add(`${r.module}/udogen`);
+    imports.add(`${r.module}/models`);
     if (w.write.items) {
       imports.add('go.laravel.com/db');
       const columns = w.rel.pivot!.columns.filter((c) => w.write.columns.some((wc) => wc.name === c.name));
@@ -131,7 +142,7 @@ export function relationFormItems(
       L.push(`func (f *${itemType(w)}) Rules(r *web.Request) (validation.Rules, error) {`);
       const sets = columns.map((c) => ({ c, set: fieldRules(c, !required(c)) }));
       if (scoped || sets.some((s) => s.set.usesTenant)) L.push(tenantLine());
-      else L.push('\t_ = r');
+      L.push(userOf());
       L.push('');
       L.push('\treturn validation.For(f,');
       L.push(`\t\trule.Field(&f.ID, rule.Required, ${exists}),`);
@@ -180,8 +191,10 @@ export function relationFormItems(
       L.push('');
       L.push(`// Rules: the list is present and a list${list.elem === 'int64' ? ', and each id an integer that exists' : ''}.`);
       L.push(`func (f *${list.type}) Rules(r *web.Request) (validation.Rules, error) {`);
-      if (list.elem === 'int64' && scoped) L.push(tenantLine());
-      else L.push('\t_ = r');
+      if (list.elem === 'int64') {
+        if (scoped) L.push(tenantLine());
+        L.push(userOf());
+      } else L.push('\t_ = r');
       L.push('');
       L.push('\treturn validation.For(f,');
       const each = list.elem === 'int64' ? `, rule.Each(${exists}).Invalid("The :attribute field must be an integer.")` : '';
@@ -204,21 +217,24 @@ export function payloadFields(r: GoResource): { name: string; type: string; tag:
 }
 
 /** The rule.Field lines of a form's relation fields: a list when sent, each id checked. */
-export function payloadRuleLines(r: GoResource, imports: Set<string>): { lines: string[]; usesTenant: boolean } {
+export function payloadRuleLines(r: GoResource, imports: Set<string>): { lines: string[]; usesTenant: boolean; usesUser: boolean } {
   const fields = payloadFields(r);
   let usesTenant = false;
+  let usesUser = false;
   const lines = goPayloadWrites(r).map((w, i) => {
     imports.add(`${r.module}/udogen`);
     const f = fields[i]!;
     let each = '';
     if (!w.write.items) {
+      imports.add(`${r.module}/models`);
       const exists = existsRule(r, w);
-      if (exists.startsWith('udogen.ExistsInTenant')) usesTenant = true;
+      if (r.scopeParents) usesTenant = true;
+      usesUser = true;
       each = `, rule.Each(${exists}).Invalid("The :attribute field must be an integer.")`;
     }
     return `\t\trule.Field(&f.${f.name}, udogen.NotNull("array")${each}).Invalid("The :attribute field must be an array."),`;
   });
-  return { lines, usesTenant };
+  return { lines, usesTenant, usesUser };
 }
 
 /** A form's writeRelations method: syncs each relation the body names, inside the caller's transaction. */

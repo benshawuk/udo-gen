@@ -18,6 +18,7 @@ func Author(r *gudo.Resource) {
 		PivotColumns(func(t *gudo.Blueprint) {
 			t.Boolean("muted").Default(false)
 		}).SyncVia("endpoint")
+	rel.BelongsToMany("notes", "Note").Pivot("author_note").SyncVia("endpoint")
 
 	r.Controller(gudo.AutoController().EagerLoad("follows"))
 }

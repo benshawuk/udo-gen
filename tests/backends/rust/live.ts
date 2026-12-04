@@ -48,6 +48,7 @@ export const UDOS = [
   'tests/backends/rust/fixtures/Organisation.udo.json',
   'tests/backends/rust/fixtures/Client.udo.json',
   // The relation-write fixtures (docs/WIRE.md section 5.4), each pivot's tables first.
+  'tests/fixtures/wire/pivot/Note.udo.json',
   'tests/fixtures/wire/pivot/Author.udo.json',
   'tests/fixtures/wire/pivot/Label.udo.json',
   'tests/fixtures/wire/pivot/Board.udo.json',

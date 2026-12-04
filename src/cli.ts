@@ -25,6 +25,7 @@ import {
   loadUdos,
   pendingSchemaChange,
   planAndGenerateMany,
+  cycleWithSiblings,
   type LoadedUdo,
 } from './generate/batch.js';
 import {
@@ -399,6 +400,8 @@ program
         out.finish(1);
       }
       docs = [{ path: result.filePath, doc: result.document }];
+      const cycle = cycleWithSiblings(resolve(options.out), result.document, resolve(result.filePath));
+      if (cycle) out.fail(1, 'order', cycle, 'Nothing was written. Run udo gen on the directory.');
       let plan: PlannedAction[];
       try {
         plan = await planAndGenerate(result.document, genOptions);

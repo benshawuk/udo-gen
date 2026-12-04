@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, statSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { loadProjectConfig } from '../config.js';
 import { isUdoFile, parseUdoFile } from '../parse.js';
 import type { UdoDocument } from '../types.js';
@@ -226,6 +226,57 @@ export function dependencies(docs: UdoDocument[], options: OrderOptions = {}): M
   const deps = new Map<string, Set<string>>(docs.map((d) => [d.resource, new Set<string>()]));
   for (const edge of dependencyEdges(docs, options)) deps.get(edge.from)!.add(edge.to);
   return deps;
+}
+
+/**
+ * Why one UDO cannot be generated on its own: it is in a foreign-key cycle
+ * with other UDOs of its directory whose tables are not created yet. On its
+ * own its create migration would have a key to a table that can only be
+ * created after it, and the other's create migration a key back, so no order
+ * of the two runs. A batch breaks the cycle at a nullable key; one file
+ * cannot. Null when there is no such cycle (the sibling UDOs are read only
+ * when the document references a table with no create migration yet).
+ */
+export function cycleWithSiblings(root: string, doc: UdoDocument, file: string): string | null {
+  if (doc.typeOnly === true) return null;
+  const dir = join(root, MIGRATIONS_DIR);
+  const names = existsSync(dir) ? readdirSync(dir) : [];
+  if (!needsCreateMigration(root, doc, names)) return null;
+  const created = (table: string) => names.some((f) => /\.(php|go|rs)$/.test(f) && f.replace(/\.(php|go|rs)$/, '').endsWith(`_create_${table}_table`));
+  const own = tableOf(doc);
+  const waiting = Object.values(doc.fields).some(
+    (f) => f.type === 'foreignId' && f.references && f.references.split('.')[0] !== own && !created(f.references.split('.')[0]!),
+  );
+  if (!waiting) return null;
+  const others = loadUdos([dirname(file)]).docs.map((d) => d.doc).filter((d) => d.resource !== doc.resource);
+  const edges = dependencyEdges([doc, ...others], { root });
+  // A path from the document back to itself.
+  const path = (from: string, seen: Set<string>): DependencyEdge[] | null => {
+    for (const e of edges.filter((e) => e.from === from)) {
+      if (e.to === doc.resource) return [e];
+      if (seen.has(e.to)) continue;
+      seen.add(e.to);
+      const rest = path(e.to, seen);
+      if (rest) return [e, ...rest];
+    }
+    return null;
+  };
+  const cycle = path(doc.resource, new Set());
+  if (!cycle) return null;
+  const tables = new Map([doc, ...others].map((d) => [d.resource, tableOf(d)]));
+  const members = [...new Set(cycle.map((e) => e.to))].filter((r) => r !== doc.resource);
+  const keys = cycle.map((e) => `${e.from}.${e.field} -> ${tables.get(e.to)}`).join(', ');
+  return (
+    `${doc.resource} is in a foreign-key cycle with ${members.join(', ')} (${keys}), whose ${members.length === 1 ? 'table is' : 'tables are'} not created yet: ` +
+    `generated on its own, its create migration would need a table that can only be created after it. ` +
+    `Generate the cycle together: \`udo gen ${relativeDir(root, dirname(file))}\` creates the tables and adds a nullable key of the cycle in a migration of its own` +
+    (cycle.some((e) => e.deferrable) ? '.' : ' (make one of those keys nullable first).')
+  );
+}
+
+function relativeDir(root: string, dir: string): string {
+  const rel = relative(root, dir);
+  return rel === '' ? './' : rel.startsWith('..') ? `${dir}/` : `${rel}/`;
 }
 
 /** A foreign-key cycle that cannot be broken: every key in it is required. */

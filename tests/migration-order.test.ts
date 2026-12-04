@@ -269,7 +269,7 @@ describe('udo check verifies the order rule over the whole folder', () => {
       '2026_01_01_000000_x.php',
       "<?php\nreturn new class extends Migration {\n public function up(): void {\n Schema::create('orders', function (Blueprint $table) {\n $table->foreignId('customer_id')->constrained('customers');\n $table->foreignId('order_line_id')->constrained();\n $table->foreign('tag_id')->references('id')->on('tags');\n });\n Schema::table('regions', fn ($t) => null);\n }\n public function down(): void { Schema::create('gone', fn () => null); }\n};",
     );
-    expect(php).toMatchObject({ creates: ['orders'], alters: ['regions'], references: ['customers', 'tags', 'order_lines'] });
+    expect(php).toMatchObject({ creates: ['orders'], alters: ['regions'], references: ['customers', 'order_lines', 'tags'] });
     const go = describeMigration(
       '2026_01_01_000000_x.go',
       'func f(ctx context.Context) error {\n\treturn schema.Create(ctx, "orders", func(table *schema.Blueprint) {\n\t\ttable.ForeignID("customer_id").References("customers")\n\t})\n}\nfunc g(ctx context.Context) error { return schema.Alter(ctx, "regions", nil) }',

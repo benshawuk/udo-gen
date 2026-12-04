@@ -4,7 +4,8 @@ import type { UdoDocument } from '../types.js';
 import { defaultTable } from '../utils/naming.js';
 import { pivotSpecs, type PivotSpec } from '../utils/pivot.js';
 import type { ArtifactContext, EmitHelpers, PlannedAction } from './adapter.js';
-import { formatStamp, stampTime } from './migration-stamp.js';
+import { describeMigration } from './migration-order.js';
+import { formatStamp, nextStampTime, stampTime } from './migration-stamp.js';
 
 /**
  * The create-once pivot migration every backend writes for a belongsToMany
@@ -63,22 +64,15 @@ const QUOTE = '[\'"`]';
 
 /**
  * Whether a migration's source creates `table`, on any of the three
- * backends: a `create(` call whose first argument, after an optional context
- * (Go's `ctx`), is the quoted table, whatever its receiver and spacing
+ * backends, read as the order rule reads it (migration-order.ts): a
+ * `create(` call whose first argument, after an optional context (Go's
+ * `ctx`), is the quoted table, whatever its receiver and spacing
  * (`Schema::connection('x')->create( 't'`, `schema.Create(ctx, "t"`,
- * `.create("t"`); a rename into the table; or raw SQL that creates or renames
- * into it.
+ * `.create("t"`); a rename into the table; or raw SQL in a string that
+ * creates or renames into it.
  */
-export function createsTable(source: string, table: string): boolean {
-  const t = escape(table);
-  const name = `${QUOTE}?${t}${QUOTE}?(?![\\w$])`;
-  return [
-    new RegExp(`\\bcreate\\s*\\(\\s*(?:[A-Za-z_$][\\w$.]*\\s*,\\s*)?${QUOTE}${t}${QUOTE}`, 'i'),
-    new RegExp(`\\brename\\s*\\([^;{}]*?,\\s*${QUOTE}${t}${QUOTE}\\s*\\)`, 'i'),
-    new RegExp(`\\bcreate\\s+(?:temporary\\s+)?table\\s+(?:if\\s+not\\s+exists\\s+)?${name}`, 'i'),
-    new RegExp(`\\brename\\s+table\\s+\\S+\\s+to\\s+${name}`, 'i'),
-    new RegExp(`\\brename\\s+to\\s+${name}`, 'i'),
-  ].some((pattern) => pattern.test(source));
+export function createsTable(source: string, table: string, ext: string = '.php'): boolean {
+  return describeMigration(`x${ext}`, source).creates.includes(table);
 }
 
 /** Whether a migration's source mentions the quoted table at all: a name it may create through a variable. */
@@ -235,7 +229,7 @@ export async function planPivotMigrations(
     const spec: PivotSpec = { ...declared, relatedTable: tables.get(declared.model) ?? declared.relatedTable };
     const files = migrationFiles(dirs, format.ext, helpers);
     const named = (table: string) => files.find((f) => f.name.endsWith(`_create_${table}_table${format.ext}`)) ?? null;
-    const creator = (table: string) => named(table) ?? files.find((f) => createsTable(source(f), table)) ?? null;
+    const creator = (table: string) => named(table) ?? files.find((f) => createsTable(source(f), table, format.ext)) ?? null;
     const both = differs
       ? `${spec.table}: both sides of the relation declare pivot columns, and ${differs}. Declare the columns on one side and a bare pivot on the other; the migration holds one side's.`
       : undefined;
@@ -280,7 +274,7 @@ export async function planPivotMigrations(
       skip('SKIP-MIGRATION-PRESENT', existing.path, `pivot ${spec.table}: existing create migration found`, lacking(existing));
       continue;
     }
-    const inside = existing ? null : files.find((f) => createsTable(source(f), spec.table));
+    const inside = existing ? null : files.find((f) => createsTable(source(f), spec.table, format.ext));
     if (inside) {
       skip('SKIP-MIGRATION-PRESENT', inside.path, `pivot ${spec.table}: created by ${rel(inside.path)}`, lacking(inside));
       continue;

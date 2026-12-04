@@ -512,20 +512,24 @@ describe('pivot migrations: never a second create table in an existing app', () 
     const later = skeleton('laravel');
     await gen(tag(), later, 'laravel');
     await gen({ ...project(), relationships: {} }, later, 'laravel', LATER);
-    const added = await gen(project(), later, 'laravel', () => new Date(2026, 5, 1, 0, 0, 0));
+    const added = await gen(project(), later, 'laravel', () => new Date(Date.UTC(2026, 5, 1, 0, 0, 0)));
     expect(pivotActions(added).map((a) => a.kind)).toEqual(['WRITE']);
     expect(migrations(later)).toContain(`${OURS}.php`);
   });
 
   it('reads each form of a create, a rename and raw SQL, and nothing that merely names a longer table', () => {
     expect(createsTable("Schema::connection('pgsql')->create('project_tag', fn () => null);", 'project_tag')).toBe(true);
-    expect(createsTable('schema.Create(ctx, "project_tag", f)', 'project_tag')).toBe(true);
-    expect(createsTable('.create(\n  "project_tag",', 'project_tag')).toBe(true);
+    expect(createsTable('schema.Create(ctx, "project_tag", f)', 'project_tag', '.go')).toBe(true);
+    expect(createsTable('tx.schema().create(\n  "project_tag",', 'project_tag', '.rs')).toBe(true);
     expect(createsTable("Schema::rename('old', 'project_tag');", 'project_tag')).toBe(true);
-    expect(createsTable('RENAME TABLE old TO project_tag', 'project_tag')).toBe(true);
-    expect(createsTable('ALTER TABLE old RENAME TO "project_tag"', 'project_tag')).toBe(true);
+    // Raw SQL counts inside a string, as a migration runs it.
+    expect(createsTable("DB::statement('RENAME TABLE old TO project_tag');", 'project_tag')).toBe(true);
+    expect(createsTable(`DB::statement('ALTER TABLE old RENAME TO "project_tag"');`, 'project_tag')).toBe(true);
+    expect(createsTable('_, err := db.Exec(ctx, `CREATE TABLE "project_tag" (id int)`)', 'project_tag', '.go')).toBe(true);
     expect(createsTable("Schema::create('project_tags', fn () => null);", 'project_tag')).toBe(false);
-    expect(createsTable('CREATE TABLE project_tags (id int)', 'project_tag')).toBe(false);
+    expect(createsTable("DB::statement('CREATE TABLE project_tags (id int)');", 'project_tag')).toBe(false);
+    // ... and never in a comment.
+    expect(createsTable("// Schema::create('project_tag', fn () => null);\n/* CREATE TABLE project_tag */", 'project_tag')).toBe(false);
     expect(createsTable("Schema::rename('project_tag', 'project_tags');", 'project_tag')).toBe(false);
     expect(mentionsTable("const TABLE = 'project_tag';", 'project_tag')).toBe(true);
     expect(mentionsTable("$table->foreignId('project_tag_id');", 'project_tag')).toBe(false);

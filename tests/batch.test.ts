@@ -247,16 +247,20 @@ describe('migration stamps run after the last run', () => {
     expect(order.indexOf('create_reviews_table')).toBeGreaterThan(order.indexOf('create_deltas_table'));
   });
 
-  it('laravel: an alter written in the second of a create sorts after it', async () => {
-    const root = project();
+  it.each(BACKENDS)('%s: an alter written while the newest migration is dated ahead of the clock sorts after it', async (backend, ext) => {
+    const root = anyBackendProject();
     const team = doc('Team');
     const member = doc('Member', { team_id: fk('teams', true) });
-    await planAndGenerateMany([team, member], { out: root, now: () => T0 });
+    // A batch dated a day ahead of the real clock the CLI's `udo migrate` runs on,
+    // so an alter stamped from the raw clock would sort before create_members.
+    const ahead = new Date(Date.now() + 24 * 3600 * 1000);
+    await planAndGenerateMany([team, member], { out: root, now: () => ahead, backend });
     writeUdos(root, [doc('Team', { owner_id: fk('members', true) }), member]);
-    const result = cli(['migrate', 'udo/Team.udo.json'], root);
+    const result = cli(['migrate', 'udo/Team.udo.json', '--backend', backend], root);
     expect(result.status, result.stderr).toBe(0);
-    const order = migrationOrder(root, '.php');
-    expect(order.indexOf('alter_teams_table')).toBeGreaterThan(order.indexOf('create_members_table'));
+    const order = migrationOrder(root, ext);
+    const alter = order.findIndex((name) => /^(alter_teams_table|add_owner_id_to_teams(_table)?)$/.test(name));
+    expect(alter).toBeGreaterThan(order.indexOf('create_members_table'));
   }, 30_000);
 });
 

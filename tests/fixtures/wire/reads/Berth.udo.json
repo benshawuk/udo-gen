@@ -2,7 +2,8 @@
   // The unpaginated wire fixture (docs/WIRE.md section 7.4): index answers
   // the whole collection as {"data": [...]}, sorted, with no links or meta,
   // and still searches with ?q=, here over a column named after an SQL
-  // reserved word, which every backend must quote (section 10.1).
+  // reserved word, which every backend must quote (section 10.1). A berth
+  // lies at a pontoon or a buoy, exactly one (section 8.7).
   "$schema": "../../../../schema/udo-v1.schema.json",
   "udoVersion": 1,
   "resource": "Berth",
@@ -11,6 +12,9 @@
   "fields": {
     "name": { "type": "string", "required": true, "max": 60 },
     "group": { "type": "string", "nullable": true, "max": 40 },
-    "length_m": { "type": "integer", "nullable": true }
-  }
+    "length_m": { "type": "integer", "nullable": true },
+    "pontoon": { "type": "string", "nullable": true, "max": 20 },
+    "buoy": { "type": "string", "nullable": true, "max": 20 }
+  },
+  "exclusive": [{ "columns": ["pontoon", "buoy"], "required": true }]
 }

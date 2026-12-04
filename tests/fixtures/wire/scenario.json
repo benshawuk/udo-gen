@@ -161,8 +161,8 @@
     { "id": 11, "organisation_id": 3, "name": "Tools\\Spares", "email": null, "deleted_at": null }
   ],
   "berths": [
-    { "id": 1, "name": "North Quay", "group": "Inner basin", "length_m": 120 },
-    { "id": 2, "name": "East Wall", "group": null, "length_m": null },
-    { "id": 3, "name": "South Quay", "group": "Outer basin", "length_m": 80 }
+    { "id": 1, "name": "North Quay", "group": "Inner basin", "length_m": 120, "pontoon": "P1", "buoy": null },
+    { "id": 2, "name": "East Wall", "group": null, "length_m": null, "pontoon": null, "buoy": "B2" },
+    { "id": 3, "name": "South Quay", "group": "Outer basin", "length_m": 80, "pontoon": "P3", "buoy": null }
   ]
 }

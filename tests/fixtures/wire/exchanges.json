@@ -1717,19 +1717,25 @@
             "id": 2,
             "name": "East Wall",
             "group": null,
-            "length_m": null
+            "length_m": null,
+            "pontoon": null,
+            "buoy": "B2"
           },
           {
             "id": 1,
             "name": "North Quay",
             "group": "Inner basin",
-            "length_m": 120
+            "length_m": 120,
+            "pontoon": "P1",
+            "buoy": null
           },
           {
             "id": 3,
             "name": "South Quay",
             "group": "Outer basin",
-            "length_m": 80
+            "length_m": 80,
+            "pontoon": "P3",
+            "buoy": null
           }
         ]
       }
@@ -1749,13 +1755,17 @@
             "id": 1,
             "name": "North Quay",
             "group": "Inner basin",
-            "length_m": 120
+            "length_m": 120,
+            "pontoon": "P1",
+            "buoy": null
           },
           {
             "id": 3,
             "name": "South Quay",
             "group": "Outer basin",
-            "length_m": 80
+            "length_m": 80,
+            "pontoon": "P3",
+            "buoy": null
           }
         ]
       }
@@ -1775,9 +1785,158 @@
             "id": 1,
             "name": "North Quay",
             "group": "Inner basin",
-            "length_m": 120
+            "length_m": 120,
+            "pontoon": "P1",
+            "buoy": null
           }
         ]
+      }
+    }
+  },
+  {
+    "name": "exclusive: a store that fills both columns of a group fails on each",
+    "request": {
+      "method": "POST",
+      "path": "/api/berths",
+      "body": {
+        "name": "West Quay",
+        "pontoon": "P4",
+        "buoy": "B4"
+      }
+    },
+    "response": {
+      "status": 422,
+      "body": {
+        "message": "The pontoon field prohibits buoy from being present. (and 1 more error)",
+        "errors": {
+          "pontoon": [
+            "The pontoon field prohibits buoy from being present."
+          ],
+          "buoy": [
+            "The buoy field prohibits pontoon from being present."
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "exclusive: a store that fills no column of a required group fails on each",
+    "request": {
+      "method": "POST",
+      "path": "/api/berths",
+      "body": {
+        "name": "West Quay",
+        "pontoon": null
+      }
+    },
+    "response": {
+      "status": 422,
+      "body": {
+        "message": "The pontoon field is required when none of buoy are present. (and 1 more error)",
+        "errors": {
+          "pontoon": [
+            "The pontoon field is required when none of buoy are present."
+          ],
+          "buoy": [
+            "The buoy field is required when none of pontoon are present."
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "exclusive: a store that fills one column is created",
+    "request": {
+      "method": "POST",
+      "path": "/api/berths",
+      "body": {
+        "name": "West Quay",
+        "buoy": "B4"
+      }
+    },
+    "response": {
+      "status": 201,
+      "body": {
+        "data": {
+          "id": 4,
+          "name": "West Quay",
+          "group": null,
+          "length_m": null,
+          "pontoon": null,
+          "buoy": "B4"
+        }
+      }
+    }
+  },
+  {
+    "name": "exclusive: an update that fills both columns fails on each",
+    "request": {
+      "method": "PATCH",
+      "path": "/api/berths/1",
+      "body": {
+        "pontoon": "P1",
+        "buoy": "B9"
+      }
+    },
+    "response": {
+      "status": 422,
+      "body": {
+        "message": "The pontoon field prohibits buoy from being present. (and 1 more error)",
+        "errors": {
+          "pontoon": [
+            "The pontoon field prohibits buoy from being present."
+          ],
+          "buoy": [
+            "The buoy field prohibits pontoon from being present."
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "exclusive: an update that sends none of the group passes",
+    "request": {
+      "method": "PATCH",
+      "path": "/api/berths/1",
+      "body": {
+        "length_m": 125
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "data": {
+          "id": 1,
+          "name": "North Quay",
+          "group": "Inner basin",
+          "length_m": 125,
+          "pontoon": "P1",
+          "buoy": null
+        }
+      }
+    }
+  },
+  {
+    "name": "exclusive: an update moves the value by sending the old column as null",
+    "request": {
+      "method": "PATCH",
+      "path": "/api/berths/1",
+      "body": {
+        "pontoon": null,
+        "buoy": "B9"
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "data": {
+          "id": 1,
+          "name": "North Quay",
+          "group": "Inner basin",
+          "length_m": 120,
+          "pontoon": null,
+          "buoy": "B9"
+        }
       }
     }
   }

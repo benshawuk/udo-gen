@@ -270,6 +270,16 @@ describe('read wire fixtures: search and unpaginated', () => {
     }
   });
 
+  it('answers the exclusive group\'s writes with the FormRequest\'s messages, and a store with one column', () => {
+    const prohibits = (c: string, o: string) => `The ${c} field prohibits ${o} from being present.`;
+    expect(byName('exclusive: a store that fills both columns of a group fails on each').response.body).toEqual(
+      encodeValidationError({ pontoon: [prohibits('pontoon', 'buoy')], buoy: [prohibits('buoy', 'pontoon')] }),
+    );
+    const created = byName('exclusive: a store that fills one column is created');
+    expect(created.response.body).toEqual({ data: encodeResource(berth, { id: 4, ...(created.request.body as Row), group: null, length_m: null, pontoon: null }) });
+    expect(berth.exclusive).toEqual([{ columns: ['pontoon', 'buoy'], required: true }]);
+  });
+
   it('answers an unpaginated collection whole, sorted, with no links or meta', () => {
     const all = [...seeded.berths].sort(byNameColumn).map((r) => encodeResource(berth, r));
     expect(byName('unpaginated: index answers the whole collection with no links or meta').response.body).toEqual({ data: all });

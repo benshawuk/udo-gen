@@ -5,7 +5,7 @@
 // for tests/backends/php/live.test.ts. UDO_LARAVEL_VENDOR names a Laravel
 // app's vendor directory, used read-only. Usage:
 //   php verify.php <app dir> <driver> <database> setup|issue|hold|check|resource|stale|retry|days
-//   php verify.php <app dir> <driver> <database> contract|encoders|unfinished|reads
+//   php verify.php <app dir> <driver> <database> contract|encoders|unfinished|reads|writes
 declare(strict_types=1);
 
 [$self, $appDir, $driver, $database, $mode] = $argv + [null, null, null, null, null];
@@ -122,6 +122,29 @@ if ($mode === 'reads') {
         $response = $controllers[$m[1]]->index()->toResponse($request);
         echo json_encode(['name' => $x['name'], 'status' => $response->getStatusCode(), 'body' => json_decode($response->getContent())],
             JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n";
+    }
+    exit(0);
+}
+
+if ($mode === 'writes') {
+    // The exclusive-group exchanges (docs/WIRE.md section 8.7) through the
+    // generated BerthRequest's rules and Laravel's validator with its English
+    // lines. Prints one JSON line per exchange: 422 with the body a failed
+    // FormRequest answers, or "passes".
+    $lines = getenv('UDO_LARAVEL_VENDOR') . '/laravel/framework/src/Illuminate/Translation/lang';
+    $translator = new Illuminate\Translation\Translator(new Illuminate\Translation\FileLoader(new Illuminate\Filesystem\Filesystem(), $lines), 'en');
+    $factory = new Illuminate\Validation\Factory($translator, $container);
+    $wire = getenv('UDO_WIRE_DIR');
+    foreach (json_decode(file_get_contents("$wire/exchanges.json"), true) as $x) {
+        if (! str_starts_with($x['name'], 'exclusive: ')) continue;
+        $request = App\Http\Requests\BerthRequest::create($x['request']['path'], $x['request']['method'], $x['request']['body'] ?? []);
+        $validator = $factory->make($request->all(), $request->rules());
+        $answer = ['name' => $x['name'], 'status' => 'passes', 'body' => null];
+        if ($validator->fails()) {
+            $failure = new Illuminate\Validation\ValidationException($validator);
+            $answer = ['name' => $x['name'], 'status' => 422, 'body' => ['message' => $failure->getMessage(), 'errors' => $validator->errors()->messages()]];
+        }
+        echo json_encode($answer, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n";
     }
     exit(0);
 }

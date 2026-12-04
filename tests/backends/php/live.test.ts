@@ -110,6 +110,27 @@ describe.skipIf(!LIVE)('laravel (PHP) route keys live (UDO_LIVE_PHP=1)', () => {
       }
     }, 120_000);
 
+    it(`validates the exclusive-group exchanges through the generated FormRequest on ${label}`, () => {
+      const wire = join(repo, 'tests/fixtures/wire');
+      const answers = run('php', [join(here, 'verify.php'), app, driver, database, 'writes'], { ...process.env, UDO_WIRE_DIR: wire })
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line) as { name: string; status: number | 'passes'; body: unknown });
+      const expected = (JSON.parse(readFileSync(join(wire, 'exchanges.json'), 'utf8')) as {
+        name: string;
+        response: { status: number; body: unknown };
+      }[]).filter((x) => x.name.startsWith('exclusive: '));
+      expect(answers.map((a) => a.name)).toEqual(expected.map((x) => x.name));
+      for (const [i, x] of expected.entries()) {
+        if (x.response.status === 422) {
+          expect(answers[i]!.status, x.name).toBe(422);
+          expect(JSON.stringify(answers[i]!.body), x.name).toBe(JSON.stringify(x.response.body));
+        } else {
+          expect(answers[i]!.status, x.name).toBe('passes');
+        }
+      }
+    }, 120_000);
+
     it(`issues the next number inside a transaction that has already read, and after a lock wait, on ${label}`, () => {
       verify(driver, database, 'setup');
       const out = verify(driver, database, 'stale');

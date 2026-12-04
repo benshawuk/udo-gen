@@ -804,12 +804,14 @@ resource:
 - `reads/Supplier.udo.json` and `reads/Berth.udo.json`: the read knobs
   (sections 7.4 and 10.1), a tenant-scoped, soft-deleting resource searched
   over two columns with a page size of 2, and an unpaginated one searched
-  over `name` and a column named `group`, an SQL reserved word.
+  over `name` and a column named `group`, an SQL reserved word, whose
+  `pontoon` and `buoy` form a required exclusive group (section 8.7).
   `scenario.json` seeds `suppliers` (including a soft-deleted row and another
   tenant's, both matching the search term) and `berths`; the exchanges named
-  `search: ...` and `unpaginated: ...` cover them. The PHP live suite answers
-  them through the generated controller bases themselves, on PostgreSQL and
-  MariaDB.
+  `search: ...`, `unpaginated: ...` and `exclusive: ...` cover them. The PHP
+  live suite answers the reads through the generated controller bases
+  themselves, and checks the writes' 422 bodies through the generated
+  BerthRequest's rules and Laravel's validator, on PostgreSQL and MariaDB.
 
 `tests/support/wire-reference.ts` is a reference encoder for the read side
 (`encodeResource`, `encodePage`, `encodeValidationError`, `encodeValue`), and
@@ -893,6 +895,11 @@ the fixture exchange that tests it, where there is one.
 - [ ] WIRE-40 Search columns are quoted as identifiers: a column named
   `group` searches like any other on PostgreSQL and MariaDB (`search: a
   column named after a reserved word is quoted`).
+- [ ] WIRE-41 An exclusive group refuses a store or update that fills two of
+  its columns, with `prohibits` on each, and a store that fills none of a
+  required group, with `required_without_all` on each; one column passes, an
+  update may leave the group out, and an update moves the value by sending
+  the old column as `null` (the exchanges named `exclusive: ...`).
 
 **Writes**
 

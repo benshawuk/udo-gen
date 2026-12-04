@@ -300,7 +300,11 @@ describe.skipIf(!LIVE)('laravel-go live (UDO_LIVE_GO=1)', () => {
       const child = await serve(database.url(), database.port + 20);
       try {
         const sql = pivotSeedSql(database.driver);
-        const results = await replayPivots(database.port + 20, () => runPivotSql(database.driver, database.name, sql, sqlEnv(database.driver)));
+        const results = await replayPivots(database.port + 20, () => runPivotSql(database.driver, database.name, sql, sqlEnv(database.driver)), {}, {
+          driver: database.driver,
+          name: database.name,
+          env: sqlEnv(database.driver),
+        });
         expect(results.filter((r) => !r.ok).map((r) => `${r.name}: ${r.problems.join('; ')}`)).toEqual([]);
         expect(results.length).toBe(pivotExchanges().length);
         runPivotSql(database.driver, database.name, sql, sqlEnv(database.driver));

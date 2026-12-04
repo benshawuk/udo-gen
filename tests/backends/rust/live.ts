@@ -728,7 +728,11 @@ export async function runLive(options: { keep?: boolean; drivers?: Driver[] } = 
         ok: failed.length === 0,
         detail: `${replays[driver]!.length - failed.length}/${replays[driver]!.length} passed${failed.map((f) => `\n${f.name}: ${f.problems.join('; ')}`).join('')}`,
       });
-      const pivots = await replayPivots(port, () => runPivotSql(driver, database, pivotSeedSql(driver), sqlEnv(driver)), USER_HEADER);
+      const pivots = await replayPivots(port, () => runPivotSql(driver, database, pivotSeedSql(driver), sqlEnv(driver)), USER_HEADER, {
+        driver,
+        name: database,
+        env: sqlEnv(driver),
+      });
       const pivotFailed = pivots.filter((r) => !r.ok);
       steps.push({
         name: `relation write exchanges on ${driver}`,

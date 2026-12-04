@@ -556,7 +556,7 @@ describe.skipIf(!LIVE)('laravel (PHP) relation writes live (UDO_LIVE_PHP=1)', ()
       const server = serve(port, { ...env, PHP_CLI_SERVER_WORKERS: '8' });
       await new Promise((done) => setTimeout(done, 1500));
       const sqlEnv = driver === 'mariadb' ? mariaEnv() : process.env;
-      const results = await replayPivots(port, () => runPivotSql(driver, database, pivotSeedSql(driver), sqlEnv));
+      const results = await replayPivots(port, () => runPivotSql(driver, database, pivotSeedSql(driver), sqlEnv), {}, { driver, name: database, env: sqlEnv });
       runPivotSql(driver, database, pivotSeedSql(driver), sqlEnv);
       const concurrent = await concurrentAttach(port);
       runPivotSql(driver, database, pivotSeedSql(driver), sqlEnv);

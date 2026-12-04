@@ -14,8 +14,10 @@ import { fileURLToPath } from 'node:url';
  * without reseeding (to read back what a write did), and `relationOrder:
  * "any"`, which compares the related rows of a loaded relation as a set (WIRE
  * leaves their order open; a relation endpoint's answer is in related id order
- * and is compared as is). Keys inside a related object are compared in any
- * order (WIRE section 11); everything else keeps its key order.
+ * and is compared as is). A `then` step may instead read rows from the
+ * database itself (`rows`), for a link no request may see. Keys inside a
+ * related object are compared in any order (WIRE section 11); everything
+ * else keeps its key order.
  *
  * Every request names its user in `X-Udo-User`: the scenario's `authUserId`,
  * or the step's `as`, another user's id or `null` for a guest (sent as
@@ -34,9 +36,43 @@ interface Step {
   relationOrder?: 'any';
 }
 
+/**
+ * A read of the database itself, for what no request may see (a link another
+ * tenant made): the rows `sql` selects, each a list of its column values in
+ * order, compared as text.
+ */
+interface RowsStep {
+  rows: { sql: string; expect: (string | number | null)[][] };
+}
+
 export interface PivotExchange extends Step {
   name: string;
-  then?: Step | Step[];
+  then?: Step | RowsStep | (Step | RowsStep)[];
+}
+
+/** Where a replay reads rows from (a RowsStep): the database the backend serves. */
+export interface PivotDatabase {
+  driver: Driver;
+  name: string;
+  env?: NodeJS.ProcessEnv;
+}
+
+/** The rows `sql` selects, each a list of its column values as text (NULL as null). */
+export function selectRows(db: PivotDatabase, sql: string): (string | null)[][] {
+  const out = runScript(db.driver, db.name, `${sql.replace(/;?\s*$/, ';')}\n`, db.env ?? process.env);
+  return out
+    .split('\n')
+    .filter((line) => line.trim() !== '')
+    .map((line) => line.split(db.driver === 'postgres' ? '|' : '\t').map((v) => (v === '' || v === 'NULL' ? null : v)));
+}
+
+function rowsStep(db: PivotDatabase | undefined, s: RowsStep, label: string): string[] {
+  if (!db) return [`${label}a database read needs the database: pass it to replayPivots`];
+  const actual = selectRows(db, s.rows.sql);
+  const expected = s.rows.expect.map((row) => row.map((v) => (v === null ? null : String(v))));
+  return JSON.stringify(actual) === JSON.stringify(expected)
+    ? []
+    : [`${label}${s.rows.sql}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`];
 }
 
 export interface PivotScenario {
@@ -248,6 +284,7 @@ export async function replayPivots(
   port: number,
   reseed: () => void,
   headers: Record<string, string> = {},
+  db?: PivotDatabase,
 ): Promise<PivotResult[]> {
   const clock = pivotScenario().clock.replace(/Z$/, '.000000Z');
   const results: PivotResult[] = [];
@@ -257,7 +294,8 @@ export async function replayPivots(
     const then = exchange.then === undefined ? [] : Array.isArray(exchange.then) ? exchange.then : [exchange.then];
     for (const [i, next] of then.entries()) {
       if (problems.length > 0) break;
-      problems.push(...(await step(port, next, clock, headers, then.length > 1 ? `then[${i}]: ` : 'then: ')));
+      const label = then.length > 1 ? `then[${i}]: ` : 'then: ';
+      problems.push(...('rows' in next ? rowsStep(db, next, label) : await step(port, next, clock, headers, label)));
     }
     results.push({ name: exchange.name, ok: problems.length === 0, problems });
   }

@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync
 import { homedir, tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { planAndGenerate, planPivotMigrations, type PlannedAction } from '../../src/generate/index.js';
-import { planPivotChanges, snapshotAfter } from '../../src/generate/pivot-migrate.js';
+import { planPivotChanges, snapshotAfter, snapshotWithoutMigration } from '../../src/generate/pivot-migrate.js';
 import { readSnapshot, writeSnapshot } from '../../src/generate/snapshot.js';
 import { renderControllerBase } from '../../src/generate/controller-base.js';
 import { renderFormRequest } from '../../src/generate/form-request.js';
@@ -1015,7 +1015,8 @@ describe('udo migrate for pivots', () => {
     expect(board.changes.map((c) => c.spec.table)).toEqual(['board_label']);
     expect(board.warnings).toEqual([]);
     expect(board.held).toEqual([]);
-    // udo migrate on Board writes its snapshot with the change; Label's then defers to it.
+    // udo migrate on Board writes the alter and its snapshot with the change; Label's then defers to it.
+    await planPivotMigrations(board.changes, { out: root, backend: 'laravel', now: () => new Date(2026, 0, 3, 3, 4, 5) });
     writeSnapshot(root, withColour(load('Board'), 'labels'));
     const other = planPivotChanges(label, withColour(label, 'boards'), root);
     expect(other.changes).toEqual([]);
@@ -1045,10 +1046,56 @@ describe('udo migrate for pivots', () => {
     // Board's run, which does not have the change, writes nothing for it either.
     expect(planPivotChanges(readSnapshot(root, 'Board')!, load('Board'), root).changes).toEqual([]);
     // Once Board makes and migrates the same change, Label's run defers to it.
+    const board = planPivotChanges(readSnapshot(root, 'Board')!, withColour(load('Board'), 'labels'), root);
+    await planPivotMigrations(board.changes, { out: root, backend: 'laravel', now: () => new Date(2026, 0, 3, 3, 4, 5) });
     writeSnapshot(root, withColour(load('Board'), 'labels'));
     const agreed = planPivotChanges(after, next, root);
     expect(agreed.held).toEqual([]);
     expect(agreed.warnings[0]).toContain('(altered through Board)');
+  });
+
+  it('holds a change the owning side declared from its first generation on a table the other side created, until a migration makes it', async () => {
+    // Board's snapshot has had colour from the start, but board_label was created without it,
+    // so Board's udo migrate will never alter it: Label's change is not deferred to Board.
+    const { root, label } = await twoSided();
+    writeSnapshot(root, withColour(load('Board'), 'labels'));
+    const next = withColour(label, 'boards');
+    const plan = planPivotChanges(label, next, root);
+    expect(plan.changes).toEqual([]);
+    expect(plan.held).toEqual([{ relation: 'boards', previous: 'boards' }]);
+    expect(plan.warnings).toEqual([
+      "Label.boards: pivot board_label adds colour, but this is not migrated: Board declares the table too and writes its alters, and no migration of board_label has this change, while Board's snapshot already does (declared from its first generation), so its `udo migrate` will not write it. " +
+        "Write that migration yourself; Label's snapshot keeps the pivot as it was until a migration has the change.",
+    ]);
+    // A migration of the developer's own that adds the column: Label's change is then done with.
+    writeFileSync(
+      join(root, 'database/migrations/2026_01_09_000000_add_colour_to_board_label.php'),
+      "<?php\n\nSchema::table('board_label', function (Blueprint $table) {\n    $table->string('colour')->nullable();\n});\n",
+    );
+    const migrated = planPivotChanges(label, next, root);
+    expect(migrated.held).toEqual([]);
+    expect(migrated.warnings[0]).toContain('(altered through Board)');
+  });
+
+  it('writes the snapshot after any warning, keeping a held pivot as it was, so no other warning is reported twice', async () => {
+    const { root, label } = await twoSided();
+    // Label holds a colour Board has not made, and drops a relation whose table stays.
+    const withNotes: UdoDocument = {
+      ...label,
+      relationships: { ...label.relationships, notes: { type: 'belongsToMany', model: 'Note', pivot: { table: 'board_note' } } },
+    };
+    const next = withColour(label, 'boards');
+    const plan = planPivotChanges(withNotes, next, root);
+    expect(plan.held).toHaveLength(1);
+    expect(plan.warnings).toHaveLength(2);
+    expect(plan.warnings[1]).toContain('Label.notes: the relation is gone from the UDO');
+    const written = snapshotWithoutMigration(next, withNotes, plan)!;
+    expect(written.relationships).toEqual(label.relationships);
+    // The next run holds the colour again, but the dropped relation is done with.
+    const again = planPivotChanges(written, next, root);
+    expect(again.held).toHaveLength(1);
+    expect(again.warnings).toHaveLength(1);
+    expect(snapshotWithoutMigration(next, next, { changes: [], warnings: [], held: [] })).toBeNull();
   });
 
   it('matches a pivot by its table, so a renamed relation keeps its column changes, and reports a dropped one', async () => {

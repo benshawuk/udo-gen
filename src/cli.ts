@@ -17,7 +17,7 @@ import {
   type ArtifactContext,
 } from './generate/adapter.js';
 import { diffUdo, type UdoDiff } from './generate/migration-alter.js';
-import { planPivotChanges, snapshotAfter, type PivotMigrationPlan } from './generate/pivot-migrate.js';
+import { planPivotChanges, snapshotAfter, snapshotWithoutMigration, type PivotMigrationPlan } from './generate/pivot-migrate.js';
 import { readSnapshot, writeSnapshot } from './generate/snapshot.js';
 import { CheckInputError, checkProject } from './generate/check.js';
 import { relative, join, resolve } from 'node:path';
@@ -315,9 +315,10 @@ program
     if (count(diff) === 0 && pivots.changes.length === 0) {
       for (const w of pivots.warnings) console.log(`${kleur.yellow('!')} ${w}`);
       // A warning moves the snapshot on (a deferred or reported change is
-      // done with), but a held pivot change means nothing was migrated: the
-      // snapshot stays as it is, so the change is planned again next run.
-      if (pivots.warnings.length > 0 && pivots.held.length === 0 && !options.dryRun) writeSnapshot(options.out, current);
+      // done with), except for a held pivot change, which nothing migrated:
+      // that pivot stays as the snapshot had it, so it is planned again.
+      const next = snapshotWithoutMigration(current, snapshot, pivots);
+      if (next && !options.dryRun) writeSnapshot(options.out, next);
       console.log(`${kleur.dim('●')} No changes detected for ${current.resource}.`);
       return;
     }

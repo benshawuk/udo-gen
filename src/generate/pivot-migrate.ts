@@ -19,7 +19,10 @@ import { diffUdo, type UdoDiff } from './migration-alter.js';
  * snapshot holds the same change. A change the side that writes the alters
  * has not made (yet) is held: no alter is written, it is reported with the
  * columns it changes, and the snapshot keeps the pivot as it was, so the
- * change is planned again on the next run rather than forgotten.
+ * change is planned again on the next run rather than forgotten. So is one the owning side's snapshot already holds but no
+ * migration has made (the owner declared it from its first generation, on a
+ * table this side created without it), since the owner's `udo migrate` will
+ * never write it.
  */
 
 export interface PivotChange {
@@ -60,6 +63,36 @@ export function pivotMigrationView(spec: PivotSpec): UdoDocument {
     timestamps: false,
     fields: { ...doc.fields, ...(spec.timestamps ? { created_at: TIMESTAMP, updated_at: TIMESTAMP } : {}) },
   };
+}
+
+/** Every migration file in `database/migrations` and its subfolders, of any backend. */
+function migrationSources(root: string): string[] {
+  const dir = join(root, 'database', 'migrations');
+  if (!existsSync(dir)) return [];
+  const out: string[] = [];
+  const walk = (d: string): void => {
+    for (const entry of readdirSync(d)) {
+      const path = join(d, entry);
+      if (statSync(path).isDirectory()) walk(path);
+      else if (/\.(php|go|rs)$/.test(entry)) out.push(readFileSync(path, 'utf8'));
+    }
+  };
+  walk(dir);
+  return out;
+}
+
+/**
+ * Whether the app's migrations give `table` the columns `diff` adds (renamed ones by their new
+ * name): each named, quoted, in a migration that names the table. A change made only by drops
+ * counts as there. This is how a change the other side declared from its first generation, and
+ * so never migrated, is told apart from one it has migrated.
+ */
+function migrationsHave(root: string, table: string, diff: UdoDiff): boolean {
+  const added = [...diff.added.map((a) => a.name), ...diff.renamed.map((r) => r.to)];
+  if (added.length === 0) return true;
+  const quoted = (name: string) => new RegExp(`['"\`]${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}['"\`]`);
+  const sources = migrationSources(root).filter((source) => quoted(table).test(source));
+  return added.every((column) => sources.some((source) => quoted(column).test(source)));
 }
 
 /** Whether `database/migrations` (and its subfolders) has a create migration for `table`, of any backend. */
@@ -173,7 +206,17 @@ export function planPivotChanges(snapshot: UdoDocument, current: UdoDocument, ro
       const ownerSide = others.find((doc) => doc.resource === owner);
       const theirs = ownerSide ? pivotSpecs(ownerSide).find((o) => o.table === spec.table) : undefined;
       const agreed = theirs !== undefined && sameColumns(pivotMigrationView(theirs), views.after);
-      if (agreed) {
+      // The owner's snapshot can hold a column it declared from its first generation, on a table
+      // this side created without it: its udo migrate then never alters, so nothing is deferred
+      // until a migration gives the table the change.
+      if (agreed && !migrationsHave(root, spec.table, diff)) {
+        held.push({ relation: spec.relation, previous: old.relation });
+        warnings.push(
+          `${where}${renamed}: pivot ${spec.table} ${describeDiff(diff)}, but this is not migrated: ${owner} declares the table too and writes its alters, ` +
+            `and no migration of ${spec.table} has this change, while ${owner}'s snapshot already does (declared from its first generation), so its \`udo migrate\` will not write it. ` +
+            `Write that migration yourself; ${current.resource}'s snapshot keeps the pivot as it was until a migration has the change.`,
+        );
+      } else if (agreed) {
         warnings.push(
           `${where}${renamed}: pivot ${spec.table} ${describeDiff(diff)}; ${owner} declares the table too, so its alter is written by \`udo migrate\` on ${owner} (altered through ${owner}), not here.`,
         );
@@ -215,4 +258,14 @@ export function snapshotAfter(current: UdoDocument, previous: UdoDocument, plan:
     if (kept) relationships[before] = kept;
   }
   return { ...current, relationships };
+}
+
+/**
+ * The snapshot `udo migrate` writes when neither the UDO's fields nor any
+ * pivot needs a migration, or null for none: after any warning, the UDO as
+ * it now is with each held pivot kept as it was (`snapshotAfter`), so every
+ * other warning is reported once while a held change is planned again.
+ */
+export function snapshotWithoutMigration(current: UdoDocument, previous: UdoDocument, plan: PivotMigrationPlan): UdoDocument | null {
+  return plan.warnings.length > 0 ? snapshotAfter(current, previous, plan) : null;
 }

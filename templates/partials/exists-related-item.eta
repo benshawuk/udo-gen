@@ -5,10 +5,10 @@
      * do not exist. Otherwise it reads the related table directly, as the
      * plain exists rule does. Either way, when the related model's resource is
      * owned (`controller.ownedBy`, which its udoOwnedBy() names), only a row
-     * the current user owns exists, so a write never links, or answers,
-     * another user's row. The attribute is named as Laravel names a list item,
-     * its path as it is (`label_ids.0`), so the message reads as the exists
-     * rule's would.
+     * the current user owns exists, and none for a guest (not even one whose
+     * owner is null), so a write never links, or answers, another user's row.
+     * The attribute is named as Laravel names a list item, its path as it is
+     * (`label_ids.0`), so the message reads as the exists rule's would.
      *
      * @param  class-string<\Illuminate\Database\Eloquent\Model>  $model
      */
@@ -17,7 +17,13 @@
         return function (string $attribute, mixed $value, \Closure $fail) use ($model, $scoped): void {
             $query = $scoped ? $model::query() : (new $model())->newQueryWithoutScopes();
             if (method_exists($model, 'udoOwnedBy')) {
-                $query->where($model::udoOwnedBy(), auth()->id());
+                $user = auth()->id();
+                if ($user === null) {
+                    $fail('validation.exists')->translate(['attribute' => $attribute]);
+
+                    return;
+                }
+                $query->where($model::udoOwnedBy(), $user);
             }
             if (! $query->whereKey($value)->exists()) {
                 $fail('validation.exists')->translate(['attribute' => $attribute]);

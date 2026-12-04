@@ -378,21 +378,35 @@ export async function planPivotMigrations(
  * `database_path()`, `base_path()` or `__DIR__`.
  */
 export function laravelMigrationDirs(ctx: ArtifactContext, helpers: EmitHelpers): string[] {
-  const sources: [string, string][] = [];
-  const providers = join(ctx.root, 'app/Providers');
+  return laravelMigrationPaths(ctx.root, helpers).dirs;
+}
+
+/**
+ * laravelMigrationDirs, and every `loadMigrationsFrom(...)` call whose path
+ * cannot be read that way (a variable, a config value, a path outside the
+ * project), each as `file: call`, so `udo check` can say what it did not see.
+ */
+export function laravelMigrationPaths(root: string, helpers: Pick<EmitHelpers, 'list' | 'read'>): { dirs: string[]; undetermined: string[] } {
+  const sources: [string, string, string][] = [];
+  const providers = join(root, 'app/Providers');
   for (const name of helpers.list(providers)) {
-    if (name.endsWith('.php')) sources.push([providers, helpers.read(join(providers, name)) ?? '']);
+    if (name.endsWith('.php')) sources.push([providers, `app/Providers/${name}`, helpers.read(join(providers, name)) ?? '']);
   }
-  sources.push([join(ctx.root, 'bootstrap'), helpers.read(join(ctx.root, 'bootstrap/app.php')) ?? '']);
+  sources.push([join(root, 'bootstrap'), 'bootstrap/app.php', helpers.read(join(root, 'bootstrap/app.php')) ?? '']);
   const dirs: string[] = [];
-  for (const [here, source] of sources) {
+  const undetermined: string[] = [];
+  for (const [here, file, source] of sources) {
     for (const call of source.matchAll(/loadMigrationsFrom\s*\(([\s\S]*?)\)\s*;/g)) {
       const args = call[1] ?? '';
+      const found: string[] = [];
       for (const m of args.matchAll(/\b(database_path|base_path)\s*\(\s*['"]([^'"]*)['"]\s*\)/g)) {
-        dirs.push(join(ctx.root, m[1] === 'database_path' ? 'database' : '', m[2] ?? ''));
+        found.push(join(root, m[1] === 'database_path' ? 'database' : '', m[2] ?? ''));
       }
-      for (const m of args.matchAll(/__DIR__\s*\.\s*['"]([^'"]*)['"]/g)) dirs.push(join(here, m[1] ?? ''));
+      for (const m of args.matchAll(/__DIR__\s*\.\s*['"]([^'"]*)['"]/g)) found.push(join(here, m[1] ?? ''));
+      const inside = found.filter((d) => d.startsWith(root));
+      dirs.push(...inside);
+      if (inside.length === 0) undetermined.push(`${file}: ${call[0].replace(/\s+/g, ' ').trim()}`);
     }
   }
-  return dirs.filter((d) => d.startsWith(ctx.root));
+  return { dirs, undetermined };
 }

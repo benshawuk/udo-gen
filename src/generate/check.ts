@@ -10,7 +10,19 @@ import { moduleNames } from './manifest.js';
 import { urpcClientNames } from './urpc.js';
 import { buildModelTypes } from './model-types.js';
 import { unifiedDiff } from './diff.js';
-import { describeOrderProblem, migrationExtension, MIGRATIONS_DIR, orderProblemHint, orderProblems, readMigrations } from './migration-order.js';
+import {
+  checkGoRegistry,
+  describeOrderProblem,
+  migrationExtension,
+  MIGRATIONS_DIR,
+  orderProblemHint,
+  orderProblems,
+  readMigrations,
+  tablesCreated,
+  type MigrationInfo,
+} from './migration-order.js';
+import { laravelMigrationPaths } from './pivot-migration.js';
+import { tableOf } from './batch.js';
 
 /**
  * `udo check`: is every regenerated file what `udo gen` would write now?
@@ -89,6 +101,8 @@ export function udoPathsIn(path: string): { files: string[]; directory: boolean 
 const CHECK_CLOCK = () => new Date(Date.UTC(2000, 0, 1, 0, 0, 0));
 
 const diagnosticText = (d: Diagnostic): string => formatDiagnostic(d);
+
+const relativeTo = (root: string, path: string) => (path.startsWith(`${root}/`) ? path.slice(root.length + 1) : path);
 
 export async function checkProject(paths: string[], options: CheckOptions): Promise<CheckReport> {
   // Every file is parsed first, and any failure is reported before anything is compared.
@@ -243,8 +257,47 @@ export async function checkProject(paths: string[], options: CheckOptions): Prom
     const ext = migrationExtension(backend);
     if (ext) {
       const dir = join(root, MIGRATIONS_DIR);
-      for (const problem of orderProblems(readMigrations(dir, ext, createEmitHelpers(true)))) {
-        fail(describeOrderProblem(problem), `${MIGRATIONS_DIR}/${problem.migration}`, null, orderProblemHint(problem, backend));
+      const disk = createEmitHelpers(true);
+      const relDir = (m: MigrationInfo) => (m.dir === dir ? MIGRATIONS_DIR : m.dir.startsWith(`${root}/`) ? m.dir.slice(root.length + 1) : m.dir);
+      // Laravel sorts the migrations of every directory it loads together.
+      const extra = ext === '.php' ? laravelMigrationPaths(root, disk) : { dirs: [], undetermined: [] };
+      for (const call of extra.undetermined) {
+        const said = `${call.split(':')[0]} loads migrations from a directory udo check cannot read (${call.slice(call.indexOf(':') + 2)}), so it could not check their order: spell the path out with database_path('...'), base_path('...') or __DIR__ . '/...'.`;
+        if (!warnings.includes(said)) warnings.push(said);
+      }
+      const files = readMigrations([dir, ...extra.dirs], ext, disk);
+      let ordered: MigrationInfo[] = files;
+      if (ext === '.go') {
+        // Laravel Go runs what migrations.All lists, by Name.
+        const registry = checkGoRegistry(dir, disk);
+        for (const p of registry.problems) fail(p.message, p.file, null, p.hint);
+        if (registry.migrations) ordered = registry.migrations;
+      }
+      for (const problem of orderProblems(ordered)) {
+        const where = ordered.find((m) => m.name === problem.migration);
+        const at = where ? relDir(where) : MIGRATIONS_DIR;
+        fail(describeOrderProblem(problem, at), `${at}/${problem.migration}`, null, orderProblemHint(problem, backend));
+      }
+      // What udo check could not read, it says it did not verify.
+      for (const m of files) {
+        if (m.unreadable.length === 0) continue;
+        const said =
+          `${relDir(m)}/${m.name}: could not verify its order: it names a table by something other than a literal (\`${m.unreadable[0]}\`${m.unreadable.length > 1 ? `, and ${m.unreadable.length - 1} more` : ''}), ` +
+          'so udo check cannot tell which tables it creates, changes or references, and udo gen will not re-date a migration past it. Spell the table names out to have it checked.';
+        if (!warnings.includes(said)) warnings.push(said);
+      }
+      // Every resource's table is created by some migration.
+      const created = tablesCreated(files);
+      for (const { path, doc } of docs) {
+        if (doc.typeOnly === true) continue;
+        const table = tableOf(doc);
+        if (created.has(table)) continue;
+        fail(
+          `${doc.resource}: no migration in ${MIGRATIONS_DIR} creates its table ${table}, so a fresh migrate leaves the API without it.`,
+          path,
+          '/resource',
+          `If the create migration was deleted by mistake, restore it (a database that ran it records its name); otherwise run \`udo gen ${path ? relativeTo(root, path) : 'udo/'}\` to write it.`,
+        );
       }
     }
   }

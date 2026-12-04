@@ -1164,12 +1164,18 @@ export function renderHandlers(r: GoResource): string {
     } else if (payload.length > 0) {
       imports.add('context');
       L.push('\t// The row and the relations its body names are written together (docs/WIRE.md 5.4).');
-      L.push('\terr = db.Transaction(r, func(ctx context.Context) error {');
-      L.push('\t\tif err := model.Create(ctx, &row); err != nil {');
+      L.push('\t// A deadlock or a lock timeout retries the whole attempt, as Laravel does.');
+      L.push('\terr = db.TransactionWithAttempts(r, 5, func(ctx context.Context) error {');
+      L.push('\t\tattempt := row');
+      L.push('\t\tif err := model.Create(ctx, &attempt); err != nil {');
       L.push('\t\t\treturn err');
       L.push('\t\t}');
+      L.push('\t\tif err := form.writeRelations(ctx, r, &attempt); err != nil {');
+      L.push('\t\t\treturn err');
+      L.push('\t\t}');
+      L.push('\t\trow = attempt');
       L.push('');
-      L.push('\t\treturn form.writeRelations(ctx, r, &row)');
+      L.push('\t\treturn nil');
       L.push('\t})');
       L.push('\tif err != nil {');
       L.push('\t\treturn udogen.Fail(err)');
@@ -1200,12 +1206,18 @@ export function renderHandlers(r: GoResource): string {
     L.push('\t}');
     if (payload.length > 0) {
       imports.add('context');
-      L.push('\terr = db.Transaction(r, func(ctx context.Context) error {');
-      L.push('\t\tif err := model.Update(ctx, &row, values); err != nil {');
+      L.push('\t// A deadlock or a lock timeout retries the whole attempt, as Laravel does.');
+      L.push('\terr = db.TransactionWithAttempts(r, 5, func(ctx context.Context) error {');
+      L.push('\t\tattempt := row');
+      L.push('\t\tif err := model.Update(ctx, &attempt, values); err != nil {');
       L.push('\t\t\treturn err');
       L.push('\t\t}');
+      L.push('\t\tif err := form.writeRelations(ctx, r, &attempt); err != nil {');
+      L.push('\t\t\treturn err');
+      L.push('\t\t}');
+      L.push('\t\trow = attempt');
       L.push('');
-      L.push('\t\treturn form.writeRelations(ctx, r, &row)');
+      L.push('\t\treturn nil');
       L.push('\t})');
       L.push('\tif err != nil {');
       L.push('\t\treturn udogen.Fail(err)');

@@ -338,7 +338,7 @@ export function relationActions(r: GoResource, imports: Set<string>, M: string):
       L.push('\tif err != nil {');
       L.push(`\t\treturn udogen.InvalidIn(err, ${goString(form === idsBody(w) ? 'ids' : 'items')}, ${goString(w.write.items && form !== idsBody(w) ? 'items.*.id' : 'ids.*')}${w.write.items && form !== idsBody(w) ? `, ${w.write.columns.map((c) => goString(`items.*.${c.name}`)).join(', ')}` : ''})`);
       L.push('\t}');
-      L.push('\tif err := db.Transaction(r, func(ctx context.Context) error {');
+      L.push('\tif err := db.TransactionWithAttempts(r, 5, func(ctx context.Context) error {');
       L.push(...write.map((l) => (l === '' ? '' : `\t\t${l}`)));
       L.push('\t}); err != nil {');
       L.push('\t\treturn udogen.Fail(err)');
@@ -369,6 +369,8 @@ export function relationActions(r: GoResource, imports: Set<string>, M: string):
       [...locked, '', `return udogen.Attach(ctx, &row, ${pivotVar(w)}, row.ID, ${links ?? 'udogen.Links(form.IDs)'})`],
     );
     action(`udoDetach${w.name}`, 'DELETE', `the ${w.write.relation} whose ids are sent are removed.`, idsBody(w), [
+      ...locked,
+      '',
       `_, err := model.Detach(ctx, &row, ${load}, form.IDs...)`,
       '',
       'return err',

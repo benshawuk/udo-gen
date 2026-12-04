@@ -5,7 +5,8 @@
 //! the current tenant to validation rules, and the few rules whose Laravel PHP behaviour the
 //! framework's built-in rules do not match.
 
-use laravel::db::Builder;
+use laravel::db::sqlx::AssertSqlSafe;
+use laravel::db::{AnyTransaction, Builder, Driver};
 use laravel::hash::PasswordHash;
 use laravel::http::{Middleware, Next};
 use laravel::model::Model;
@@ -678,11 +679,18 @@ pub fn related_own<M: TenantScope>(tenant: Option<u64>, user: Option<u64>) -> im
     move |query| own(scoped(query, tenant), user)
 }
 
-/// Locks the row `query` finds until the transaction ends, so two relation writes of one row run
-/// one after the other: two attaches of the same new id never both insert it (docs/WIRE.md
-/// section 5.4).
-pub async fn lock_for_relations<M: Model>(query: Builder<M>) -> laravel::Result<()> {
-    query.lock_for_update().first().await?;
+/// Locks the row of `table` whose id is `id` until the transaction `tx` ends, so two relation
+/// writes of one row run one after the other: two attaches of the same new id never both insert
+/// it (docs/WIRE.md section 5.4). On PostgreSQL the lock is `FOR NO KEY UPDATE`, which conflicts
+/// with itself but not with the foreign key checks of inserts that reference the row (another
+/// pivot, a child table); MySQL and MariaDB have no such strength, so it is `FOR UPDATE` there.
+pub async fn lock_for_relations(tx: &mut AnyTransaction<'_>, table: &str, id: u64) -> laravel::Result<()> {
+    let sql = match tx.driver() {
+        Driver::Postgres => format!("SELECT \"id\" FROM \"{table}\" WHERE \"id\" = $1 FOR NO KEY UPDATE"),
+        Driver::MySql | Driver::MariaDb => format!("SELECT `id` FROM `{table}` WHERE `id` = ? FOR UPDATE"),
+        _ => format!("SELECT \"id\" FROM \"{table}\" WHERE \"id\" = ?"),
+    };
+    tx.query(AssertSqlSafe(sql)).bind(id).statement().await?;
     Ok(())
 }
 

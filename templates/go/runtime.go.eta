@@ -1233,9 +1233,20 @@ func OwnRows[M any](q *model.Builder[M], table string, user int64, signedIn bool
 // LockForRelations locks the row of table whose id is id until the
 // transaction ctx belongs to ends, so two relation writes of one row run one
 // after the other: two attaches of the same new id never both insert it
-// (docs/WIRE.md section 5.4).
+// (docs/WIRE.md section 5.4). On PostgreSQL the lock is for no key update,
+// which conflicts with itself but not with the foreign key checks of inserts
+// that reference the row (another pivot, a child table); MySQL and MariaDB
+// have no such strength, so it is for update there.
 func LockForRelations(ctx context.Context, table string, id int64) error {
-	_, err := db.Table(table).WhereEq("id", id).LockForUpdate().Pluck[int64](ctx, "id")
+	d := db.From(ctx).Dialect()
+	lock := ""
+	switch d {
+	case db.Postgres:
+		lock = " for no key update"
+	case db.MySQL, db.MariaDB:
+		lock = " for update"
+	}
+	_, err := db.Select[int64](ctx, "select "+d.Quote("id")+" from "+d.Quote(table)+" where "+d.Quote("id")+" = ?"+lock, id)
 
 	return err
 }

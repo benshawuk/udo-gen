@@ -268,10 +268,15 @@ Each answers `200 {"data": [...]}`: the relation as the caller then sees
 it (below, for an owned related model), every related row in its related
 form with its `pivot` object (section 5.3), in ascending related id. A
 member the API cannot see answers 404 (section 9), before the body is
-validated. Each write runs in one transaction, which first locks the
-member's row (`select ... for update`), so the relation writes of one member
-run one at a time: concurrent attaches of the same new id each answer 200
-and link it once. The three routes exist whatever the resource's `writes`
+validated. Each write (sync, attach and detach, and a store or update
+body's relations) runs in one transaction, which first locks the member's
+row (`select ... for no key update` on PostgreSQL, which does not block the
+foreign key checks of inserts that reference the row; `for update` on MySQL
+and MariaDB), so the relation writes of one member run one at a time:
+concurrent attaches of the same new id each answer 200 and link it once. A
+transaction the database aborts for a deadlock (two writes of one pivot from
+its two sides) or a lock timeout is retried, up to five attempts in all, as
+Laravel's `DB::transaction(..., 5)` does. The three routes exist whatever the resource's `writes`
 says: `readonly` and `custom` withhold the row's own store, update and
 destroy, but `sync: ["endpoint"]` opts the relation into its own writes.
 

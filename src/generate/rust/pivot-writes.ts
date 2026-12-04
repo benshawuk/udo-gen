@@ -37,12 +37,11 @@ export function rustEndpointWrites(r: RustResource): RustPivotWrite[] {
 }
 
 /**
- * The lines that lock `record`'s row in a relation write's transaction, so two relation writes
- * of one row run one after the other (docs/WIRE.md 5.4). `wire` is the runtime's path.
+ * The lines that lock `record`'s row in a relation write's transaction `tx`, so two relation
+ * writes of one row run one after the other (docs/WIRE.md 5.4). `wire` is the runtime's path.
  */
 export function lockLines(r: RustResource, indent: string, record: string, wire: string): string[] {
-  const R = r.resource;
-  return [`${indent}${wire}::lock_for_relations(${R}::query().filter(${R}::id.eq(${record}.id))).await?;`];
+  return [`${indent}${wire}::lock_for_relations(tx, ${str(r.table)}, ${record}.id).await?;`];
 }
 
 /**
@@ -252,6 +251,8 @@ export function relationInputItems(
     imports.add(`crate::models::${w.rel.model}`);
     ['Field', 'RuleError', 'ValidationRule'].forEach((n) => imports.add(`laravel::validation::${n}`));
     const M = w.rel.model;
+    // `M::TENANTED` reads the trait's constant.
+    if (relatedInTenant(r, w).endsWith('::TENANTED')) imports.add('crate::udo::runtime::TenantScope');
     items.push(
       [
         ...(r.scopeParents || r.relatedTenantKey !== null
@@ -284,6 +285,7 @@ export function relationInputItems(
   if (payload.length > 0) {
     const R = r.resource;
     imports.add(`crate::models::${R}`);
+    imports.add('laravel::db::AnyTransaction');
     const fields = payload.map((w) => `    ${w.write.payloadKey}: Sometimes<Vec<${w.write.items ? itemType(w) : 'u64'}>>,`);
     const take = (input: string) =>
       [
@@ -307,8 +309,21 @@ export function relationInputItems(
         `impl ${relationsType(r)} {`,
         "    /// Syncs each relation the body names: absent, a relation is left alone; an empty list",
         "    /// detaches every row (every one of `user`'s own, when the related model is `OWNED`). Run",
-        '    /// it in the transaction that writes the row, which it locks first.',
-        `    pub async fn write(self, record: &${R}, user: Option<u64>) -> laravel::Result<()> {`,
+        '    /// it in the transaction `tx` that writes the row, which it locks first.',
+        ...(() => {
+          const line = `    pub async fn write(self, tx: &mut AnyTransaction<'_>, record: &${R}, user: Option<u64>) -> laravel::Result<()> {`;
+          // rustfmt puts each parameter on its own line once the signature is too long.
+          return line.length <= MAX_WIDTH
+            ? [line]
+            : [
+                '    pub async fn write(',
+                '        self,',
+                "        tx: &mut AnyTransaction<'_>,",
+                `        record: &${R},`,
+                '        user: Option<u64>,',
+                '    ) -> laravel::Result<()> {',
+              ];
+        })(),
         ...(payload.length === 1
           ? [`        let Sometimes::Present(list) = self.${payload[0]!.write.payloadKey} else {`, '            return Ok(());', '        };']
           : [

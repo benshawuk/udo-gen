@@ -407,7 +407,7 @@ function inputStruct(r: RustResource, update: boolean, warnings: InputWarning[])
     : `/// The body of \`POST /api${r.path}\`.`;
   const lines = [doc, `#[laravel::input(fills = ${r.resource})]`, '#[validate(anyone)]', `pub struct ${name} {`];
   // A retried transaction fills a fresh create from the input each attempt.
-  if (!update && r.issue) lines.splice(1, 0, '#[derive(Clone)]');
+  if ((!update && r.issue) || rustPayloadWrites(r).length > 0) lines.splice(1, 0, '#[derive(Clone)]');
   for (const c of r.columns) {
     if (c.serverManaged || c.udo.type === 'binary') continue;
     // The route key is fixed once created: an update drops it unread.
@@ -838,12 +838,14 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
       const sometimes = !store || c.udo.required !== true;
       return `    let ${hashedVar(c)} = wire::${sometimes ? 'hash_sometimes' : 'hash_nullable'}(&input.${c.ident}).await?;`;
     });
-  const setHashed = (builder: string, store: boolean) =>
+  /** `cloned`: inside a retried transaction, which reads each hash afresh every attempt. */
+  const setHashed = (builder: string, store: boolean, cloned = false) =>
     hashed.flatMap((c) => {
       const sometimes = !store || c.udo.required !== true;
+      const hash = `${hashedVar(c)}${cloned ? '.clone()' : ''}`;
       return sometimes
-        ? [`    if let Some(hash) = ${hashedVar(c)} {`, `        ${builder} = ${builder}.${c.ident}(hash);`, '    }']
-        : [`    ${builder} = ${builder}.${c.ident}(${hashedVar(c)});`];
+        ? [`    if let Some(hash) = ${hash} {`, `        ${builder} = ${builder}.${c.ident}(hash);`, '    }']
+        : [`    ${builder} = ${builder}.${c.ident}(${hash});`];
     });
   // The route parameter names the row: its integer id, or its route key.
   const keyColumn = r.routeKey ? `${R}::${r.routeKey.ident}` : `${R}::id`;
@@ -978,7 +980,7 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
           ...(payload
             ? [
                 `        let created = create.${r.routeKey!.ident}(reference).await?;`,
-                `        relations.write(&created, ${r.ownedBy ? 'Some(user)' : 'user'}).await?;`,
+                `        relations.write(tx, &created, ${r.ownedBy ? 'Some(user)' : 'user'}).await?;`,
                 '        Ok(created)',
               ]
             : [`        create.${r.routeKey!.ident}(reference).await`]),
@@ -987,11 +989,12 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
         ]
       : payload
         ? [
-            `    let ${managed.length > 0 ? 'mut ' : ''}create = ${R}::create().fill(input);`,
-            ...managed,
-            '    let created = laravel::db::transaction(async |_| {',
+            // A deadlock or a lock timeout retries it all, as Laravel does (WIRE 5.4).
+            '    let created = laravel::db::transaction_with_attempts(5, async move |tx| {',
+            `        let ${managed.length > 0 ? 'mut ' : ''}create = ${R}::create().fill(input);`,
+            ...managed.map((l) => `    ${l}`),
             '        let created = create.await?;',
-            `        relations.write(&created, ${r.ownedBy ? 'Some(user)' : 'user'}).await?;`,
+            `        relations.write(tx, &created, ${r.ownedBy ? 'Some(user)' : 'user'}).await?;`,
             '        Ok(created)',
             '    })',
             '    .await?;',
@@ -1009,7 +1012,8 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
     `/// \`PUT\` and \`PATCH /api${r.path}/{${r.param}}\`: a partial update.`,
     'pub async fn update(request: Request) -> laravel::Result<Json<Value>> {',
     ...find,
-    ...lookup('mut record', false),
+    // With relations, each attempt updates a copy of the row.
+    ...lookup(payload ? 'record' : 'mut record', false),
     ...(payload
       ? validateAs(`let mut input: Update${R}`, false, payloadModels)
       : assign('    ', `let input: Update${R}`, `wire::validate(&request, ${validateTenant}).await?`)),
@@ -1018,17 +1022,29 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
     ...(hashed.length > 0
       ? [
           ...hashLines(false),
-          '    let mut changes = record.update().fill(input);',
-          ...setHashed('changes', false),
           ...(payload
-            ? ['    laravel::db::transaction(async |_| {', '        changes.await?;', '        relations.write(&record, user).await', '    })', '    .await?;']
-            : ['    changes.await?;']),
+            ? [
+                // A deadlock or a lock timeout retries it all, as Laravel does (WIRE 5.4).
+                '    laravel::db::transaction_with_attempts(5, async |tx| {',
+                // A fresh copy each attempt: the model holds what a rolled-back attempt wrote.
+                '        let mut row = record.clone();',
+                '        let mut changes = row.update().fill(input.clone());',
+                ...setHashed('changes', false, true).map((l) => `    ${l}`),
+                '        changes.await?;',
+                '        relations.clone().write(tx, &row, user).await',
+                '    })',
+                '    .await?;',
+              ]
+            : ['    let mut changes = record.update().fill(input);', ...setHashed('changes', false), '    changes.await?;']),
         ]
       : payload
         ? [
-            '    laravel::db::transaction(async |_| {',
-            '        record.update().fill(input).await?;',
-            '        relations.write(&record, user).await',
+            // A deadlock or a lock timeout retries it all, as Laravel does (WIRE 5.4).
+            '    laravel::db::transaction_with_attempts(5, async |tx| {',
+            // A fresh copy each attempt: the model holds what a rolled-back attempt wrote.
+            '        let mut row = record.clone();',
+            '        row.update().fill(input.clone()).await?;',
+            '        relations.clone().write(tx, &row, user).await',
             '    })',
             '    .await?;',
           ]
@@ -1313,7 +1329,9 @@ function relationHandlers(r: RustResource, p: HandlerParts, imports: Set<string>
     imports.add(`${input}::${idsBody(w)}`);
     if (w.write.items) imports.add(`${input}::${linksFn(w)}`);
     const member = `${r.path}/{${r.param}}/${w.write.segment}`;
-    const list = w.write.items ? `${linksFn(w)}(input.items)` : 'input.ids';
+    // Each attempt of the retried transaction reads the links afresh from the body.
+    const list = w.write.items ? 'input.items' : 'input.ids';
+    const links = w.write.items ? `${linksFn(w)}(list.clone())` : 'list.clone()';
     const head = (action: string, verb: string, what: string, type: string) => [
       `/// \`${verb} /api${member}\`: ${what}`,
       `pub async fn ${action}_${w.snake}(request: Request) -> laravel::Result<Json<Value>> {`,
@@ -1325,8 +1343,9 @@ function relationHandlers(r: RustResource, p: HandlerParts, imports: Set<string>
     const answer = `    ${w.snake}_answer(record.id${r.tenant ? ', tenant' : ''}, user).await`;
     out.push([
       ...head('sync', 'PUT', `the ${w.write.relation} become exactly the ones sent (the user's own, of an \`OWNED\` model).`, body),
-      ...assign('    ', 'let links', list),
-      '    laravel::db::transaction(async |_| {',
+      ...assign('    ', 'let list', list),
+      '    laravel::db::transaction_with_attempts(5, async |tx| {',
+      ...assign('        ', 'let links', links),
       ...lockLines(r, '        ', 'record', 'wire'),
       ...syncLines(w, '        ', 'record', 'user', 'wire'),
       '        Ok(())',
@@ -1337,8 +1356,9 @@ function relationHandlers(r: RustResource, p: HandlerParts, imports: Set<string>
     ]);
     out.push([
       ...head('attach', 'POST', `the ${w.write.relation} sent are added, and the pivot values of ones already there updated.`, body),
-      ...assign('    ', 'let links', list),
-      '    laravel::db::transaction(async |_| {',
+      ...assign('    ', 'let list', list),
+      '    laravel::db::transaction_with_attempts(5, async |tx| {',
+      ...assign('        ', 'let links', links),
       ...lockLines(r, '        ', 'record', 'wire'),
       ...attachLines(w, '        ', 'record'),
       '        Ok(())',
@@ -1349,7 +1369,13 @@ function relationHandlers(r: RustResource, p: HandlerParts, imports: Set<string>
     ]);
     out.push([
       ...head('detach', 'DELETE', `the ${w.write.relation} whose ids are sent are removed.`, idsBody(w)),
-      `    laravel::db::transaction(async |_| record.${w.snake}().detach(input.ids).await).await?;`,
+      '    let ids = input.ids;',
+      '    laravel::db::transaction_with_attempts(5, async |tx| {',
+      ...lockLines(r, '        ', 'record', 'wire'),
+      `        record.${w.snake}().detach(ids.clone()).await?;`,
+      '        Ok(())',
+      '    })',
+      '    .await?;',
       answer,
       '}',
     ]);

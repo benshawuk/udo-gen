@@ -191,8 +191,23 @@ describe('relation writes: Laravel', () => {
       ].join('\n'),
     );
     expect(php).toContain("            $board->labels()->syncWithoutDetaching($this->pivotRecords($data['items']));");
-    expect(php).toContain("$board->labels()->detach($data['ids']);");
-    expect(php).toContain('$board->newQueryWithoutScopes()->whereKey($board->getKey())->lockForUpdate()->value($board->getKeyName());');
+    // A detach is locked and transacted as every relation write is (WIRE 5.4).
+    expect(php).toContain(
+      [
+        '        DB::transaction(function () use ($board, $data): void {',
+        '            $this->udoLockForRelations($board);',
+        "            $board->labels()->detach($data['ids']);",
+        '        }, 5);',
+      ].join('\n'),
+    );
+    // FOR NO KEY UPDATE on PostgreSQL, so inserts that reference the row are not blocked.
+    expect(php).toContain(
+      [
+        '        $query = $board->newQueryWithoutScopes()->whereKey($board->getKey());',
+        "        $query->lock($query->getConnection()->getDriverName() === 'pgsql' ? 'for no key update' : true)",
+        '            ->value($board->getKeyName());',
+      ].join('\n'),
+    );
     expect(php).not.toContain('syncAuthors');
   });
 
@@ -679,6 +694,23 @@ describe('relation writes: laravel-go', () => {
     expect(readFileSync(join(root, 'handlers/authors/forms_udo.go'), 'utf8')).not.toContain('InTenant');
   });
 
+  it('retries a relation write on a deadlock, locks a detach too, and locks for no key update on PostgreSQL', async () => {
+    const { root } = await generateAll('laravel-go');
+    const handlers = readFileSync(join(root, 'handlers/boards/boards_udo.go'), 'utf8');
+    expect(handlers).not.toContain('db.Transaction(r,');
+    expect(handlers).toContain(
+      '\tif err := db.TransactionWithAttempts(r, 5, func(ctx context.Context) error {\n\t\tif err := udogen.LockForRelations(ctx, "boards", row.ID); err != nil {\n\t\t\treturn err\n\t\t}\n\n\t\t_, err := model.Detach(ctx, &row, "labels", form.IDs...)',
+    );
+    // The update with relations retries, each attempt on a copy of the row.
+    expect(handlers).toContain(
+      '\terr = db.TransactionWithAttempts(r, 5, func(ctx context.Context) error {\n\t\tattempt := row\n\t\tif err := model.Update(ctx, &attempt, values); err != nil {',
+    );
+    const runtime = readFileSync(join(root, 'udogen/udogen_udo.go'), 'utf8');
+    const lock = runtime.slice(runtime.indexOf('func LockForRelations('), runtime.indexOf('// Sync is'));
+    expect(lock).toContain('\tcase db.Postgres:\n\t\tlock = " for no key update"');
+    expect(lock).toContain('\tcase db.MySQL, db.MariaDB:\n\t\tlock = " for update"');
+  });
+
   it('keeps the relation bodies generated under request: "custom"', async () => {
     const { root } = await generateAll('laravel-go');
     const custom = { ...load('Author'), request: 'custom' as const, writes: 'readonly' as const };
@@ -723,11 +755,12 @@ describe('relation writes: laravel-rust', () => {
     expect(input).toContain('        runtime::exists_related(field, find, true).await');
     expect(input).toContain('            let links = labels_links(list);');
     expect(input).toContain('            } else {\n                record.labels().sync(links).await?;\n            }');
-    expect(input).toContain('        runtime::lock_for_relations(Board::query().filter(Board::id.eq(record.id))).await?;');
+    expect(input).toContain('        runtime::lock_for_relations(tx, "boards", record.id).await?;');
+    expect(input).toContain("    pub async fn write(self, tx: &mut AnyTransaction<'_>, record: &Board, user: Option<u64>) -> laravel::Result<()> {");
     expect(input).toContain('runtime::rule_position(');
     const handlers = readFileSync(join(root, 'src/http/handlers/generated/boards.rs'), 'utf8');
     expect(handlers).toContain('    let relations = input.take_relations();');
-    expect(handlers).toContain('        relations.write(&created, user).await?;');
+    expect(handlers).toContain('        relations.write(tx, &created, user).await?;');
     expect(handlers).toContain('pub async fn sync_labels(request: Request) -> laravel::Result<Json<Value>> {');
     expect(handlers).toContain('record.labels().update_join_row(id, values).await?;');
     const routes = readFileSync(join(root, 'src/routes/udo.rs'), 'utf8');
@@ -800,6 +833,43 @@ describe('relation writes: laravel-rust', () => {
       ].join('\n'),
     );
     expect(readFileSync(join(root, 'src/udo/runtime.rs'), 'utf8')).toContain('    const TENANTED: bool = false;');
+  });
+
+  it('retries a relation write on a deadlock, locks a detach too, and locks for no key update on PostgreSQL', async () => {
+    const { root } = await generateAll('laravel-rust');
+    const handlers = readFileSync(join(root, 'src/http/handlers/generated/boards.rs'), 'utf8');
+    expect(handlers).toContain(
+      [
+        '    let list = input.items;',
+        '    laravel::db::transaction_with_attempts(5, async |tx| {',
+        '        let links = labels_links(list.clone());',
+        '        wire::lock_for_relations(tx, "boards", record.id).await?;',
+      ].join('\n'),
+    );
+    expect(handlers).toContain(
+      [
+        '    let ids = input.ids;',
+        '    laravel::db::transaction_with_attempts(5, async |tx| {',
+        '        wire::lock_for_relations(tx, "boards", record.id).await?;',
+        '        record.labels().detach(ids.clone()).await?;',
+      ].join('\n'),
+    );
+    expect(handlers).not.toContain('laravel::db::transaction(');
+    // The update with relations retries too, each attempt from a clone of the body.
+    expect(handlers).toContain(
+      [
+        '    laravel::db::transaction_with_attempts(5, async |tx| {',
+        '        let mut row = record.clone();',
+        '        row.update().fill(input.clone()).await?;',
+        '        relations.clone().write(tx, &row, user).await',
+      ].join('\n'),
+    );
+    expect(readFileSync(join(root, 'src/http/handlers/generated/boards_input.rs'), 'utf8')).toContain(
+      '#[derive(Clone)]\n#[laravel::input(fills = Board)]\n#[validate(anyone)]\npub struct UpdateBoard {',
+    );
+    const runtime = readFileSync(join(root, 'src/udo/runtime.rs'), 'utf8');
+    expect(runtime).toContain('Driver::Postgres => format!("SELECT \\"id\\" FROM \\"{table}\\" WHERE \\"id\\" = $1 FOR NO KEY UPDATE"),');
+    expect(runtime).toContain('Driver::MySql | Driver::MariaDb => format!("SELECT `id` FROM `{table}` WHERE `id` = ? FOR UPDATE"),');
   });
 
   it('keeps the relation bodies generated under request: "custom"', async () => {

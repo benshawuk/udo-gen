@@ -102,7 +102,9 @@ interface BackendFacts {
   label: string;
   format: string;
   migrate: string;
-  build: string | null;
+  build: string;
+  /** Whether the build comes before the migration (compiled backends run migrations from the build). */
+  buildFirst: boolean;
   generated: string;
   custom: [string, string][];
 }
@@ -116,6 +118,7 @@ function backendFacts(backend: InitBackend, frontendRoot: string): BackendFacts 
         format: '`.pudo.php` (PUDO) or `.udo.json`',
         migrate: 'php artisan migrate',
         build: 'php artisan route:list',
+        buildFirst: false,
         generated: `\`app/Models/Generated/\`, \`app/Http/Controllers/Generated/\`, \`app/Http/Resources/Generated/\`, \`app/Http/Requests/{R}Request.php\`, \`database/factories/{R}Factory.php\`, \`app/Casts/UdoDay.php\`, the udo-gen block in \`routes/api.php\`, and \`${js}/udo/\``,
         custom: [
           ['Model methods, scopes, accessors (incl. `appends` values), relation overrides', '`app/Models/{R}.php`'],
@@ -131,6 +134,7 @@ function backendFacts(backend: InitBackend, frontendRoot: string): BackendFacts 
         format: '`.gudo.go` (GUDO) or `.udo.json`',
         migrate: 'go run . migrate',
         build: 'go build ./...',
+        buildFirst: true,
         generated: `every \`*_udo.go\` file, \`udogen/udogen_udo.go\`, \`database/factories/*_udo.go\`, the udo-gen block in \`routes/api.go\` and \`database/migrations/migrations.go\` entries, and \`${js}/udo/\``,
         custom: [
           ['Model methods, model hooks, `appends` values', '`models/{model}.go`'],
@@ -145,6 +149,7 @@ function backendFacts(backend: InitBackend, frontendRoot: string): BackendFacts 
         format: '`.rudo.rs` (RUDO) or `.udo.json`',
         migrate: 'cargo run -- migrate',
         build: 'cargo build',
+        buildFirst: true,
         generated: `everything under \`src/models/generated/\` and \`src/http/handlers/generated/\`, \`src/udo/runtime.rs\`, \`src/routes/udo.rs\`, the udo-gen module blocks in \`mod.rs\` files, and \`${js}/udo/\``,
         custom: [
           ['Model methods, query scopes, `appends` accessors, factory states', '`src/models/{snake}.rs`'],
@@ -154,6 +159,12 @@ function backendFacts(backend: InitBackend, frontendRoot: string): BackendFacts 
         ],
       };
   }
+}
+
+/** The commands after `udo gen`, in order: `a`, then `b`. */
+function afterGen(f: BackendFacts): string {
+  const [a, b] = f.buildFirst ? [f.build, f.migrate] : [f.migrate, f.build];
+  return `\`${a}\`, then \`${b}\``;
 }
 
 /** The AGENTS.md section, with its sentinels. */
@@ -170,7 +181,7 @@ The data model lives in \`udo/\`: one UDO file per resource (${f.format}; \`.udo
   1. Edit or add the UDO in \`udo/\` (read the udo-author skill first).
   2. \`npx udo gen udo/\` (every UDO, parents first; \`--dry-run\` to preview).
   3. If gen warns that a UDO's columns differ from its snapshot: \`npx udo migrate udo/\`.
-  4. \`${f.migrate}\`${f.build ? `, then \`${f.build}\`` : ''}.
+  4. ${afterGen(f)}.
   5. \`npx udo check udo/\` must exit 0.
 - Custom code goes in the scaffold-once files: written once, then yours, never overwritten.
 
@@ -457,7 +468,7 @@ export function runInit(options: InitOptions): InitResult {
   nextSteps.push(
     `Describe each resource in udo/ (e.g. ${example} or udo/Product.udo.json); the udo-author skill has the syntax.`,
     '`npx udo gen udo/` to generate every resource in foreign-key order.',
-    `\`${f.migrate}\`${f.build ? `, then \`${f.build}\`` : ''}.`,
+    `${afterGen(f)}.`,
     '`npx udo check udo/` (exits 0 when every generated file is fresh).',
     'Before shipping, put the API behind auth: `routes.middleware` in udo/config.json.',
   );

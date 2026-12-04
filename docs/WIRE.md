@@ -133,6 +133,7 @@ key in a JSON body is honoured too; clients must not rely on that.
 | store | 201 | `{"data": {...}}`, the stored row re-read (section 5.1) |
 | update | 200 | `{"data": {...}}`, the stored row re-read |
 | destroy | 200 | `{"message": "{R} deleted."}`, for example `{"message": "Project deleted."}` |
+| relation write (`PUT`, `POST`, `DELETE` on `{member}/{relation}`) | 200 | `{"data": [...]}`, the relation's related rows (section 5.4) |
 | validation failure | 422 | `{"message": ..., "errors": {...}}` (section 8.5) |
 | missing row, soft-deleted row, another tenant's row, a row the caller does not own (`ownedBy`), a non-numeric id, a numeric id on a `routeKey` resource | 404 | `{"message": string}` |
 | verb not registered for the path | 405 | `{"message": string}` |
@@ -215,7 +216,8 @@ its casts applied, and never its resource fields: a `date` column is a bare day 
 6.2), and every other date-cast column (`datetime`, `created_at`,
 `updated_at`, `deleted_at`) is an instant in the section 6.3 format. A `belongsToMany` row
 also carries a `pivot` object: the two pivot keys (each model's snake_case
-name with `_id`, integers), then every pivot column the relation's UDO
+name with `_id`, or the `foreignPivotKey` and `relatedPivotKey` the UDO
+names, integers), then every pivot column the relation's UDO
 declares, encoded by its type as section 6.1 says (a `date` bare, a
 `boolean` `true`/`false` on every database, a `decimal` as text, an enum as
 its value), then `created_at` and `updated_at` as section 6.3 instants when
@@ -229,6 +231,78 @@ Known Laravel quirk: a declared relationship whose name is snake_case
 (`line_items`) is checked as `whenLoaded('line_items')` while its method is
 `lineItems`, so it never appears. Declared relationship names should be
 camelCase; a new backend should treat the camelCase key as authoritative.
+
+### 5.4 Relation writes
+
+A `belongsToMany` has no write path unless its UDO opts in with
+`pivot.sync` (SPEC section 3.3): writing a relation is an authorisation
+decision, so the default is none. Two forms, either or both:
+
+**`payload`**: the resource's store and update bodies carry the relation.
+Its key is `{singular}_ids`, a list of related ids (`member_ids` for
+`members`), or, when the pivot declares columns, the relation in snake_case,
+a list of items `{"id": 3, ...pivot columns}` (`labels`). The key comes
+after the fields in the rules (section 8.1).
+
+- Absent, the relation is left alone; present, it becomes exactly the list
+  sent (a sync): rows not listed are detached, rows not yet linked are
+  attached, and a kept row's pivot columns are set to the values its item
+  sends. `[]` detaches every row. A repeated id counts once (the last item
+  wins).
+- The row and its relations are written in one transaction: a failure
+  leaves neither.
+- The response is the ordinary store or update body (no relation keys,
+  section 5.3).
+
+**`endpoint`**: three routes on the member, `{member}/{relation}` with the
+relation in kebab-case (`/api/boards/scc-2026-0001/labels`), addressed by
+the route key like every member path:
+
+| Verb | Action | Body |
+| --- | --- | --- |
+| `PUT` | sync: the relation becomes exactly the list sent | `{"items": [...]}` with pivot columns, else `{"ids": [...]}` |
+| `POST` | attach: the rows sent are added; rows already linked are kept, their pivot columns set to the values sent | as `PUT` |
+| `DELETE` | detach: the rows whose ids are sent are removed; an id not linked is ignored | `{"ids": [...]}` |
+
+Each answers `200 {"data": [...]}`: the relation as it then is, every
+related row in its related form with its `pivot` object (section 5.3), in
+ascending related id. A member the API cannot see answers 404 (section 9),
+before the body is validated. Each write runs in one transaction.
+
+Validation (section 8, the 422 body of 8.5):
+
+| Key | Rules |
+| --- | --- |
+| the list (`ids`, `items`, a payload key) | endpoint: `present` (`The {attribute} field must be present.`), payload: `sometimes`; then `array` |
+| each id (`ids.N`, a payload `{x}_ids.N`) | `bail`, `integer`, then existence |
+| each item's id (`items.N.id`) | `bail`, `required`, `integer`, then existence |
+| each item's pivot column (`items.N.{column}`) | `required` for a required column, `nullable` for a nullable one, else `sometimes` (a present `null` fails the type rule); then the column's rules as a field's (section 8.1, steps 2 to 5 and 7) |
+
+- Existence: when the resource is tenant-scoped with parent validation on
+  (section 9.1), the related row must exist in the current tenant and not be
+  soft-deleted, read through the related model; otherwise a row with that id
+  exists in the related table, read directly. Either way the message is
+  `The selected {attribute} is invalid.`
+- `bail` stops an id at its first failure, so a non-integer id has one
+  message and is never looked up.
+- A list item's attribute is its path as it is, never turned into words
+  (`The selected labels.1.id is invalid.`, `The items.0.position field is
+  required.`); a key without an index reads as section 8.4 says (`The member
+  ids field must be an array.`).
+- Messages are ordered by rule, then by item: every item's `id`, then every
+  item's first pivot column, and so on, as Laravel expands `items.*.{key}`
+  in rule order (`items.0.position`, `items.1.position`, `items.0.note`).
+- Keys an item or body carries beyond these are dropped (section 3.3). An
+  item that is not an object, or a body that is not one, is outside the
+  contract.
+
+A new pivot row gets its pivot columns' database defaults for the values its
+item leaves out, and with pivot timestamps `created_at` and `updated_at` set
+to now. A kept row whose item sends values that differ from the stored ones
+has `updated_at` set to now. Whether a kept row whose item sends only the
+values it already holds has `updated_at` touched is not part of the
+contract (Laravel's Pivot class writes only changed values; other backends
+may write the row).
 
 ## 6. Value encoding
 
@@ -693,6 +767,18 @@ resource:
   They sit in a subdirectory so the Laravel golden output, which sweeps
   `tests/fixtures/wire/*.udo.json`, does not include them.
 
+- `pivot/`: the relation writes (section 5.4). `Board` (tenant-scoped,
+  issued references) writes its `labels` (pivot columns, timestamps, a
+  tenant-scoped related model) through its bodies and endpoints and its
+  `members` (bare ids) through its bodies; `Member` follows other members
+  through `member_follows`, whose keys are `follower_id` and `followed_id`.
+  Its `scenario.json` seeds every table in order (`tables`), and its
+  `exchanges.json` has the shape above plus `then`, a second request sent
+  without reseeding to read back what a write did, and `relationOrder:
+  "any"`, which compares a loaded relation's rows as a set. Keys inside a
+  related object compare in any order (section 11). The PHP, Go and Rust
+  live suites all replay it over HTTP (`tests/support/pivot-replay.ts`).
+
 `tests/support/wire-reference.ts` is a reference encoder for the read side
 (`encodeResource`, `encodePage`, `encodeValidationError`, `encodeValue`), and
 `tests/wire.test.ts` proves the fixtures agree with it and with the Laravel
@@ -830,6 +916,35 @@ corpus, checked by each live suite's model-types contract step)
   instants (`Project.tags[].pivot`: `role`, `added_on`, `pinned`,
   `created_at`, `updated_at`); the pivot table comes from the generated
   pivot migration.
+
+**Relation writes** (section 5.4; the `tests/fixtures/wire/pivot` exchanges)
+
+- [ ] WIRE-37 A store or update body's relation key syncs the relation in
+  the same transaction, an absent key leaves it alone and `[]` empties it
+  (`pivot: store writes the labels and members its body names`, `pivot:
+  update syncs the labels it names and leaves the members alone`, `pivot: an
+  empty list detaches every member`).
+- [ ] WIRE-38 `PUT`, `POST` and `DELETE` on `{member}/{relation}` sync,
+  attach and detach, answering the relation's related rows with their pivot
+  values in related id order (`pivot: sync makes the labels exactly the ones
+  sent`, `pivot: attach adds labels and updates the pivot values of the ones
+  it names`, `pivot: detach removes the labels whose ids are sent`, `pivot:
+  detach can empty a relation`).
+- [ ] WIRE-39 A related id in another tenant, an unknown id, a non-integer id
+  and a list that is not one answer 422 with the section 8.5 body, list items
+  named by their path (`pivot: another tenant's label is invalid`, `pivot: an
+  unknown member and a non-integer id are invalid`, `pivot: a relation that is
+  not a list is invalid`, `pivot: a write without its list is invalid`,
+  `pivot: an unknown related id is invalid`).
+- [ ] WIRE-40 Pivot columns are validated by their rules, messages in rule
+  then item order (`pivot: pivot columns are validated by their rules, in
+  rule order`).
+- [ ] WIRE-41 A member the API cannot see, or addressed by a numeric id on a
+  `routeKey` resource, answers 404 (`pivot: another tenant's board answers
+  404`, `pivot: a numeric id in the path answers 404`).
+- [ ] WIRE-42 A model related to itself reads and writes through its own
+  pivot keys (`pivot: a model related to itself syncs through its own pivot
+  keys`, `pivot: show loads a self relation through its own pivot keys`).
 
 **Frontends**
 

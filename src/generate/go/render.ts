@@ -999,16 +999,33 @@ export function renderHandlers(r: GoResource): string {
       L.push('');
     }
     L.push(`// udoScopes applies the UDO's named scopes to the index query: each is a`);
-    L.push(`// method on ${r.resource} (models/${r.modelFile}.go), and one not written yet keeps every`);
-    L.push('// row (docs/WIRE.md section 10.2).');
+    L.push(`// method on ${r.resource} (models/${r.modelFile}.go), its conditions grouped in`);
+    L.push('// parentheses and ANDed, so an OrWhere in its body cannot widen the tenant,');
+    L.push('// soft-delete and ownership filters. One not written yet, or written with');
+    L.push('// another signature, keeps every row and is logged once (docs/WIRE.md 10.2).');
     L.push(`func udoScopes(r *web.Request, query *model.Builder[${M}]) (*model.Builder[${M}], error) {`);
     L.push(`	row := any(&${M}{})`);
+    L.push('	var err error');
     for (const scope of scopes) {
-      L.push(`	if scope, ok := row.(udo${scopeTitle(scope)}Scope); ok {`);
-      L.push('		var err error');
-      L.push(`		if query, err = scope.${scopeTitle(scope)}Scope(r, query); err != nil {`);
+      const title = scopeTitle(scope);
+      L.push(`	if scope, ok := row.(udo${title}Scope); ok {`);
+      L.push(`		query = query.Scope(func(q *model.Builder[${M}]) *model.Builder[${M}] {`);
+      L.push(`			scoped, failed := scope.${title}Scope(r, q)`);
+      L.push('			if failed != nil {');
+      L.push('				err = failed');
+      L.push('');
+      L.push('				return q');
+      L.push('			}');
+      L.push('');
+      L.push('			return scoped');
+      L.push('		})');
+      L.push('		if err != nil {');
       L.push('			return nil, err');
       L.push('		}');
+      L.push('	} else {');
+      L.push(
+        `		udogen.UnwrittenScope(${goString(r.resource)}, ${goString(scope)}, ${goString(`func (${r.resource}) ${title}Scope(r *web.Request, query *model.Builder[${r.resource}]) (*model.Builder[${r.resource}], error)`)})`,
+      );
       L.push('	}');
     }
     L.push('');

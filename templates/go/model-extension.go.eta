@@ -14,7 +14,9 @@ func (m <%= it.r.resource %>) <%= a.go %>() <%= a.returnType %> {
 <% } %><% for (const s of it.scopes) { %>
 // <%= s.go %> is the <%= s.name %> scope the generated index applies (the UDO's
 // controller.scopes): keep only the rows the list shows. Until it filters, the
-// index lists every row.
+// index lists every row. The index applies it only with exactly this signature,
+// grouping what it adds in parentheses; a method with any other signature is
+// skipped and logged once as unwritten (docs/WIRE.md section 10.2).
 func (<%= it.r.resource %>) <%= s.go %>(r *web.Request, query *model.Builder[<%= it.r.resource %>]) (*model.Builder[<%= it.r.resource %>], error) {
 	return query, nil
 }

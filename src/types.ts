@@ -36,7 +36,9 @@ export type ControllerConfig =
       eagerLoad?: string[];
       /**
        * Named scopes the index always applies (docs/WIRE.md section 10.2),
-       * each written by hand on its backend; one not written yet keeps every row.
+       * each written by hand on its backend, its conditions grouped and ANDed;
+       * one not written yet keeps every row and is logged once. A method name
+       * of Laravel's builder (`latest`, `with`, ...) is refused.
        */
       scopes?: string[];
       defaultSort?: string;

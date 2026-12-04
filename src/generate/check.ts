@@ -9,6 +9,7 @@ import { moduleNames } from './manifest.js';
 import { urpcClientNames } from './urpc.js';
 import { buildModelTypes } from './model-types.js';
 import { unifiedDiff } from './diff.js';
+import { scopeProblems } from './scope-check.js';
 
 /**
  * `udo check`: is every regenerated file what `udo gen` would write now?
@@ -46,7 +47,9 @@ export interface CheckReport {
    * What `udo gen` would say about the pivots without failing the check: a
    * pivot migration waiting for a table, one it will not write until the
    * UDO says `migration: true` or `false`, a declared pivot column no
-   * migration adds, a Pivot class no longer generated.
+   * migration adds, a Pivot class no longer generated. And each named scope
+   * the model extension does not implement as the index calls it, which
+   * keeps every row (docs/WIRE.md section 10.2).
    */
   warnings: string[];
   /** 0 fresh, 1 stale or unresolved. (Bad input throws a CheckInputError, which is exit 2.) */
@@ -192,6 +195,15 @@ export async function checkProject(paths: string[], options: CheckOptions): Prom
         ? `${name} is type-only, so it has no URPC client: delete it`
         : 'no UDO describes it: delete it',
     });
+  }
+
+  // A named scope the model does not implement keeps every row (WIRE 10.2).
+  if (options.frontendOnly !== true) {
+    const backend = resolveRun(docs[0]?.doc ?? { udoVersion: 1, resource: 'Check', fields: {} }, genOptions).backend.name;
+    for (const { doc } of docs) {
+      if (doc.typeOnly === true || doc.controller === 'custom') continue;
+      warnings.push(...scopeProblems(doc, backend, root));
+    }
   }
 
   const errors: string[] = [];

@@ -20,6 +20,7 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"math/big"
 	"net/http"
@@ -735,6 +736,22 @@ func trimmed(c rune) bool {
 	}
 
 	return false
+}
+
+// unwrittenScopes holds each named scope UnwrittenScope has logged.
+var unwrittenScopes sync.Map
+
+// UnwrittenScope logs, once per process, that the index of resource skips its
+// named scope because the model has no method of the signature the index
+// calls, so the index keeps every row the scope would leave out (WIRE section
+// 10.2). A misspelt name or a method of another signature (no request, or no
+// error) is skipped the same way.
+func UnwrittenScope(resource, scope, signature string) {
+	if _, logged := unwrittenScopes.LoadOrStore(resource+"."+scope, true); logged {
+		return
+	}
+	slog.Warn("udo: a named scope is not written, so the index keeps every row",
+		"resource", resource, "scope", scope, "write", signature)
 }
 
 // SearchPattern is the LIKE pattern that finds term anywhere in a column, its

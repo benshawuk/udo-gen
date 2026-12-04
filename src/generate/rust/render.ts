@@ -802,7 +802,8 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
   const owned = (binding: string) => (r.ownedBy ? [`    wire::ensure_owned(${binding}.${r.columns.find((c) => c.name === r.ownedBy)!.ident}, user)?;`] : []);
   const validateTenant = r.tenant ? 'Some(tenant)' : 'None';
 
-  const scopes = indexScopes(doc).map((name) => `${scopeSnake(name)}_scope`);
+  const scopeNames = indexScopes(doc);
+  const scopes = scopeNames.map((name) => `${scopeSnake(name)}_scope`);
   const visible = [
     `/// The rows this API can see${r.softDeletes ? ': not soft-deleted' : ''}${r.tenant ? `${r.softDeletes ? ',' : ':'} in the current tenant` : ''}`,
     '/// (the model\'s `TenantScope`).',
@@ -816,8 +817,8 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
       : [
           '',
           `/// Each named scope the index applies, as it stands until a function of the same name in an`,
-          `/// \`impl ${R}\` block in \`src/models/${r.snake}.rs\` takes its place: every row kept (docs/WIRE.md`,
-          '/// section 10.2).',
+          `/// \`impl ${R}\` block in \`src/models/${r.snake}.rs\` takes its place: every row kept, and logged`,
+          '/// once (docs/WIRE.md section 10.2).',
           '#[allow(dead_code)]',
           'trait UnwrittenScopes {',
           ...scopes.flatMap((fn, i) => [
@@ -825,6 +826,7 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
             ...signature(`    fn ${fn}`, ['_request: &Request', `query: Builder<${R}>`], `Builder<${R}>`).map((l, j, all) =>
               j === 0 ? l : j === all.length - 1 ? `    ${l}` : `    ${l}`,
             ),
+            ...call('        ', 'wire::unwritten_scope', [str(R), str(scopeNames[i]!), str(fn)], ';'),
             '        query',
             '    }',
           ]),

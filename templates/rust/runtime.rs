@@ -527,6 +527,27 @@ fn trimmed(character: char) -> bool {
     )
 }
 
+/// Logs, once per process, that the index of `resource` skips its named `scope` because the model
+/// has no `function` of its own in an `impl` block, so the index keeps every row the scope would
+/// leave out (docs/WIRE.md section 10.2). A misspelt name falls back the same way.
+pub fn unwritten_scope(resource: &str, scope: &str, function: &str) {
+    if first_time(format!("{resource}.{scope}")) {
+        tracing::warn!(
+            resource,
+            scope,
+            "udo: a named scope is not written, so the index keeps every row; write `pub fn {function}(request: &Request, \
+             query: Builder<Self>) -> Builder<Self>` in an `impl {resource}` block"
+        );
+    }
+}
+
+/// Whether `key` is seen for the first time in this process.
+fn first_time(key: String) -> bool {
+    static SEEN: std::sync::Mutex<std::collections::BTreeSet<String>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+    SEEN.lock().map(|mut seen| seen.insert(key)).unwrap_or(false)
+}
+
 /// The condition a row matches the search by: one of `columns` contains `term`, its `\`, `%`
 /// and `_` matching only themselves. Each column is quoted for the connection's database, and
 /// both sides are lower-cased by the database and compared byte for byte on MySQL and MariaDB,
@@ -871,7 +892,9 @@ impl ValidationRule for JsonArray {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_KEY, OwnerKey, ToWire, decimal_text, page_offset, php_int, query_term, window, with_pivot};
+    use super::{
+        MAX_KEY, OwnerKey, ToWire, decimal_text, first_time, page_offset, php_int, query_term, window, with_pivot,
+    };
     use serde_json::{Value, json};
 
     fn labels(current: u64, last: u64) -> String {
@@ -888,6 +911,13 @@ mod tests {
         assert_eq!(labels(1, 20), "1,2,3,4,5,6,7,8,9,10,...,19,20");
         assert_eq!(labels(10, 20), "1,2,...,7,8,9,10,11,12,13,...,19,20");
         assert_eq!(labels(20, 20), "1,2,...,11,12,13,14,15,16,17,18,19,20");
+    }
+
+    #[test]
+    fn an_unwritten_scope_is_logged_once() {
+        assert!(first_time("Booking.upcoming".to_owned()));
+        assert!(!first_time("Booking.upcoming".to_owned()));
+        assert!(first_time("Booking.past".to_owned()));
     }
 
     #[test]

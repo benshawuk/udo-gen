@@ -19,6 +19,8 @@ npx udo check udo/          # must exit 0: every regenerated file is fresh
 ```
 
 New project: `npx udo init` first (writes `udo/config.json`, backend setup, this skill).
+The generated API has no auth until you add it (see "Auth" below); `udo gen` and `udo check`
+warn on every run while it is open.
 
 Rules:
 
@@ -58,7 +60,7 @@ File name = resource name, PascalCase. Keep a project to one format unless told 
 | `tenant` | omit to inherit `tenant.key` from `udo/config.json`; `false` opts out |
 | `appends`, `resourceFields` | computed values the API sends (below) |
 | `typeOnly: true` | frontend types only, for a model the app owns (below) |
-| `controller` | `"auto"` (default), `"custom"` (nothing generated, no routes), or `{ "mode": "auto", "eagerLoad": [..], "defaultSort": "-created_at", "pageSize": 50, "ownedBy": "user_id" }` |
+| `controller` | `"auto"` (default), `"custom"` (nothing generated, no routes), or `{ "mode": "auto", "eagerLoad": [..], "defaultSort": "-created_at", "pageSize": 50, "ownedBy": "user_id" }`; `search` and `scopes` are accepted but reserved (nothing uses them yet) |
 | `writes` | `"open"` (default), `"readonly"` or `"custom"` (index and show only) |
 | `transformer`, `request` | `"custom"` to own the API resource or the validation |
 | `factory` | `false` for no factory |
@@ -82,12 +84,13 @@ boolean date dateTime timestamp time json uuid foreignId binary`.
 | `values` | an enum: `"type": "string", "values": ["draft", "placed"]` |
 | `format` | `email url slug uuid ipAddress password phone currency percent richText markdown color reference` |
 | `references`, `onDelete` | foreignId only: `"customers.id"`, `cascade`, `restrict`, `set null`, `no action` |
+| `displayField` | foreignId only: the related row's field pickers and option labels show (`"name"`) |
 | `belongsTo` | foreignId only: the relation's name when `_id` stripping is wrong (`created_by` -> `"creator"`), or `false` |
 | `hidden` | never sent by the API (still writable): passwords, secrets |
 | `inResource: false` | left out of the API resource, still in a loaded relation |
 | `cast` | `"hashed"` (needs `hidden: true`), `"encrypted"`, `"encrypted:array"` |
 | `renamedFrom` | rename a column with `udo migrate` instead of drop plus add |
-| `validation` | escape hatch: `{ "backend": ["required_if:status,placed"], "skip": { "frontend": ["max"] } }` |
+| `validation` | escape hatch: `{ "backend": ["required_if:status,placed"], "frontend": [..], "skip": { "frontend": ["max"] } }`; `frontend` rules are added to the Zod schema only, `skip` drops a derived rule on one side |
 | `label`, `ui` | translation-key and widget overrides; rarely needed |
 
 Dates: `date` is a bare day, `"2026-04-01"`, on the wire and in TS (`DayString`);
@@ -107,7 +110,7 @@ person picks as a day (due dates, birthdays), never `dateTime`.
   does that in one run). Declare columns on one side only; `"migration": false` if the app
   creates the table itself.
 - `morphMany` (`morphName`) and `morphTo` (`models: [..]`) exist; Go and Rust support them
-  only partly (see `docs/backends/`).
+  only partly (see `node_modules/udo-gen/docs/backends/`).
 - A relation to a model with no UDO (the app's `User`): add a type-only UDO for it.
 
 ### Route keys
@@ -141,6 +144,9 @@ when tenant-scoped). A client-chosen key instead: a `string` field with `require
 - `"resourceFields": { "can_cancel": { "type": "boolean" } }`: a value only the API resource
   sends (permissions, counts), from a hook you write. Lists and objects:
   `{ "type": "list", "of": { "type": "string" } }`, `{ "type": "object", "fields": { ... } }`.
+  udo gen scaffolds each hook as a stub that fails the request: until you write it, every
+  endpoint of that resource answers 500 (gen and check warn while a stub is left). Write the
+  hook before testing the API.
 - `hidden: true` never leaves the server; `inResource: false` stays out of the resource only.
 - `"typeOnly": true`: a model the app owns (auth `User`). Only frontend types are written; it
   may declare `fields`, `relationships`, `appends`, `resourceFields`, but not `controller`,
@@ -283,8 +289,9 @@ pub fn define() -> Resource {
 
 Format rules: GUDO needs the `//go:build udo` line first and `func {Resource}(r *gudo.Resource)`;
 RUDO needs `pub fn define() -> Resource`; PUDO's class name is the resource. Each file imports
-only its runtime and the standard library. Full references: `docs/authoring/gudo.md`,
-`docs/authoring/rudo.md`, the PUDO section of the udo-gen README.
+only its runtime and the standard library. Full references ship with the package:
+`node_modules/udo-gen/docs/authoring/gudo.md`, `node_modules/udo-gen/docs/authoring/rudo.md`, and
+the PUDO section of `node_modules/udo-gen/README.md`.
 
 ## Where custom code goes
 
@@ -301,27 +308,45 @@ its table (`order_items`), `{pkg}` the table without underscores (`orderitems`).
 | Translations | `lang/en/{table}.php` | - | - |
 
 Frontend: `resources/js/udo/` (or `frontend.root`) is regenerated; build your pages on its
-`{R}.ts` (types, Zod) and `{R}.urpc.ts` (client). `features/*/x-page.tsx` and
+`{R}.ts` (types, Zod 4 or 3.23+) and `{R}.urpc.ts` (client). `features/*/x-page.tsx` and
 `lib/udo-ui/resource-page.tsx` are scaffold-once and only written when `frontend.reactPage` is on.
+`udo init` turns pages off; `npx udo init --react-page` turns them on (an admin-style app). A
+project with no `udo/config.json` writes them by default.
+
+## Auth
+
+The generated routes are public until `routes.middleware` in `udo/config.json` names auth.
+Never ship them open. Per backend:
+
+| Backend | `udo/config.json` | Then write |
+| --- | --- | --- |
+| `laravel` | `"routes": { "middleware": ["auth:sanctum"] }` | `composer require laravel/sanctum` (or `php artisan install:api`); clients send a Sanctum token or the SPA session |
+| `laravel-go` | `"routes": { "middleware": ["auth"] }` (any `auth:*` maps to `auth.Via(hooks.User)`) | `User` in `udogen/hooks/hooks.go`: return the signed-in user from the request (token, header), or nil for a guest (401) |
+| `laravel-rust` | `"routes": { "middleware": ["auth"] }` and `"rust": { "guard": "crate::http::guards::ApiTokens" }` | that type, implementing `laravel::auth::RequestGuard`, registered as a service (`#[singleton]`); without `rust.guard` the routes answer 500 |
+
+Then `npx udo gen udo/`: the route block is rewrapped. `ownedBy` and tenancy read the same
+signed-in user (`hooks.User` / `CurrentUser` on Go, `current_user_id` in `src/udo/hooks.rs` on Rust).
 
 ## Commands
 
-Every command takes a file, a directory (top level only), a glob or several paths, `-o <root>`
-(default: cwd) and `--json`.
+`validate`, `gen`, `migrate` and `check` take a file, a directory (top level only), a glob or
+several paths; `init` takes none and `gen-preview` one file. Every command but `gen-preview`
+takes `--json`; every command but `validate` takes `-o <root>` (default: cwd).
 
 | Command | Does | Useful flags |
 | --- | --- | --- |
-| `udo init` | set a project up (idempotent) | `--backend laravel\|laravel-go\|laravel-rust`, `--frontend-root`, `--database postgres\|mysql\|mariadb`, `--dry-run` |
+| `udo init` | set a project up (idempotent) | `--backend laravel\|laravel-go\|laravel-rust`, `--frontend-root`, `--database postgres\|mysql\|mariadb`, `--react-page`, `--dry-run`, `--json` |
 | `udo validate udo/` | parse and validate, writes nothing | |
 | `udo gen udo/` | write everything, foreign-key order, one migration second per new table | `--dry-run`, `--force` (re-emit generated files incl. the create migration), `--force-scaffold` (overwrites your code), `--backend`, `--target`, `--frontend-root`, `--[no-]react-page` |
 | `udo migrate udo/` | diff each UDO with its snapshot, write the change migrations | `--dry-run` |
 | `udo check udo/` | exit 1 if any regenerated file is stale, 0 if fresh | `--frontend-only` |
-| `udo gen-preview <file> -a <artifact>` | print one artifact | |
+| `udo gen-preview <file> -a <artifact>` | print one artifact (no `--json`) | `--backend` |
 
 Exit codes: 0 ok, 1 invalid UDO or stale files, 2 bad usage or config.
-`--json` prints one object: `{ udo, command, ok, exitCode, ..., files: [{ path, action, artifact,
-resource, reason }], warnings: [{ message }], errors: [{ file, path, line, stage, message, hint }] }`.
-Read `errors[].hint` for the fix.
+`--json` prints one object, a usage error included: `{ udo, command, ok, exitCode, ..., files:
+[{ path, action, artifact, resource, reason }], warnings: [{ message }], errors: [{ file, path,
+line, stage, message, hint }] }` (`init` gives each file `what` instead of `reason`). Read
+`errors[].hint` for the fix. A failed `gen` writes nothing.
 
 ## Common errors
 
@@ -329,7 +354,7 @@ Read `errors[].hint` for the fix.
 | --- | --- |
 | `unknown property: 'requird'` | the hint names the property meant; rename it |
 | `must be equal to one of the allowed values` | use one of the listed values (the hint picks the closest) |
-| `Foreign keys form a cycle: A -> B -> A` | make one key nullable, leave it out, add it later with `udo migrate` |
+| `Foreign keys form a cycle: A -> B -> A, and every key in it is required` | make one key in the cycle nullable: gen then creates the tables and adds that key in a migration of its own (a cycle with a nullable key needs nothing) |
 | `relation ... targets X, which no checked UDO describes` (check) | add a UDO for X, or a `typeOnly` one for a model the app owns |
 | `the UDO's columns differ from its snapshot` | `udo migrate udo/`, then the backend migrate |
 | `No snapshot found for X` | `udo gen` the resource first |
@@ -342,6 +367,8 @@ Read `errors[].hint` for the fix.
 | `go.mod does not point the GUDO runtime at node_modules` | `npx udo init` |
 | Rust: `src/models/mod.rs already declares mod user` | describe the app's `User` as `typeOnly`, or name the resource differently over the same table |
 | Go/Rust build: a missing method or hook after adding an append or resource field | add it to the scaffold-once file; `udo gen` printed the signature |
+| `fieldX() is not written yet, so every X endpoint fails (500)` | write that resource-field hook (file named in the warning) |
+| `The generated API is public` | add auth (see "Auth") |
 | `SKIP-EXIST ...` | not an error: a scaffold-once file you own |
 
 ## Not a UDO

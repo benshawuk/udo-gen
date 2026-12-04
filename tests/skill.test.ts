@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -35,6 +35,19 @@ describe('skills/udo-author/SKILL.md', () => {
 
   it('has no em or en dashes', () => {
     expect(SKILL).not.toMatch(/[\u2013\u2014]/);
+  });
+
+  it('points only at docs an installed package has: node_modules/udo-gen/... paths the package ships', () => {
+    const files = (JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8')) as { files: string[] }).files;
+    const named = [...SKILL.matchAll(/node_modules\/udo-gen\/([\w./-]+?)\/?(?=[`\s),])/g)].map((m) => m[1]!);
+    expect(named.length).toBeGreaterThan(2);
+    for (const path of named) {
+      expect(existsSync(join(repo, path)), path).toBe(true);
+      // npm always packs README.md; anything else must be under a `files` entry.
+      if (path !== 'README.md') expect(files.some((f) => path.startsWith(f.replace(/\/$/, ''))), path).toBe(true);
+    }
+    // No bare docs/ path: a project has no docs/ of udo-gen's.
+    expect(SKILL).not.toMatch(/(?<!udo-gen\/)\bdocs\/(backends|authoring)/);
   });
 
   const dir = mkdtempSync(join(tmpdir(), 'udo-skill-'));

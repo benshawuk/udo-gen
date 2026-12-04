@@ -315,7 +315,12 @@ export function patchRegistry(
   renames: { from: string; to: string }[] = [],
 ): RegistryPatch {
   let contents = existing ?? DEFAULT_REGISTRY;
-  for (const { from, to } of renames) contents = contents.split(`Name: ${goString(from)}`).join(`Name: ${goString(to)}`);
+  // All renames at once, so a name that is both one entry's new name and
+  // another's old one is never renamed twice.
+  if (renames.length > 0) {
+    const to = new Map(renames.map((r) => [goString(r.from), goString(r.to)]));
+    contents = contents.replace(/Name: ("(?:[^"\\]|\\.)*")/g, (whole, name: string) => (to.has(name) ? `Name: ${to.get(name)}` : whole));
+  }
   const start = contents.search(/var\s+All\s*=\s*\[\]db\.Migration\{/);
   if (start === -1) {
     throw new Error('database/migrations/migrations.go has no `var All = []db.Migration{...}` list to register the migration in.');

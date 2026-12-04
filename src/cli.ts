@@ -179,17 +179,23 @@ program
 
     const backend = backendOrExit(options.backend, config);
 
-    const plan = await planAndGenerate(result.document, {
-      out: options.out,
-      dryRun: options.dryRun,
-      force: options.force,
-      forceScaffold: options.forceScaffold,
-      target,
-      backend: backend.name,
-      reactPage: options.reactPage,
-      frontendRoot: options.frontendRoot,
-      config,
-    });
+    let plan: PlannedAction[];
+    try {
+      plan = await planAndGenerate(result.document, {
+        out: options.out,
+        dryRun: options.dryRun,
+        force: options.force,
+        forceScaffold: options.forceScaffold,
+        target,
+        backend: backend.name,
+        reactPage: options.reactPage,
+        frontendRoot: options.frontendRoot,
+        config,
+      });
+    } catch (e) {
+      console.error(`${kleur.red('✗')} ${e instanceof Error ? e.message : String(e)}`);
+      process.exit(1);
+    }
 
     const header = options.dryRun
       ? `${kleur.yellow('●')} ${kleur.bold('Plan (no files written)')} - out=${kleur.dim(options.out)}`

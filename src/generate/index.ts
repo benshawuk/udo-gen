@@ -18,6 +18,7 @@ import {
 } from './adapter.js';
 import type { UdoDiff } from './migration-alter.js';
 import type { PivotChange } from './pivot-migrate.js';
+import { staleOwnershipMarkers } from './ownership.js';
 import './adapters/index.js';
 
 export type { ActionKind, PlannedAction } from './adapter.js';
@@ -200,6 +201,10 @@ export async function planAndGenerate(
   options: GenOptions,
 ): Promise<PlannedAction[]> {
   const setup = resolveRun(doc, options);
+  // Refused before anything is written: an owned related model whose generated code predates
+  // the ownership marker would let another user's rows through (see staleOwnershipMarkers).
+  const stale = doc.typeOnly === true ? [] : staleOwnershipMarkers(doc, setup.ctx.root, setup.backend.name);
+  if (stale.length > 0) throw new Error(stale.join('\n'));
   const planned = await planStages(setup, createEmitHelpers(setup.ctx.dryRun));
   return planned.flatMap((p) => p.actions);
 }

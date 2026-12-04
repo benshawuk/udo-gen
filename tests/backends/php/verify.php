@@ -65,7 +65,7 @@ function ok(bool $pass, string $what): void
 
 if ($mode === 'setup') {
     $schema = $db->getSchemaBuilder();
-    foreach (['hearings', 'matters', 'invoices', 'organisations'] as $t) $schema->dropIfExists($t);
+    foreach (['suppliers', 'berths', 'hearings', 'matters', 'invoices', 'organisations'] as $t) $schema->dropIfExists($t);
     $schema->create('organisations', function ($t) { $t->id(); $t->string('code')->nullable(); });
     $schema->create('matters', function ($t) {
         $t->id(); $t->foreignId('organisation_id'); $t->string('reference')->unique(); $t->string('title');

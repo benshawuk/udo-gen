@@ -112,6 +112,12 @@ person picks as a day (due dates, birthdays), never `dateTime`.
 - `morphMany` (`morphName`) and `morphTo` (`models: [..]`) exist; Go and Rust support them
   only partly (see `node_modules/udo-gen/docs/backends/`).
 - A relation to a model with no UDO (the app's `User`): add a type-only UDO for it.
+- A new app already has tables of its framework's: `users` (with `sessions` and
+  `password_reset_tokens`), `jobs`, `failed_jobs`, `job_batches`, `cache`, `cache_locks`. A `User`
+  UDO describes the auth user `"typeOnly": true`; add a column it lacks with a migration of your
+  own that alters `users`. A resource of your own whose name lands on one of those tables (a job
+  board's `Job`) takes another `"table"` (`"job_posts"`). udo gen refuses otherwise: it never
+  takes over or rewrites a migration it did not write, not even under `--force`.
 
 ### Route keys
 
@@ -148,7 +154,8 @@ when tenant-scoped). A client-chosen key instead: a `string` field with `require
   endpoint of that resource answers 500 (gen and check warn while a stub is left). Write the
   hook before testing the API.
 - `hidden: true` never leaves the server; `inResource: false` stays out of the resource only.
-- `"typeOnly": true`: a model the app owns (auth `User`). Only frontend types are written; it
+- `"typeOnly": true`: a model the app owns (auth `User`, whose table the framework's own
+  migration makes). Only frontend types are written; it
   may declare `fields`, `relationships`, `appends`, `resourceFields`, but not `controller`,
   `routeKey`, `tenant`, `indexes`, `views` and the other backend keys.
 
@@ -359,7 +366,9 @@ line, stage, message, hint }] }` (`init` gives each file `what` instead of `reas
 | `X is in a foreign-key cycle with Y` (single-file gen) | generate the directory: `udo gen udo/` |
 | `... has a foreign key to X, which ... creates after it` (check) | a migration is dated before a table it needs: follow the fix printed (re-date it, or delete both and `udo gen udo/`) |
 | `the two create migrations form a foreign-key cycle` | delete the file it names (it cannot have run) and its snapshot, then `udo gen udo/` |
-| `... already creates X, so udo gen writes no create migration for it` | the table is made by a migration udo gen did not write: describe the UDO `"typeOnly": true`, or (only if that migration never ran) rename it to `{stamp}_create_X_table` |
+| `... already creates X, so udo gen writes no create migration for it` | the table is made by a migration udo gen did not write: describe the UDO `"typeOnly": true` (alter the table with a migration of your own), or give it another `"table"` |
+| `... creates X, but udo-gen did not write it` (or `wrote it for the Y UDO`) | the framework's or a hand-written `create_X_table`: describe the UDO `"typeOnly": true`, or give it another `"table"`; `--force` only if the table already has every column the UDO lists (the migration is left as it is) |
+| `It will not: the app's database is SQLite` | a child-first migration may have run: give it a stamp after its parents' create migrations by hand, as printed, then `udo gen` again |
 | `... names a table udo gen cannot read` (gen) / `could not verify its order` (check) | spell the table names out as literals in that migration, or re-date by hand as the message says |
 | `no migration in database/migrations creates its table` (check) | restore the deleted create migration, or `udo gen` the resource |
 | `migrations.go lists ...` / `is not listed in migrations.All` (check, Go) | keep one entry per migration file, Named as the file |

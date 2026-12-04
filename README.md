@@ -139,16 +139,31 @@ folder, so a re-dated file never lands on another's name. udo gen re-dates
 only its own migrations, and refuses (writing nothing) when a migration it
 did not write needs one of them, or when one it cannot read (a table named by
 a variable or constant, SQL built at run time) could create the table or
-would be moved past. One caveat on MySQL and MariaDB: a migrate that already
-failed on a child-first migration (a foreign key to a table that did not
-exist yet) can have left its table behind, since each DDL statement commits
-at once; drop that half-made table before migrating again.
+would be moved past. Each re-dated file says what to do if a migrate already
+stopped on it: on MySQL and MariaDB, which commit each DDL statement at once,
+a child-first create can have left its table behind half made (drop that
+empty table), and a re-dated alter what it added (drop those columns, never
+the table it changes). SQLite accepts a foreign key to a table that does not
+exist yet, so there a child-first migration may well have run: when the app's
+database is SQLite (`DB_CONNECTION=sqlite`, Laravel's default for a new app,
+or a `sqlite:` `DATABASE_URL`), udo gen does not re-date, and says which
+migrations to give a stamp after their parents by hand.
 
-udo gen writes a create migration only for a table no migration creates. When
-one under another name already does (a hand-written `make_crm_tables`, raw
-`CREATE TABLE` SQL), the run is refused, naming it: describe the UDO
-`"typeOnly": true` if the app already has the table, or, if that migration
-has not run anywhere, rename it to `{its stamp}_create_{table}_table`.
+udo gen writes a create migration only for a table no migration creates, and
+takes a `_create_{table}_table` file as the resource's own only when its
+header says udo-gen wrote it for that UDO and it creates only that table.
+Anything else is refused, naming the file, and `--force` never rewrites it:
+a migration under another name that creates the table (a hand-written
+`make_crm_tables`, raw `CREATE TABLE` SQL), and the framework's own migrations
+of a new app. Laravel's `create_users_table` also makes `sessions` and
+`password_reset_tokens`, its `create_jobs_table` makes `job_batches` and
+`failed_jobs`; Laravel Go makes them with `session.CreateTable`,
+`queue.CreateTables` and `cache.CreateTables`, Laravel Rust with
+`laravel::queue::tables!()` and friends, and udo-gen reads those as creating
+their tables. So describe the auth `User` `"typeOnly": true` (and add a column
+it lacks with a migration of your own that alters `users`), and give a
+resource of your own named like a framework table another `"table"` (a job
+board's `Job`: `"table": "job_posts"`).
 
 `udo check` verifies the same rule over every migration it can read, on every
 backend, in the order the framework runs them: every directory Laravel loads
@@ -188,7 +203,7 @@ Two flags control that idempotence, and they are deliberately different things:
 
 | Flag | Re-emits | Touches your code |
 | --- | --- | --- |
-| `--force` | every generated-tier file, **including** the create migration and the snapshot | never |
+| `--force` | every generated-tier file, **including** udo-gen's own create migration and the snapshot | never |
 | `--force-scaffold` | the scaffold-once files too (`Model.php`, `Controller.php`, the page, the lang file) | **yes - overwrites hand-written code** |
 
 Use `--no-react-page` when a React app already has its own page architecture,
@@ -202,7 +217,9 @@ as `UNCHANGED` and keep their modification time.
 
 Use `--force` after changing a template or upgrading udo-gen: it re-emits the
 create migration over the same filename, so the migration keeps its place in the
-run order (re-run it only if it has not been applied yet). A column a later
+run order (re-run it only if it has not been applied yet). Only udo-gen's own
+create migration of the resource is re-emitted; a framework or hand-written one
+of the same name is left byte for byte. A column a later
 migration of the table adds (a cycle's deferred key, a `udo migrate` change) is
 left out of it, so nothing is added twice: udo gen reads each later
 migration's column calls (`$table->string('status')`), never any quoted word,
@@ -677,7 +694,11 @@ writes its types-only module and nothing else, on any backend, and
 ```
 
 Fields describe what the app's own resource sends. Drop `typeOnly` later to
-generate the model in full; the module path stays the same.
+generate the model in full; the module path stays the same. Its table's
+create migration stays the one that made it: udo gen refuses to take over a
+migration it did not write (Laravel's `create_users_table` among them), and
+`udo gen --force` generates the rest and leaves that migration as it is, which
+suits only a table that already has every column the UDO lists.
 
 ---
 

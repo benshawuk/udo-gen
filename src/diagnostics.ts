@@ -180,6 +180,17 @@ export function hintFor(path: string | null, message: string): string | null {
   if (path?.startsWith('/exclusive/') && /cannot be in an exclusive group|checked on update against the stored value/.test(message)) {
     return 'Take that column out of the group.';
   }
+  // Relation writes and pivot keys (docs/WIRE.md section 5.4); the other pivot messages end in their fix.
+  if (/a model related to itself needs both pivot keys named/.test(message)) {
+    return 'Add "foreignPivotKey" and "relatedPivotKey" to the pivot, two different columns (follower_id and followed_id).';
+  }
+  if (/foreignPivotKey and relatedPivotKey are both/.test(message)) return 'Give the two pivot keys different names.';
+  if (/the payload key '[^']+' is already/.test(message)) {
+    return 'Rename the relation (its payload key follows from its name), rename the field, or write the relation through "endpoint" instead.';
+  }
+  if (/endpoint routes go through the generated controller/.test(message)) {
+    return 'Drop "endpoint" from sync (write the routes by hand), or use the generated controller.';
+  }
   if (/must be unique: true/.test(message)) return 'Add unique: true to that field.';
   if (/must not be nullable/.test(message)) return 'Remove nullable: true from that field.';
   if (/must be required: true/.test(message)) return 'Add required: true to that field.';

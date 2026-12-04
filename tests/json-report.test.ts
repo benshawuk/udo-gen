@@ -169,6 +169,63 @@ describe('--json', () => {
     }, 120_000);
   }
 
+  it('relation write errors carry their JSON path and fix, and so does the refusal of a stale ownership marker', () => {
+    const author = {
+      udoVersion: 1,
+      resource: 'Author',
+      fields: { name: { type: 'string', required: true, max: 100 }, label_ids: { type: 'string', nullable: true } },
+      relationships: {
+        follows: { type: 'belongsToMany', model: 'Author', pivot: { table: 'author_follows', sync: ['endpoint'] } },
+        labels: { type: 'belongsToMany', model: 'Label', pivot: { table: 'author_label', sync: ['payload'] } },
+      },
+    };
+    const invalid = report(cli(['validate', 'udo', '--json'], project({ Author: author })));
+    expect(invalid.exitCode).toBe(1);
+    expect(invalid.errors).toContainEqual(
+      expect.objectContaining({
+        path: '/relationships/follows/pivot',
+        hint: 'Add "foreignPivotKey" and "relatedPivotKey" to the pivot, two different columns (follower_id and followed_id).',
+      }),
+    );
+    expect(invalid.errors).toContainEqual(expect.objectContaining({ path: '/relationships/labels/pivot/sync', hint: expect.stringContaining('Rename the relation') }));
+
+    // A related model whose generated code predates its ownership marker: refused, nothing written,
+    // reported against the relation that writes it; a batch that regenerates the model too is not.
+    const note = {
+      udoVersion: 1,
+      resource: 'Note',
+      controller: { mode: 'auto', ownedBy: 'user_id' },
+      fields: { user_id: { type: 'foreignId', required: true, belongsTo: false }, title: { type: 'string', required: true, max: 100 } },
+    };
+    const board = {
+      udoVersion: 1,
+      resource: 'Board',
+      fields: { name: { type: 'string', required: true, max: 100 } },
+      relationships: { notes: { type: 'belongsToMany', model: 'Note', pivot: { table: 'board_note', sync: ['endpoint'] } } },
+    };
+    const root = project({ Note: note, Board: board });
+    expect(report(cli(['gen', 'udo/Note.udo.json', '--json'], root)).exitCode).toBe(0);
+    const base = join(root, 'app/Models/Generated/NoteBase.php');
+    const old = readFileSync(base, 'utf8').replace(/\n    \/\*\*\n(?:     \*.*\n)*?     \*\/\n    public static function udoOwnedBy\(\): string\n    \{\n[\s\S]*?\n    \}\n/, '\n');
+    expect(old).not.toContain('udoOwnedBy');
+    writeFileSync(base, old);
+    const refused = report(cli(['gen', 'udo/Board.udo.json', '--json'], root));
+    expect(refused.exitCode).toBe(1);
+    expect(refused.files).toEqual([]);
+    expect(refused.errors).toEqual([
+      expect.objectContaining({
+        file: 'udo/Board.udo.json',
+        path: '/relationships/notes',
+        stage: 'generate',
+        message: expect.stringContaining('Board.notes writes Note, whose resource is private to each user'),
+        hint: "Run `udo gen` on Note's UDO first, then on Board's (or on both together, as a directory). Nothing was written.",
+      }),
+    ]);
+    const batch = report(cli(['gen', 'udo', '--json'], root));
+    expect(batch.exitCode).toBe(0);
+    expect(readFileSync(base, 'utf8')).toContain('function udoOwnedBy(');
+  }, 120_000);
+
   it('validate --json carries the controller and writes notes on the resource', () => {
     const root = project({ Ticket: { ...tag, resource: 'Ticket', writes: 'custom' } });
     const r = report(cli(['validate', 'udo/', '--json'], root));

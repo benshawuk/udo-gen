@@ -34,7 +34,10 @@ export type ControllerConfig =
   | {
       mode: 'auto';
       eagerLoad?: string[];
-      /** Reserved: accepted but not generated yet (docs/SPEC.md section 3.4). */
+      /**
+       * Named scopes the index always applies (docs/WIRE.md section 10.2),
+       * each written by hand on its backend; one not written yet keeps every row.
+       */
       scopes?: string[];
       defaultSort?: string;
       /**

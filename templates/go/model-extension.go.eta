@@ -11,4 +11,11 @@ func (m <%= it.r.resource %>) <%= a.go %>() <%= a.returnType %> {
 
 	return value
 }
+<% } %><% for (const s of it.scopes) { %>
+// <%= s.go %> is the <%= s.name %> scope the generated index applies (the UDO's
+// controller.scopes): keep only the rows the list shows. Until it filters, the
+// index lists every row.
+func (<%= it.r.resource %>) <%= s.go %>(r *web.Request, query *model.Builder[<%= it.r.resource %>]) (*model.Builder[<%= it.r.resource %>], error) {
+	return query, nil
+}
 <% } %>

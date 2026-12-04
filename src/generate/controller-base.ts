@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { Eta } from 'eta';
 import type { UdoDocument, WritesPolicy } from '../types.js';
 import { pascalToCamel, snakeToCamel } from '../utils/naming.js';
-import { modelRelations, offersWrites, writesPolicy } from '../utils/doc.js';
+import { indexScopes, modelRelations, offersWrites, writesPolicy } from '../utils/doc.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const templateDir = resolve(here, '..', '..', 'templates');
@@ -20,6 +20,8 @@ export interface ControllerBaseContext {
   paginate: boolean;
   /** Text columns ?q= searches, in declaration order; empty for none. */
   search: string[];
+  /** Named scopes index() applies, each the model's local scope once written. */
+  scopes: string[];
   ownedBy: string | null;
   /** Declared write policy, for the class docblock. */
   writes: WritesPolicy;
@@ -88,6 +90,7 @@ export function buildControllerBaseContext(doc: UdoDocument): ControllerBaseCont
     pageSize: knobs.pageSize,
     paginate: knobs.paginate,
     search: knobs.search,
+    scopes: indexScopes(doc),
     ownedBy: knobs.ownedBy,
     writes: writesPolicy(doc),
     emitWrites: offersWrites(doc),

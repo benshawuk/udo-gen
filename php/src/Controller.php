@@ -34,7 +34,7 @@ class Controller
         return $this;
     }
 
-    /** Reserved: named scopes for the index query (not generated yet). */
+    /** Named scopes the index always applies, each a local scope you write (docs/WIRE.md 10.2). */
     public function scopes(string ...$scopes): static
     {
         $this->scopes = array_merge($this->scopes, $scopes);

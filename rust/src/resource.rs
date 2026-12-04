@@ -44,7 +44,8 @@ impl Controller {
         self
     }
 
-    /// Reserved: named scopes for the index query (not generated yet).
+    /// Named scopes the index always applies, each a function you write on the model
+    /// (docs/WIRE.md section 10.2).
     pub fn scopes<I, S>(mut self, scopes: I) -> Self
     where
         I: IntoIterator<Item = S>,

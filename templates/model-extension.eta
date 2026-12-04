@@ -5,7 +5,8 @@ declare(strict_types=1);
 namespace App\Models;
 
 use App\Models\Generated\<%= it.resource %>Base;
-
+<% if (it.scopes.length > 0) { %>use Illuminate\Database\Eloquent\Builder;
+<% } %>
 /**
  * <%= it.resource %> model.
  *
@@ -19,5 +20,17 @@ use App\Models\Generated\<%= it.resource %>Base;
  */
 class <%= it.resource %> extends <%= it.resource %>Base
 {
-    //
-}
+<% if (it.scopes.length === 0) { %>    //
+<% } %><% it.scopes.forEach(function (s, i) { %><% if (i > 0) { %>
+<% } %>    /**
+     * The `<%= s.name %>` scope, which the generated index applies (the UDO's
+     * controller.scopes): keep only the rows the list shows. Until it
+     * filters, the index lists every row.
+     *
+     * @param  Builder<self>  $query
+     */
+    public function scope<%= s.title %>(Builder $query): void
+    {
+        //
+    }
+<% }) %>}

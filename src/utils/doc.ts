@@ -297,3 +297,22 @@ export function exclusivePeers(
   }
   return null;
 }
+
+/**
+ * The named scopes the generated index applies (`controller.scopes`,
+ * docs/WIRE.md section 10.2), in declared order; none for a plain `auto` or a
+ * `custom` controller.
+ */
+export function indexScopes(doc: UdoDocument): string[] {
+  return typeof doc.controller === 'object' ? (doc.controller.scopes ?? []) : [];
+}
+
+/** A scope's name with its first letter upper-cased: `notArchived` gives `NotArchived`. */
+export function scopeTitle(name: string): string {
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}
+
+/** A scope's name in snake case, for Rust: `notArchived` gives `not_archived`. */
+export function scopeSnake(name: string): string {
+  return name.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
+}

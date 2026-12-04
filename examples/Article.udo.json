@@ -13,7 +13,7 @@
   "controller": {
     "mode": "auto",
     "eagerLoad": ["author", "tags"], // ->with([...]) on index() and show()
-    "scopes": ["published"],          // reserved: not generated yet (docs/specs/11)
+    "scopes": ["published"],          // $query->published() on index(), once you write scopePublished
     "search": ["title", "body"],      // ?q= searches these text columns, ignoring case
     "defaultSort": "-published_at",   // leading - = descending
     "pageSize": 25                    // paginate(N), 1 to 200; or "paginate": false for the whole set

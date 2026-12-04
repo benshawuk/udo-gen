@@ -27,7 +27,8 @@ func (c *ControllerConfig) EagerLoad(relations ...string) *ControllerConfig {
 	return c
 }
 
-// Scopes is reserved: named scopes for the index query (not generated yet).
+// Scopes names scopes the index always applies, each a method you write on
+// the model (docs/WIRE.md section 10.2).
 func (c *ControllerConfig) Scopes(scopes ...string) *ControllerConfig {
 	c.scopes = append(c.scopes, scopes...)
 	return c

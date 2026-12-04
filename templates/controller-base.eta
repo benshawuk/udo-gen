@@ -31,6 +31,13 @@ abstract class <%= it.resource %>ControllerBase extends Controller
     {
         $query = <%= it.resource %>::query();
 <% if (it.ownedBy) { %>        $query->where('<%= it.ownedBy %>', auth()->id());
+<% } %><% if ((it.scopes || []).length > 0) { %>        // The UDO's named scopes, each the model's local scope; one not written
+        // yet keeps every row (docs/WIRE.md section 10.2).
+        foreach ([<%= it.scopes.map(function (s) { return "'" + s + "'"; }).join(', ') %>] as $scope) {
+            if ($query->hasNamedScope($scope)) {
+                $query->{$scope}();
+            }
+        }
 <% } %><% if (it.eagerLoad.length > 0) { %>        $query->with([<%= it.eagerLoad.map(function (r) { return "'" + r + "'"; }).join(', ') %>]);
 <% } %><% if (it.defaultSortColumn) { %>        $query->orderBy('<%= it.defaultSortColumn %>', '<%= it.defaultSortDirection %>');
 <% } %><% if ((it.search || []).length > 0) { %>        $search = request()->query('q');

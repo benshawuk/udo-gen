@@ -6,7 +6,7 @@ import type { UdoField } from '../../types.js';
 import { alignFields, alignKeyValues, goString, importBlock } from './names.js';
 import { localName, SOFT_DELETE_SCOPE, type GoField, type GoResource } from './resource.js';
 import { goLiteral, hasDefault, isNumeric, modelPointer, STRING_TYPES } from './types.js';
-import { exclusivePeers, exclusiveRole } from '../../utils/doc.js';
+import { exclusivePeers, exclusiveRole, indexScopes, scopeTitle } from '../../utils/doc.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const templateDir = resolve(here, '..', '..', '..', 'templates', 'go');
@@ -230,8 +230,11 @@ function encodeField(f: GoField, row: string, toArray: boolean): string {
 }
 
 export function renderModelExtension(r: GoResource): string {
-  const imports = importBlock(new Set(r.appends.flatMap((a) => a.imports)), r.module);
-  return renderTemplate('model-extension.go.eta', { r, imports: imports ? `\n${imports}` : '' });
+  const scopes = indexScopes(r.doc).map((name) => ({ name, go: `${scopeTitle(name)}Scope` }));
+  const wanted = new Set(r.appends.flatMap((a) => a.imports));
+  if (scopes.length > 0) ['go.laravel.com/model', 'go.laravel.com/web'].forEach((i) => wanted.add(i));
+  const imports = importBlock(wanted, r.module);
+  return renderTemplate('model-extension.go.eta', { r, scopes, imports: imports ? `\n${imports}` : '' });
 }
 
 /* --------------------------------------------------------------- resource */
@@ -986,6 +989,39 @@ export function renderHandlers(r: GoResource): string {
     ? `.${r.defaultSort.desc ? 'OrderByDesc' : 'OrderBy'}(${goString(r.defaultSort.column)})`
     : '';
   const withQuery = (q: string) => (eager.length > 0 ? `udoWith(r, ${q})` : q);
+  const scopes = indexScopes(r.doc);
+  if (scopes.length > 0) {
+    for (const scope of scopes) {
+      L.push(`// udo${scopeTitle(scope)}Scope is the method the ${scope} scope of ${r.resource} is written as.`);
+      L.push(`type udo${scopeTitle(scope)}Scope interface {`);
+      L.push(`	${scopeTitle(scope)}Scope(r *web.Request, query *model.Builder[${M}]) (*model.Builder[${M}], error)`);
+      L.push('}');
+      L.push('');
+    }
+    L.push(`// udoScopes applies the UDO's named scopes to the index query: each is a`);
+    L.push(`// method on ${r.resource} (models/${r.modelFile}.go), and one not written yet keeps every`);
+    L.push('// row (docs/WIRE.md section 10.2).');
+    L.push(`func udoScopes(r *web.Request, query *model.Builder[${M}]) (*model.Builder[${M}], error) {`);
+    L.push(`	row := any(&${M}{})`);
+    for (const scope of scopes) {
+      L.push(`	if scope, ok := row.(udo${scopeTitle(scope)}Scope); ok {`);
+      L.push('		var err error');
+      L.push(`		if query, err = scope.${scopeTitle(scope)}Scope(r, query); err != nil {`);
+      L.push('			return nil, err');
+      L.push('		}');
+      L.push('	}');
+    }
+    L.push('');
+    L.push('	return query, nil');
+    L.push('}');
+    L.push('');
+  }
+  const scopeLines = (indent: string, declare: boolean): string[] =>
+    scopes.length === 0
+      ? []
+      : declare
+        ? [`${indent}query, err := udoScopes(r, query)`, `${indent}if err != nil {`, `${indent}	return udogen.Fail(err)`, `${indent}}`]
+        : [`${indent}if query, err = udoScopes(r, query); err != nil {`, `${indent}	return udogen.Fail(err)`, `${indent}}`];
   const searched = r.search.length > 0;
   if (searched) {
     L.push(`// udoSearch narrows query to the rows whose ${r.search.join(', ')} contains the`);
@@ -1005,9 +1041,14 @@ export function renderHandlers(r: GoResource): string {
     L.push('');
   }
   // The rows index reads: udoQuery, then the search when there is a term.
-  const scoped = searched
-    ? ['\tquery, fail := udoQuery(r)', '\tif fail != nil {', '\t\treturn fail', '\t}', '\tif searching {', '\t\tquery = udoSearch(r, query, term)', '\t}']
-    : ['\tquery, fail := udoQuery(r)', '\tif fail != nil {', '\t\treturn fail', '\t}'];
+  const scoped = [
+    '\tquery, fail := udoQuery(r)',
+    '\tif fail != nil {',
+    '\t\treturn fail',
+    '\t}',
+    ...scopeLines('\t', true),
+    ...(searched ? ['\tif searching {', '\t\tquery = udoSearch(r, query, term)', '\t}'] : []),
+  ];
   const encodeRows = (indent: string) =>
     hooks
       ? [
@@ -1050,6 +1091,7 @@ export function renderHandlers(r: GoResource): string {
     L.push('\titems := [][]byte{}');
     L.push('\tif offset, ok := udogen.Offset(page, udoPerPage); ok {');
     L.push('\t\tquery, _ = udoQuery(r)');
+    L.push(...scopeLines('\t\t', false));
     if (searched) {
       L.push('\t\tif searching {');
       L.push('\t\t\tquery = udoSearch(r, query, term)');

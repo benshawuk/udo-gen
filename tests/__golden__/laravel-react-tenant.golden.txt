@@ -551,6 +551,13 @@ abstract class ArticleControllerBase extends Controller
     public function index(): AnonymousResourceCollection
     {
         $query = Article::query();
+        // The UDO's named scopes, each the model's local scope; one not written
+        // yet keeps every row (docs/WIRE.md section 10.2).
+        foreach (['published'] as $scope) {
+            if ($query->hasNamedScope($scope)) {
+                $query->{$scope}();
+            }
+        }
         $query->with(['author', 'tags']);
         $query->orderBy('published_at', 'desc');
         $search = request()->query('q');
@@ -2597,6 +2604,7 @@ declare(strict_types=1);
 namespace App\Models;
 
 use App\Models\Generated\ArticleBase;
+use Illuminate\Database\Eloquent\Builder;
 
 /**
  * Article model.
@@ -2611,7 +2619,17 @@ use App\Models\Generated\ArticleBase;
  */
 class Article extends ArticleBase
 {
-    //
+    /**
+     * The `published` scope, which the generated index applies (the UDO's
+     * controller.scopes): keep only the rows the list shows. Until it
+     * filters, the index lists every row.
+     *
+     * @param  Builder<self>  $query
+     */
+    public function scopePublished(Builder $query): void
+    {
+        //
+    }
 }
 
 ===== app/Models/Comment.php =====

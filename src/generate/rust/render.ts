@@ -3,7 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Eta } from 'eta';
 import type { ProjectConfig } from '../../config.js';
-import { exclusivePeers } from '../../utils/doc.js';
+import { exclusivePeers, indexScopes, scopeSnake } from '../../utils/doc.js';
 import { snakeToPascal } from '../../utils/naming.js';
 import { describe, NUMERIC_TYPES, STRING_TYPES, type RustColumn, type RustRelation, type RustResource } from './describe.js';
 import { CALL_WIDTH, MAX_WIDTH, assign, assignCall, attribute, call, chain, fieldIdent, letChain, letClosure, str, useBlock } from './syntax.js';
@@ -236,11 +236,23 @@ export function renderModelExtension(doc: RustResource['doc'], config?: ProjectC
       '    }',
     ].join('\n');
   });
+  // A stub per named index scope, which the generated index calls in place of its pass-through.
+  const scopes = indexScopes(doc).map((name) => {
+    const fn = `${scopeSnake(name)}_scope`;
+    return [
+      `    /// The \`${name}\` scope the generated index applies (the UDO's \`controller.scopes\`): keep only`,
+      '    /// the rows the list shows. Until it filters, the index lists every row.',
+      ...signature(`    pub fn ${fn}`, ['_request: &Request', 'query: Builder<Self>'], 'Builder<Self>').map((l, j) => (j === 0 ? l : `    ${l}`)),
+      '        query',
+      '    }',
+    ].join('\n');
+  });
+  if (scopes.length > 0) ['laravel::db::Builder', 'laravel::http::Request'].forEach((i) => imports.add(i));
   return render('model-extension', {
     resource: r.resource,
     snake: r.snake,
     uses: useBlock(imports).join('\n'),
-    accessors: accessors.join('\n\n'),
+    accessors: [...accessors, ...scopes].join('\n\n'),
   });
 }
 
@@ -790,12 +802,36 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
   const owned = (binding: string) => (r.ownedBy ? [`    wire::ensure_owned(${binding}.${r.columns.find((c) => c.name === r.ownedBy)!.ident}, user)?;`] : []);
   const validateTenant = r.tenant ? 'Some(tenant)' : 'None';
 
+  const scopes = indexScopes(doc).map((name) => `${scopeSnake(name)}_scope`);
   const visible = [
     `/// The rows this API can see${r.softDeletes ? ': not soft-deleted' : ''}${r.tenant ? `${r.softDeletes ? ',' : ':'} in the current tenant` : ''}`,
     '/// (the model\'s `TenantScope`).',
     `fn visible(${r.tenant ? 'tenant: u64' : ''}) -> Builder<${R}> {`,
     ...call('    ', 'wire::scoped', [`${R}::query()`, r.tenant ? 'Some(tenant)' : 'None'], ''),
     '}',
+    // A named scope's function in an `impl` block of the model's own (inherent) wins over this
+    // trait's, so a scope not written yet keeps every row and one written is applied.
+    ...(scopes.length === 0
+      ? []
+      : [
+          '',
+          `/// Each named scope the index applies, as it stands until a function of the same name in an`,
+          `/// \`impl ${R}\` block in \`src/models/${r.snake}.rs\` takes its place: every row kept (docs/WIRE.md`,
+          '/// section 10.2).',
+          '#[allow(dead_code)]',
+          'trait UnwrittenScopes {',
+          ...scopes.flatMap((fn, i) => [
+            ...(i > 0 ? [''] : []),
+            ...signature(`    fn ${fn}`, ['_request: &Request', `query: Builder<${R}>`], `Builder<${R}>`).map((l, j, all) =>
+              j === 0 ? l : j === all.length - 1 ? `    ${l}` : `    ${l}`,
+            ),
+            '        query',
+            '    }',
+          ]),
+          '}',
+          '',
+          `impl UnwrittenScopes for ${R} {}`,
+        ]),
   ];
 
   const index = [
@@ -807,6 +843,7 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
     ...(r.search.length > 0 ? ['    let term = wire::search_term(&request);'] : []),
     `    let mut query = visible(${visibleArgs});`,
     ...(r.ownedBy ? assignCall('    ', 'query', 'query', `filter(${col(r.ownedBy)}.eq(user))`) : []),
+    ...scopes.map((fn) => `    query = ${R}::${fn}(&request, query);`),
     ...(r.search.length > 0 ? ['    if let Some(term) = &term {', ...searchFilter(r.search), '    }'] : []),
     ...(r.paginate ? ['    let total = query.count().await?;'] : []),
     ...(r.sort ? assignCall('    ', 'query', 'query', `order_by(${R}::${r.sort.column}${r.sort.descending ? '.desc()' : ''})`) : []),

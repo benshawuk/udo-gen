@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -48,6 +48,32 @@ describe('skills/udo-author/SKILL.md', () => {
     }
     // No bare docs/ path: a project has no docs/ of udo-gen's.
     expect(SKILL).not.toMatch(/(?<!udo-gen\/)\bdocs\/(backends|authoring)/);
+  });
+
+  it('runtime messages point at docs the same way (review M-b)', () => {
+    // Every string literal in src/ that names a udo-gen doc, apart from comments
+    // written into generated code, says node_modules/udo-gen/docs/...
+    const bare: string[] = [];
+    const walk = (d: string) => {
+      for (const entry of readdirSync(d, { withFileTypes: true })) {
+        const path = join(d, entry.name);
+        if (entry.isDirectory()) walk(path);
+        else if (entry.name.endsWith('.ts')) {
+          readFileSync(path, 'utf8')
+            .split('\n')
+            .forEach((line, i) => {
+              if (/^\s*(\/\/|\*|\/\*)/.test(line)) return;
+              for (const m of line.matchAll(/(['`"])((?:(?!\1).)*)\1/g)) {
+                const text = m[2]!;
+                if (/^\s*(\/\/|\*)/.test(text)) continue;
+                if (/(?<!udo-gen\/)(?<![\w/])docs\/(backends|authoring|WIRE|specs)/.test(text)) bare.push(`${path}:${i + 1}: ${text}`);
+              }
+            });
+        }
+      }
+    };
+    walk(join(repo, 'src'));
+    expect(bare).toEqual([]);
   });
 
   const dir = mkdtempSync(join(tmpdir(), 'udo-skill-'));

@@ -282,6 +282,6 @@ export function gudoSetupHint(root: string, udoFile: string): string | null {
   if (!hasGudo) return null;
   return (
     `go.mod does not point the GUDO runtime at node_modules, so \`go mod tidy\` fails on the .gudo.go files: add ` +
-    `\`require ${GUDO_MODULE} v0.0.0\` and \`replace ${GUDO_MODULE} => ./node_modules/udo-gen/go\` (docs/authoring/gudo.md).`
+    `\`require ${GUDO_MODULE} v0.0.0\` and \`replace ${GUDO_MODULE} => ./node_modules/udo-gen/go\` (node_modules/udo-gen/docs/authoring/gudo.md).`
   );
 }

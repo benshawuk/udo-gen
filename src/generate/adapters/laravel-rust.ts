@@ -125,7 +125,7 @@ function preflight(ctx: ArtifactContext): void {
           ? 'The skeleton\'s auth User stays hand-written: give the UDO another resource name with "table": "users" ' +
             '(e.g. "Member"), or replace src/models/user.rs with `pub use super::generated::user::*;` once the UDO carries every column the auth model needs. '
           : `Rename the resource, or make ${ownFile} re-export super::generated::${generated}. `) +
-        'See docs/backends/laravel-rust.md.',
+        'See node_modules/udo-gen/docs/backends/laravel-rust.md.',
     );
   };
   adopt('src/models/mod.rs', res.snake, `src/models/${res.snake}.rs`, res.snake, 'model');

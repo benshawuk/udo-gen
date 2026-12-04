@@ -460,7 +460,7 @@ export function runInit(options: InitOptions): InitResult {
     const goModPath = join(root, 'go.mod');
     const goMod = read(goModPath);
     if (goMod === null) {
-      warnings.push('No go.mod at the project root: add the GUDO require and replace by hand (docs/authoring/gudo.md).');
+      warnings.push('No go.mod at the project root: add the GUDO require and replace by hand (node_modules/udo-gen/docs/authoring/gudo.md).');
     } else {
       put(goModPath, goModWithGudo(goMod), 'requires the GUDO runtime and points it at node_modules/udo-gen/go');
     }

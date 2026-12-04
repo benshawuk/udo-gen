@@ -1,39 +1,54 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readdirSync } from 'node:fs';
 
 /**
  * Migration stamps, the `YYYY_MM_DD_HHMMSS` a migration file name starts
  * with. Laravel (PHP, Go and Rust alike) runs migrations in file-name order,
  * so the stamp is what decides that a table is created before the tables that
- * reference it. Every backend stamps by the same two rules:
+ * reference it.
  *
- * - a new migration is dated now, or a second past the newest migration
- *   already in the directory when that is later, so it always runs after
- *   every existing one (a batch pushes stamps a few seconds into the future,
- *   and a run straight after it must not land among them);
- * - a new create migration whose table an existing create migration already
- *   references (the child was generated first) is dated a second before the
- *   earliest of those, so the referenced table is still created first.
+ * Stamps are compared and counted as wall-clock seconds, never as instants: a
+ * stamp is read as if it were UTC, and the clock is read by its local
+ * wall-clock fields. So a stamp one second "after" another always sorts after
+ * it, and a run during the autumn clock change (when 01:10 comes round a
+ * second time, after 01:30 was already stamped) still dates its migration
+ * after 01:30, as file-name order needs.
+ *
+ * A new migration is dated now, or a second past the newest migration already
+ * in the directory when that is later, so it runs after every existing one.
+ * Where a create migration must go earlier (a table something already
+ * references) is decided in migration-order.ts.
  */
 
 const STAMP = /^(\d{4})_(\d{2})_(\d{2})_(\d{2})(\d{2})(\d{2})_/;
 
-/** The local time a migration file name's stamp names, or null for a name without one. */
+/** The stamp of a migration file name as wall-clock milliseconds, or null for a name without one. */
 export function stampTime(name: string): number | null {
   const m = STAMP.exec(name);
   if (!m) return null;
-  const d = new Date(2000, 0, 1, 0, 0, 0, 0);
-  d.setFullYear(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-  d.setHours(Number(m[4]), Number(m[5]), Number(m[6]), 0);
+  const d = new Date(0);
+  d.setUTCFullYear(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  d.setUTCHours(Number(m[4]), Number(m[5]), Number(m[6]), 0);
   return d.getTime();
 }
 
-/** `YYYY_MM_DD_HHMMSS` for a moment, in local time, as Laravel writes it. */
-export function formatStamp(time: number | Date): string {
+/** `YYYY_MM_DD_HHMMSS` for wall-clock milliseconds (stampTime's scale). */
+export function formatStamp(time: number): string {
   const t = new Date(time);
   const p = (n: number, w = 2) => String(n).padStart(w, '0');
-  return `${p(t.getFullYear(), 4)}_${p(t.getMonth() + 1)}_${p(t.getDate())}_${p(t.getHours())}${p(t.getMinutes())}${p(t.getSeconds())}`;
+  return `${p(t.getUTCFullYear(), 4)}_${p(t.getUTCMonth() + 1)}_${p(t.getUTCDate())}_${p(t.getUTCHours())}${p(t.getUTCMinutes())}${p(t.getUTCSeconds())}`;
 }
+
+/** A moment as wall-clock milliseconds, to the second: what a stamp of it would say, in local time. */
+export function clockTime(now: Date | number): number {
+  const t = new Date(now);
+  const d = new Date(0);
+  d.setUTCFullYear(t.getFullYear(), t.getMonth(), t.getDate());
+  d.setUTCHours(t.getHours(), t.getMinutes(), t.getSeconds(), 0);
+  return d.getTime();
+}
+
+/** The stamp a file name starts with, e.g. `2026_12_04_101500`. */
+export const STAMP_LENGTH = 17;
 
 /** The stamped file names in a directory (none when it does not exist). */
 export function stampedNames(dir: string): string[] {
@@ -45,34 +60,11 @@ export function stampedNames(dir: string): string[] {
  * past the newest of `names` when that is not earlier.
  */
 export function nextStampTime(names: Iterable<string>, now: Date | number): number {
-  const second = Math.floor(new Date(now).getTime() / 1000) * 1000;
+  const second = clockTime(now);
   let newest = -Infinity;
   for (const name of names) {
     const t = stampTime(name);
     if (t !== null && t > newest) newest = t;
   }
   return newest >= second ? newest + 1000 : second;
-}
-
-/**
- * The time a new create migration for `table` is stamped with: a second
- * before the earliest existing create migration that references the table,
- * else `nextStampTime`. `references(source)` says whether a migration's
- * source has a foreign key to the table.
- */
-export function createStampTime(
-  dir: string,
-  names: string[],
-  now: Date | number,
-  ext: string,
-  references: (source: string) => boolean,
-  read: (path: string) => string | null = (path) => (existsSync(path) ? readFileSync(path, 'utf8') : null),
-): number {
-  const dependents = names
-    .filter((f) => f.endsWith(ext) && /_create_\w+_table\./.test(f))
-    .filter((f) => references(read(join(dir, f)) ?? ''))
-    .map((f) => stampTime(f))
-    .filter((t): t is number => t !== null);
-  if (dependents.length > 0) return Math.min(...dependents) - 1000;
-  return nextStampTime(names, now);
 }

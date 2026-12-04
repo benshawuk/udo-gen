@@ -10,6 +10,7 @@ import { moduleNames } from './manifest.js';
 import { urpcClientNames } from './urpc.js';
 import { buildModelTypes } from './model-types.js';
 import { unifiedDiff } from './diff.js';
+import { describeOrderProblem, migrationExtension, MIGRATIONS_DIR, orderProblemHint, orderProblems, readMigrations } from './migration-order.js';
 
 /**
  * `udo check`: is every regenerated file what `udo gen` would write now?
@@ -233,6 +234,16 @@ export async function checkProject(paths: string[], options: CheckOptions): Prom
     for (const { doc } of docs) {
       const pending = pendingSchemaChange(root, doc);
       if (pending && !warnings.includes(pending)) warnings.push(pending);
+    }
+    // The order rule, over the whole migrations folder: every migration runs
+    // after the migrations creating the tables it references or changes.
+    const backend = resolveRun(docs[0]?.doc ?? { udoVersion: 1, resource: 'Check', fields: {} }, genOptions).backend.name;
+    const ext = migrationExtension(backend);
+    if (ext) {
+      const dir = join(root, MIGRATIONS_DIR);
+      for (const problem of orderProblems(readMigrations(dir, ext, createEmitHelpers(true)))) {
+        fail(describeOrderProblem(problem), `${MIGRATIONS_DIR}/${problem.migration}`, null, orderProblemHint(problem, backend));
+      }
     }
   }
 

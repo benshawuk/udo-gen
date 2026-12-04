@@ -4,6 +4,7 @@ import type { UdoDocument } from '../types.js';
 import { defaultTable } from '../utils/naming.js';
 import { pivotSpecs, type PivotSpec } from '../utils/pivot.js';
 import type { ArtifactContext, EmitHelpers, PlannedAction } from './adapter.js';
+import { formatStamp, stampTime } from './migration-stamp.js';
 
 /**
  * The create-once pivot migration every backend writes for a belongsToMany
@@ -55,22 +56,7 @@ export interface PivotMigrationFormat {
   register?(ctx: ArtifactContext, helpers: EmitHelpers, file: string, spec: PivotSpec): PlannedAction | null;
 }
 
-const STAMP = /^(\d{4})_(\d{2})_(\d{2})_(\d{2})(\d{2})(\d{2})_/;
-
-function stampTime(file: string): number | null {
-  const m = STAMP.exec(file);
-  if (!m) return null;
-  const d = new Date(2000, 0, 1, 0, 0, 0, 0);
-  d.setFullYear(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-  d.setHours(Number(m[4]), Number(m[5]), Number(m[6]), 0);
-  return d.getTime();
-}
-
-function stampOf(time: number): string {
-  const t = new Date(time);
-  const p = (n: number, w = 2) => String(n).padStart(w, '0');
-  return `${p(t.getFullYear(), 4)}_${p(t.getMonth() + 1)}_${p(t.getDate())}_${p(t.getHours())}${p(t.getMinutes())}${p(t.getSeconds())}`;
-}
+const stampOf = formatStamp;
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const QUOTE = '[\'"`]';

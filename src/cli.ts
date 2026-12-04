@@ -5,7 +5,7 @@ import { gudoSetupHint } from './generate/go/names.js';
 import { parseUdoFile } from './parse.js';
 import { documentWarnings } from './authoring/result.js';
 import { loadProjectConfig, publicApiWarning, resolveFrontendSettings, type ProjectConfig } from './config.js';
-import { planAndGenerate, planMigration, type PlannedAction } from './generate/index.js';
+import { createEmitHelpers, planAndGenerate, planMigration, type PlannedAction } from './generate/index.js';
 import {
   backendNames,
   frontendNames,
@@ -35,7 +35,6 @@ import {
   type Diagnostic,
 } from './diagnostics.js';
 import { runInit, INIT_BACKENDS, type InitDatabase } from './init.js';
-import { nextStampTime, stampedNames } from './generate/migration-stamp.js';
 import { relative, join, resolve } from 'node:path';
 import { existsSync, statSync, writeSync } from 'node:fs';
 
@@ -447,13 +446,18 @@ program
         for (const action of r.actions) record(action, r.resource, '    ');
         all.push(...r.actions);
       }
+      for (const r of batch.deferred) {
+        out.log(`  ${kleur.bold(r.resource)} ${kleur.dim('(the key left out to break a foreign-key cycle)')}`);
+        for (const action of r.actions) record(action, r.resource, '    ');
+        all.push(...r.actions);
+      }
       if (batch.finalize.length > 0) {
         out.log(`  ${kleur.bold('Manifests')}`);
         for (const action of batch.finalize) record(action, undefined, '    ');
         all.push(...batch.finalize);
       }
       summarise(all, batch.resources.length);
-      for (const r of batch.resources) {
+      for (const r of [...batch.resources, ...batch.deferred]) {
         for (const action of r.actions) if (action.warning) out.warn(action.warning, { resource: r.resource });
       }
       for (const action of batch.finalize) if (action.warning) out.warn(action.warning);
@@ -602,10 +606,10 @@ program
       out.finish(1);
     }
 
-    // A second past the newest migration when that is later than now, so a
-    // change always runs after every migration already there.
-    const base = nextStampTime(stampedNames(join(resolve(options.out), 'database/migrations')), Date.now());
-    let step = 0;
+    // One set of helpers for the run: each migration is dated a second past
+    // the newest one there, the ones this run planned before it included.
+    const helpers = createEmitHelpers(options.dryRun);
+    const now = new Date();
     let changedAny = false;
     for (const { doc, snapshot, diff } of pending) {
       const hasAny = diff.added.length + diff.renamed.length + diff.removed.length + diff.changed.length;
@@ -616,15 +620,14 @@ program
       changedAny = true;
       (out.report.changes as unknown[]).push(diffReport(doc.resource, diff));
       printDiff(out, doc.resource, diff);
-      const at = base + step * 1000;
       const plan = await planMigration(doc, snapshot, diff, {
         out: options.out,
         dryRun: options.dryRun,
         backend: backend.name,
         config,
-        now: () => new Date(at),
+        now: () => now,
+        helpers,
       });
-      if (plan.some((a) => a.kind === 'WRITE')) step += plan.filter((a) => a.kind === 'WRITE').length;
       const rel = (a: PlannedAction) => relative(options.out, a.path);
       for (const a of plan) {
         out.report.files.push({ path: rel(a), action: a.kind, artifact: a.artifact, resource: doc.resource });
@@ -743,6 +746,7 @@ program
       for (const d of report.errorDiagnostics) {
         out.log(`${kleur.red('✗')} ${d.message}`);
         if (d.file) out.log(`    ${kleur.dim(`in ${d.file}${d.path ? ` at ${d.path}` : ''}`)}`);
+        if (d.hint) out.log(`    ${kleur.dim(`fix: ${d.hint}`)}`);
       }
       for (const warning of report.warnings) out.warn(warning);
       if (!options.frontendOnly && report.documents.length > 0) {

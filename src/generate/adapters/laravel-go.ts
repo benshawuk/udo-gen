@@ -1,8 +1,7 @@
 import { basename, join } from 'node:path';
-import { unwrittenHooksWarning, type Adapter, type ArtifactContext, type PlannedAction } from '../adapter.js';
-import { snapshotPath } from '../snapshot.js';
+import { unwrittenHooksWarning, type Adapter, type ArtifactContext, type EmitHelpers, type PlannedAction } from '../adapter.js';
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
-import { goModule, goString, handlerPackage, knownFactories, modelFile, scanModels, tableOf } from '../go/names.js';
+import { goModule, handlerPackage, knownFactories, modelFile, scanModels, tableOf } from '../go/names.js';
 import { buildGoResource, type GoResource } from '../go/resource.js';
 import {
   renderFactory,
@@ -17,17 +16,10 @@ import {
   renderResource,
   renderRuntime,
 } from '../go/render.js';
-import {
-  createFunc,
-  existingCreateMigration,
-  MIGRATIONS_DIR,
-  createMigrationStamp,
-  patchRegistry,
-  planChangeMigrations,
-  readIfExists,
-  renderCreateMigration,
-  stampClock,
-} from '../go/migration.js';
+import { createFunc, MIGRATIONS_DIR, patchRegistry, planChangeMigrations, renderCreateMigration } from '../go/migration.js';
+import { emitCreateMigration } from '../create-migration.js';
+import type { MigrationMove } from '../migration-order.js';
+import { nextStampTime } from '../migration-stamp.js';
 import { DEFAULT_API_ROUTES, patchRoutes } from '../go/routes.js';
 import { planPivotMigrations } from '../pivot-migration.js';
 import { pivotDocument } from '../../utils/pivot.js';
@@ -181,16 +173,21 @@ function registryPath(root: string): string {
 function registryAction(
   ctx: ArtifactContext,
   entries: { name: string; func: string }[],
-  writeIfNeeded: (path: string, contents: string) => boolean,
+  helpers: Pick<EmitHelpers, 'read' | 'writeIfNeeded'>,
   artifact: string,
+  renames: MigrationMove[] = [],
 ): PlannedAction {
   const path = registryPath(ctx.root);
-  const existing = readIfExists(path);
-  const patch = patchRegistry(existing, entries);
+  const existing = helpers.read(path);
+  const patch = patchRegistry(
+    existing,
+    entries,
+    renames.map((m) => ({ from: basename(m.from, '.go'), to: basename(m.to, '.go') })),
+  );
   if (!patch.changed) {
     return { artifact, kind: 'SKIP-PATCH-PRESENT', path, reason: 'Migration already registered in migrations.All' };
   }
-  writeIfNeeded(path, patch.contents);
+  helpers.writeIfNeeded(path, patch.contents);
   return { artifact, kind: 'PATCH', path, contents: patch.contents };
 }
 
@@ -242,50 +239,27 @@ export const laravelGoAdapter: Adapter = {
       render: (ctx) => renderModelExtension(res(ctx)),
     },
     {
-      // Create-once, as the Laravel adapter's: only when no create migration
-      // exists for the table, or --force, which re-emits in place. The
-      // migration is registered in migrations.All, and the UDO snapshot for
-      // `udo migrate` rides along.
+      // Create-once, placed by the order rule, registered in migrations.All,
+      // with the UDO snapshot for `udo migrate` riding along (create-migration.ts).
       name: 'go-migration',
       mode: 'custom',
       render: (ctx) => renderCreateMigration(ctx.doc, goModule(ctx.root)).contents,
-      emit(ctx, { writeIfNeeded }): PlannedAction[] {
-        const table = tableOf(ctx.doc);
-        const existing = existingCreateMigration(ctx.root, table);
-        if (existing && !ctx.force) {
-          return [
-            {
-              artifact: 'go-migration',
-              kind: 'SKIP-MIGRATION-PRESENT',
-              path: existing,
-              reason: 'Existing create migration found; use `udo migrate` for changes.',
-            },
-          ];
-        }
-        const path =
-          existing ?? join(ctx.root, MIGRATIONS_DIR, `${createMigrationStamp(ctx.root, table, ctx.now)}_create_${table}_table.go`);
-        // A foreign key a batch defers (a nullable key in a cycle) is left out
-        // of the create migration, and of the snapshot, until its own migration.
-        const migrationDoc = ctx.migrationDoc ?? ctx.doc;
-        const rendered = renderCreateMigration(migrationDoc, goModule(ctx.root));
-        const changed = writeIfNeeded(path, rendered.contents);
-        const snapPath = snapshotPath(ctx.root, ctx.doc.resource);
-        const snapshotChanged = writeIfNeeded(snapPath, JSON.stringify(migrationDoc, null, 2) + '\n');
-        return [
+      emit: (ctx, helpers) =>
+        emitCreateMigration(
+          ctx,
+          helpers,
           {
             artifact: 'go-migration',
-            kind: changed ? 'WRITE' : 'SKIP-UNCHANGED',
-            path,
-            contents: rendered.contents,
-            reason: existing
-              ? 'Re-emitted in place (--force). Re-run it only if it has not been applied yet.'
-              : undefined,
-            warning: rendered.warnings.length > 0 ? rendered.warnings.join(' ') : undefined,
+            ext: '.go',
+            render: (doc) => {
+              const rendered = renderCreateMigration(doc, goModule(ctx.root));
+              return { contents: rendered.contents, warning: rendered.warnings.length > 0 ? rendered.warnings.join(' ') : undefined };
+            },
+            register: (file, moves, h) =>
+              registryAction(ctx, [{ name: basename(file, '.go'), func: createFunc(tableOf(ctx.doc)) }], h, 'go-migration', moves),
           },
-          registryAction(ctx, [{ name: basename(path, '.go'), func: createFunc(table) }], writeIfNeeded, 'go-migration'),
-          { artifact: 'snapshot', kind: snapshotChanged ? 'WRITE' : 'SKIP-UNCHANGED', path: snapPath },
-        ];
-      },
+          'laravel-go',
+        ),
     },
     {
       // Create-once, after the create migration: the pivot table of each
@@ -307,7 +281,7 @@ export const laravelGoAdapter: Adapter = {
             return { contents: rendered.contents, warning: rendered.warnings.join(' ') || undefined };
           },
           register: (c, h, file, spec) =>
-            registryAction(c, [{ name: basename(file, '.go'), func: createFunc(spec.table) }], h.writeIfNeeded, 'go-pivot-migration'),
+            registryAction(c, [{ name: basename(file, '.go'), func: createFunc(spec.table) }], h, 'go-pivot-migration'),
         }),
     },
     {
@@ -395,9 +369,11 @@ export const laravelGoAdapter: Adapter = {
   ],
   // `udo migrate`: forward-only Go migrations, one table change per file,
   // each registered in migrations.All.
-  migrate(ctx, _snapshot, diff, { writeIfNeeded }): PlannedAction[] {
+  migrate(ctx, _snapshot, diff, helpers): PlannedAction[] {
+    const { writeIfNeeded } = helpers;
     const module = goModule(ctx.root);
-    const planned = planChangeMigrations(ctx.doc, diff, stampClock(ctx.root, ctx.now), module);
+    const base = nextStampTime(helpers.list(join(ctx.root, MIGRATIONS_DIR)), ctx.now);
+    const planned = planChangeMigrations(ctx.doc, diff, base, module);
     const actions: PlannedAction[] = planned.map((m) => {
       const path = join(ctx.root, MIGRATIONS_DIR, `${m.name}.go`);
       const changed = writeIfNeeded(path, m.contents);
@@ -414,7 +390,7 @@ export const laravelGoAdapter: Adapter = {
         registryAction(
           ctx,
           planned.map((m) => ({ name: m.name, func: m.func })),
-          writeIfNeeded,
+          helpers,
           'go-migration-change',
         ),
       );

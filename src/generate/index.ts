@@ -228,6 +228,12 @@ export interface MigrateOptions {
   backend?: string;
   /** Defaults to reading `<out>/udo/config.json`. */
   config?: ProjectConfig;
+  /**
+   * The helpers to plan through. Share one set across the resources of a
+   * batch so each sees the migrations the ones before it planned (under
+   * --dry-run above all, when none reaches the disk).
+   */
+  helpers?: EmitHelpers;
 }
 
 /**
@@ -259,7 +265,7 @@ export async function planMigration(
     dryRun,
     options: {},
   };
-  return backend.migrate(ctx, snapshot, diff, createEmitHelpers(dryRun));
+  return backend.migrate(ctx, snapshot, diff, options.helpers ?? createEmitHelpers(dryRun));
 }
 
 async function emitArtifact(

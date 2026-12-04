@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { unwrittenHooksWarning, type Adapter, type ArtifactContext, type PlannedAction } from '../adapter.js';
 import { pivotClasses, renderDayCast, renderModelBase, renderPivotClass } from '../model-base.js';
@@ -19,12 +19,12 @@ import { renderFactory } from '../factory.js';
 import { renderControllerBase, renderControllerExtension } from '../controller-base.js';
 import { renderLangStarter } from '../lang-starter.js';
 import { injectRoutes, loadRoutesFile } from '../routes.js';
-import { snapshotPath } from '../snapshot.js';
 import { defaultTable, snakeToPascal } from '../../utils/naming.js';
 import { usesDayCast } from '../../utils/doc.js';
 import { pivotDocument, pivotTypeName } from '../../utils/pivot.js';
 import { laravelMigrationDirs, planPivotMigrations } from '../pivot-migration.js';
-import { createStampTime, formatStamp, nextStampTime } from '../migration-stamp.js';
+import { formatStamp, nextStampTime } from '../migration-stamp.js';
+import { emitCreateMigration } from '../create-migration.js';
 
 /**
  * The Laravel backend adapter: model, migration, FormRequest, API Resource,
@@ -33,21 +33,6 @@ import { createStampTime, formatStamp, nextStampTime } from '../migration-stamp.
 
 const table = (ctx: ArtifactContext) => ctx.doc.table ?? defaultTable(ctx.doc.resource);
 const r = (ctx: ArtifactContext) => ctx.doc.resource;
-
-const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-/** Whether a PHP migration's source has a foreign key to `tableName`. */
-function referencesTable(tableName: string): (source: string) => boolean {
-  const re = new RegExp(`(?:constrained|->on)\\(\\s*['"]${escapeRe(tableName)}['"]`);
-  return (source) => re.test(source);
-}
-
-function existingMigrationForTable(migrationsDir: string, tableName: string): string | null {
-  if (!existsSync(migrationsDir)) return null;
-  const suffix = `_create_${tableName}_table.php`;
-  const match = readdirSync(migrationsDir).find((f) => f.endsWith(suffix));
-  return match ? join(migrationsDir, match) : null;
-}
 
 /**
  * Whether the developer's `{R}Resource.php` is the extension of the
@@ -154,48 +139,18 @@ export const laravelAdapter: Adapter = {
       warning: missingAccessors,
     },
     {
-      // Create-once: only if no create migration exists for the table, or
-      // --force, which re-emits in place so the migration keeps its position
-      // in the run order. The UDO snapshot for `udo migrate` rides along.
+      // Create-once, placed by the order rule, with the UDO snapshot for
+      // `udo migrate` riding along (create-migration.ts).
       name: 'migration',
       mode: 'custom',
       render: (ctx) => renderMigration(ctx.doc),
-      async emit(ctx, { writeIfNeeded, list, read }) {
-        const migrationsDir = join(ctx.root, 'database/migrations');
-        const existing = existingMigrationForTable(migrationsDir, table(ctx));
-        if (existing && !ctx.force) {
-          return [
-            {
-              artifact: 'migration',
-              kind: 'SKIP-MIGRATION-PRESENT',
-              path: existing,
-              reason: 'Existing create migration found; use `udo migrate` for changes.',
-            },
-          ];
-        }
-        const stamp = () =>
-          formatStamp(createStampTime(migrationsDir, list(migrationsDir), ctx.now, '.php', referencesTable(table(ctx)), read));
-        const path = existing ?? join(migrationsDir, `${stamp()}_create_${table(ctx)}_table.php`);
-        // A foreign key a batch defers (a nullable key in a cycle) is left out
-        // of the create migration, and of the snapshot, until its own migration.
-        const migrationDoc = ctx.migrationDoc ?? ctx.doc;
-        const contents = await renderMigration(migrationDoc);
-        const changed = writeIfNeeded(path, contents);
-        const snapPath = snapshotPath(ctx.root, r(ctx));
-        const snapshotChanged = writeIfNeeded(snapPath, JSON.stringify(migrationDoc, null, 2) + '\n');
-        return [
-          {
-            artifact: 'migration',
-            kind: changed ? 'WRITE' : 'SKIP-UNCHANGED',
-            path,
-            contents,
-            reason: existing
-              ? 'Re-emitted in place (--force). Re-run it only if it has not been applied yet.'
-              : undefined,
-          },
-          { artifact: 'snapshot', kind: snapshotChanged ? 'WRITE' : 'SKIP-UNCHANGED', path: snapPath },
-        ];
-      },
+      emit: (ctx, helpers) =>
+        emitCreateMigration(
+          ctx,
+          helpers,
+          { artifact: 'migration', ext: '.php', render: async (doc) => ({ contents: await renderMigration(doc) }) },
+          'laravel',
+        ),
     },
     {
       // Create-once, after the create migration: the pivot table of each

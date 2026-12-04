@@ -142,7 +142,7 @@ describe('planAndGenerateMany', () => {
     ]);
   });
 
-  it('spends no second on a resource whose create migration already exists, and dates a parent before its existing child', async () => {
+  it('spends no second on a resource whose create migration already exists, or on one dated before its existing child', async () => {
     const root = project();
     await planAndGenerate(order, { out: root, now: () => new Date(2025, 0, 1, 0, 0, 0) });
     await planAndGenerateMany([customer, order, line].map((d) => ({ path: null, doc: d })), { out: root, now: () => T0 });
@@ -150,7 +150,7 @@ describe('planAndGenerateMany', () => {
     expect(migrations).toEqual([
       '2024_12_31_235959_create_customers_table.php',
       '2025_01_01_000000_create_orders_table.php',
-      `${stamp(1)}_create_order_lines_table.php`,
+      `${stamp(0)}_create_order_lines_table.php`,
     ]);
   });
 
@@ -280,8 +280,13 @@ describe('a foreign-key cycle with a nullable key', () => {
     // The snapshot holds the whole document, so nothing is pending.
     expect(readSnapshot(root, 'Member')?.fields.team_id).toBeDefined();
     expect(pendingSchemaChange(root, member)).toBeNull();
-    const reasons = plan.resources.flatMap((r) => r.actions.map((a) => a.reason ?? ''));
-    expect(reasons.join('\n')).toContain('left out of the create migration to break a foreign-key cycle');
+    // The key's migration is reported after every resource, and only its migration carries the reason.
+    expect(plan.deferred.map((r) => r.resource)).toEqual(['Member']);
+    const reasoned = plan.deferred.flatMap((r) => r.actions).filter((a) => a.reason);
+    expect(reasoned.length).toBeGreaterThan(0);
+    expect(reasoned.every((a) => /\.(php|go|rs)$/.test(a.path) && !a.path.endsWith('migrations.go'))).toBe(true);
+    expect(reasoned[0]!.reason).toContain('left out of the create migration to break a foreign-key cycle');
+    expect(plan.resources.flatMap((r) => r.actions).some((a) => /break a foreign-key cycle/.test(a.reason ?? ''))).toBe(false);
   });
 
   it('udo gen, check and migrate on the directory all pass, then and on the next run', () => {

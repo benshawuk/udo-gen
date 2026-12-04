@@ -1,5 +1,5 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { formatStamp } from '../migration-stamp.js';
 import type { UdoDocument, UdoField } from '../../types.js';
 import type { UdoDiff } from '../migration-alter.js';
 import { fitName, goName, goString, importBlock, indexName, tableOf } from './names.js';
@@ -13,65 +13,6 @@ import { columnCall, goLiteral, indexBytes, INNODB_KEY_LIMIT } from './types.js'
  */
 
 export const MIGRATIONS_DIR = 'database/migrations';
-
-export function migrationStamp(now: Date, plusSeconds = 0): string {
-  const t = new Date(now.getTime() + plusSeconds * 1000);
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${t.getFullYear()}_${p(t.getMonth() + 1)}_${p(t.getDate())}_${p(t.getHours())}${p(t.getMinutes())}${p(t.getSeconds())}`;
-}
-
-const STAMP = /^(\d{4})_(\d{2})_(\d{2})_(\d{2})(\d{2})(\d{2})_\w+\.go$/;
-
-/** The time a migration file's stamp names, or null for a file without one. */
-function stampTime(file: string): number | null {
-  const m = STAMP.exec(file);
-  if (!m) return null;
-  const d = new Date(2000, 0, 1);
-  d.setFullYear(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-  d.setHours(Number(m[4]), Number(m[5]), Number(m[6]), 0);
-  return d.getTime();
-}
-
-function migrationFiles(root: string): string[] {
-  const dir = join(root, MIGRATIONS_DIR);
-  return existsSync(dir) ? readdirSync(dir).filter((f) => stampTime(f) !== null) : [];
-}
-
-/**
- * The clock a new migration is stamped from: now, or a second past the newest
- * migration already in database/migrations when that is not earlier, so a
- * new migration always sorts (and so runs) after every existing one, even
- * when several are generated within one second.
- */
-export function stampClock(root: string, now: Date): Date {
-  const second = Math.floor(now.getTime() / 1000) * 1000;
-  const newest = Math.max(-Infinity, ...migrationFiles(root).map((f) => stampTime(f)!));
-  return new Date(newest >= second ? newest + 1000 : second);
-}
-
-/**
- * The stamp for the create migration of table. Normally stampClock's; but
- * when a create migration already in the project has a foreign key to this
- * table (its UDO was generated first), the new one is stamped a second before
- * the earliest of those, so the referenced table is created first.
- */
-export function createMigrationStamp(root: string, table: string, now: Date): string {
-  const dir = join(root, MIGRATIONS_DIR);
-  const dependents = migrationFiles(root)
-    .filter((f) => /_create_\w+_table\.go$/.test(f))
-    .filter((f) => readFileSync(join(dir, f), 'utf8').includes(`.References(${goString(table)}`))
-    .map((f) => stampTime(f)!);
-  if (dependents.length > 0) return migrationStamp(new Date(Math.min(...dependents) - 1000));
-  return migrationStamp(stampClock(root, now));
-}
-
-/** An existing create migration for the table, Go or otherwise named by convention. */
-export function existingCreateMigration(root: string, table: string): string | null {
-  const dir = join(root, MIGRATIONS_DIR);
-  if (!existsSync(dir)) return null;
-  const match = readdirSync(dir).find((f) => f.endsWith(`_create_${table}_table.go`));
-  return match ? join(dir, match) : null;
-}
 
 /** `createProjectsTable` for the table `projects`. */
 export function createFunc(table: string): string {
@@ -240,12 +181,12 @@ export interface ChangeMigration {
  * rolled back): renames first, then added columns, then dropped ones, then a
  * stop-the-line file per changed field that the developer must write.
  */
-export function planChangeMigrations(doc: UdoDocument, diff: UdoDiff, now: Date, module: string): ChangeMigration[] {
+export function planChangeMigrations(doc: UdoDocument, diff: UdoDiff, base: number, module: string): ChangeMigration[] {
   const table = tableOf(doc);
   const T = goName(table);
   const out: ChangeMigration[] = [];
   let step = 0;
-  const next = () => migrationStamp(now, step++);
+  const next = () => formatStamp(base + 1000 * step++);
 
   const alter = (name: string, func: string, comment: string[], body: string[], imports: string[] = []) => {
     const lines = [
@@ -364,10 +305,17 @@ export interface RegistryPatch {
 
 /**
  * Add `{Name: ..., Run: ...}` entries to `var All = []db.Migration{...}` in
- * database/migrations/migrations.go, each once, at the end of the list.
+ * database/migrations/migrations.go, each once, at the end of the list, after
+ * renaming the entries of re-dated migrations (the migrator runs them by
+ * name, whatever their place in the list).
  */
-export function patchRegistry(existing: string | null, entries: { name: string; func: string }[]): RegistryPatch {
+export function patchRegistry(
+  existing: string | null,
+  entries: { name: string; func: string }[],
+  renames: { from: string; to: string }[] = [],
+): RegistryPatch {
   let contents = existing ?? DEFAULT_REGISTRY;
+  for (const { from, to } of renames) contents = contents.split(`Name: ${goString(from)}`).join(`Name: ${goString(to)}`);
   const start = contents.search(/var\s+All\s*=\s*\[\]db\.Migration\{/);
   if (start === -1) {
     throw new Error('database/migrations/migrations.go has no `var All = []db.Migration{...}` list to register the migration in.');

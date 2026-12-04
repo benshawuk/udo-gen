@@ -1,4 +1,3 @@
-import { existsSync, readdirSync } from 'node:fs';
 import type { UdoDocument, UdoField } from '../../types.js';
 import { defaultTable } from '../../utils/naming.js';
 import type { UdoDiff } from '../migration-alter.js';
@@ -372,33 +371,4 @@ export function alterSteps(doc: UdoDocument, diff: UdoDiff, snapshot?: UdoDocume
     });
   }
   return steps;
-}
-
-/** `YYYY_MM_DD_HHMMSS` for a moment, in local time like the PHP adapter. */
-export function stamp(at: Date): string {
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${at.getFullYear()}_${p(at.getMonth() + 1)}_${p(at.getDate())}_${p(at.getHours())}${p(at.getMinutes())}${p(at.getSeconds())}`;
-}
-
-/**
- * The timestamp for a new migration: the run clock, or one second after the newest migration in
- * the directory when that is later, so migrations written in one second still run in the order
- * they were written (a parent table before its children).
- */
-export function nextStamp(dir: string, now: Date, offset = 0): string {
-  let at = new Date(Math.floor(now.getTime() / 1000) * 1000);
-  if (existsSync(dir)) {
-    const latest = readdirSync(dir)
-      .map((f) => /^(\d{4})_(\d{2})_(\d{2})_(\d{2})(\d{2})(\d{2})_/.exec(f))
-      .filter((m): m is RegExpExecArray => m !== null)
-      .map((m) => new Date(+m[1]!, +m[2]! - 1, +m[3]!, +m[4]!, +m[5]!, +m[6]!).getTime())
-      .reduce((a, b) => Math.max(a, b), 0);
-    if (latest >= at.getTime()) at = new Date(latest + 1000);
-  }
-  return stamp(new Date(at.getTime() + offset * 1000));
-}
-
-export function existingCreateMigration(dir: string, table: string): string | null {
-  if (!existsSync(dir)) return null;
-  return readdirSync(dir).find((f) => f.endsWith(`_create_${table}_table.rs`)) ?? null;
 }

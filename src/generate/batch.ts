@@ -7,7 +7,7 @@ import { defaultTable } from '../utils/naming.js';
 import { parseFailureDiagnostics, plainDiagnostic, type Diagnostic } from '../diagnostics.js';
 import { diffUdo, type UdoDiff } from './migration-alter.js';
 import { readSnapshot, snapshotPath } from './snapshot.js';
-import { nextStampTime, stampTime } from './migration-stamp.js';
+import { stampTime } from './migration-stamp.js';
 import type { EmitHelpers } from './adapter.js';
 import {
   createEmitHelpers,
@@ -342,6 +342,8 @@ export interface ResourcePlan {
 export interface BatchPlan {
   /** Each resource's actions, in the order they ran (foreign-key order). */
   resources: ResourcePlan[];
+  /** The keys left out of create migrations to break a cycle, each resource's added in a migration after every create. */
+  deferred: ResourcePlan[];
   /** The frontend manifests, planned once after every resource. */
   finalize: PlannedAction[];
 }
@@ -370,24 +372,23 @@ export class BatchWriteError extends Error {
 /**
  * Plan (and, unless dry-run, write) every document of a batch: in foreign-key
  * order, through one set of emit helpers (so each resource sees what the ones
- * before it wrote), each resource on its own clock second, and the frontend
- * manifests once at the end.
+ * before it wrote), and the frontend manifests once at the end.
  *
  * All or nothing: a real run first plans the whole batch dry, and writes only
  * when every resource planned without an error.
  *
- * The clock: a resource runs at `next`, which starts at the run's `now`, or
- * a second past the newest migration already there when that is later (a
- * run straight after another must not date a migration among the last run's).
- * When a resource writes new migrations (its create migration, a pivot), the
- * next resource runs a second after the latest of them, so the create
- * migrations come out a second apart in dependency order, and a resource
- * whose create migration already exists consumes no second.
+ * The clock: every resource runs at the run's `now`. Each new migration is
+ * dated a second past the newest migration there (the ones the resources
+ * before it wrote included), so the create migrations come out a second apart
+ * in dependency order, and a resource whose create migration already exists
+ * consumes no second. A create migration something already waits for is
+ * placed before it by the order rule (migration-order.ts).
  *
  * A foreign-key cycle is broken at a nullable key (planDependencies): its
  * resource's create migration leaves the key out, and once every create
  * migration is written the backend's `udo migrate` step adds it, dated after
- * them all, and the snapshot then holds the whole document.
+ * them all, and the snapshot then holds the whole document. Those steps are
+ * reported in `deferred`, after every resource, in the order they run.
  */
 export async function planAndGenerateMany(
   items: (LoadedUdo | UdoDocument)[],
@@ -404,33 +405,21 @@ async function runBatch(items: (LoadedUdo | UdoDocument)[], options: GenOptions)
   const config = options.config ?? loadProjectConfig(root);
   const dryRun = options.dryRun ?? false;
   const helpers = createEmitHelpers(dryRun);
-  const migrationsDir = join(root, 'database/migrations');
-  const base = nextStampTime(helpers.list(migrationsDir), (options.now ?? (() => new Date()))());
+  const now = (options.now ?? (() => new Date()))();
 
   const resources: ResourcePlan[] = [];
+  const later: ResourcePlan[] = [];
   const setups: ReturnType<typeof resolveRun>[] = [];
-  let next = base;
   let last: ReturnType<typeof resolveRun> | null = null;
   let backendWarned = false;
-  /** Advance the clock past every migration written since `before`. */
-  const advance = (before: Set<string>) => {
-    const stamps = helpers
-      .list(migrationsDir)
-      .filter((name) => !before.has(name))
-      .map(stampTime)
-      .filter((t): t is number => t !== null);
-    if (stamps.length > 0) next = Math.max(next + 1000, Math.max(...stamps) + 1000);
-  };
   const failed = (resource: string, e: unknown): never => {
     if (dryRun) throw e;
-    throw new BatchWriteError(e instanceof Error ? e.message : String(e), resource, resources);
+    throw new BatchWriteError(e instanceof Error ? e.message : String(e), resource, [...resources, ...later]);
   };
 
   for (const { path, doc } of ordered) {
-    const before = new Set(helpers.list(migrationsDir));
-    const at = next;
     try {
-      const setup = resolveRun(doc, { ...options, config, now: () => new Date(at) });
+      const setup = resolveRun(doc, { ...options, config, now: () => now });
       const keys = deferred.filter((d) => d.resource === doc.resource).map((d) => d.field);
       if (keys.length > 0) setup.ctx.migrationDoc = withoutFields(doc, keys);
       last = setup;
@@ -441,7 +430,6 @@ async function runBatch(items: (LoadedUdo | UdoDocument)[], options: GenOptions)
     } catch (e) {
       failed(doc.resource, e);
     }
-    advance(before);
   }
 
   // The keys left out to break a cycle, now every table of it exists: each
@@ -450,14 +438,11 @@ async function runBatch(items: (LoadedUdo | UdoDocument)[], options: GenOptions)
     const index = ordered.findIndex((o) => o.doc.resource === resource);
     const setup = setups[index]!;
     const keys = deferred.filter((d) => d.resource === resource);
-    const before = new Set(helpers.list(migrationsDir));
     try {
-      const actions = await addDeferredKeys(setup, keys, helpers, new Date(next));
-      resources[index]!.actions.push(...actions);
+      later.push({ resource, path: ordered[index]!.path, actions: await addDeferredKeys(setup, keys, helpers, now) });
     } catch (e) {
       failed(resource, e);
     }
-    advance(before);
   }
 
   // A backend that reads the app for other models (Laravel Go declares a
@@ -466,10 +451,16 @@ async function runBatch(items: (LoadedUdo | UdoDocument)[], options: GenOptions)
   // written, one more pass over the backend settles them: its writes and
   // warnings replace the first pass's, and its skips keep what the first
   // pass did. Under --dry-run nothing was written, so there is nothing to settle.
+  // The migrations and snapshots are settled already (a second pass must not
+  // re-emit them, under --force least of all: it would put a deferred key
+  // back), so the pass runs without --force or a deferred document, and its
+  // migration skips change nothing.
   if (backendWarned && !(options.dryRun ?? false)) {
     for (let i = 0; i < setups.length; i++) {
-      const planned = await planStages(setups[i]!, helpers, { frontendArtifacts: false, frontendFinalize: false });
-      const again = planned.flatMap((p) => p.actions);
+      const setup = setups[i]!;
+      const settle = { ...setup, ctx: { ...setup.ctx, force: false, migrationDoc: undefined } };
+      const planned = await planStages(settle, helpers, { frontendArtifacts: false, frontendFinalize: false });
+      const again = planned.flatMap((p) => p.actions).filter((a) => a.kind !== 'SKIP-MIGRATION-PRESENT');
       const changed = new Map(
         again.filter((a) => a.kind === 'WRITE' || a.kind === 'PATCH' || a.kind === 'DELETE').map((a) => [a.path, a]),
       );
@@ -534,7 +525,7 @@ async function runBatch(items: (LoadedUdo | UdoDocument)[], options: GenOptions)
     const planned = await planStages(last, helpers, { backend: false, frontendArtifacts: false });
     finalize.push(...planned.flatMap((p) => p.actions));
   }
-  return { resources, finalize };
+  return { resources, deferred: later, finalize };
 }
 
 /**
@@ -542,7 +533,7 @@ async function runBatch(items: (LoadedUdo | UdoDocument)[], options: GenOptions)
  * `udo migrate` step for the document without them against the whole
  * document, dated `at`, then the whole document as the snapshot.
  */
-async function addDeferredKeys(setup: RunSetup, keys: DeferredKey[], helpers: EmitHelpers, at: Date): Promise<PlannedAction[]> {
+async function addDeferredKeys(setup: RunSetup, keys: DeferredKey[], helpers: EmitHelpers, now: Date): Promise<PlannedAction[]> {
   const { backend, ctx } = setup;
   const doc = ctx.doc;
   const fields = keys.map((k) => k.field);
@@ -552,9 +543,11 @@ async function addDeferredKeys(setup: RunSetup, keys: DeferredKey[], helpers: Em
       `${doc.resource}: ${fields.join(', ')} closes a foreign-key cycle, and the '${backend.name}' backend cannot add a key in a migration of its own.`,
     );
   }
-  const migrateCtx = { ...ctx, now: at, migrationDoc: undefined };
+  const migrateCtx = { ...ctx, now, migrationDoc: undefined };
   const reason = `adds ${keys.map((k) => `${k.field} (to ${k.references})`).join(', ')}, left out of the create migration to break a foreign-key cycle`;
-  const actions = (await backend.migrate(migrateCtx, without, diffUdo(without, doc), helpers)).map((a) => ({ ...a, reason: a.reason ?? reason }));
+  const actions = (await backend.migrate(migrateCtx, without, diffUdo(without, doc), helpers)).map((a) =>
+    a.kind === 'WRITE' ? { ...a, reason: a.reason ?? reason } : a,
+  );
   const snap = snapshotPath(ctx.root, doc.resource);
   const changed = helpers.writeIfNeeded(snap, JSON.stringify(doc, null, 2) + '\n');
   return [...actions, { artifact: 'snapshot', kind: changed ? 'WRITE' : 'SKIP-UNCHANGED', path: snap }];

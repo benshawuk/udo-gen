@@ -357,7 +357,9 @@ describe('appended values with no accessor (laravel)', () => {
     const withAppend = doc('Order', {}, { appends: { is_late: { type: 'boolean' } } });
     const warning = (actions: { warning?: string }[]) => actions.map((a) => a.warning ?? '').join('\n');
     const first = await planAndGenerate(withAppend, { out: root, now: () => T0 });
-    expect(warning(first)).toContain('Order: app/Models/Order.php has no accessor for the appended value is_late, so the API sends null for it');
+    expect(warning(first)).toContain(
+      'Order: app/Models/Order.php (with its traits and parent classes) has no accessor for the appended value is_late, so the API sends null for it (or answers 500 under Model::shouldBeStrict())',
+    );
     expect(warning(first)).toContain('protected function isLate(): \\Illuminate\\Database\\Eloquent\\Casts\\Attribute');
     writeUdos(root, [withAppend]);
     expect(JSON.parse(cli(['check', 'udo/', '--json'], root).stdout).warnings.map((w: { message: string }) => w.message).join('\n')).toContain(
@@ -366,6 +368,35 @@ describe('appended values with no accessor (laravel)', () => {
     const model = join(root, 'app/Models/Order.php');
     writeFileSync(model, readFileSync(model, 'utf8').replace('    //\n', '    protected function isLate(): Attribute\n    {\n        return Attribute::get(fn () => false);\n    }\n'));
     expect(warning(await planAndGenerate(withAppend, { out: root, now: () => T0 }))).not.toContain('no accessor');
+  }, 60_000);
+
+  it('finds an accessor in a trait the model uses or a class it extends', async () => {
+    const root = project();
+    const withAppends = doc('Order', {}, { appends: { is_late: { type: 'boolean' }, total_due: { type: 'integer' } } });
+    const warning = (actions: { warning?: string }[]) => actions.map((a) => a.warning ?? '').join('\n');
+    await planAndGenerate(withAppends, { out: root, now: () => T0 });
+    const php = (namespace: string, decl: string, body: string) => `<?php\n\nnamespace ${namespace};\n\n${decl}\n{\n${body}}\n`;
+    mkdirSync(join(root, 'app/Models/Concerns'), { recursive: true });
+    writeFileSync(
+      join(root, 'app/Models/Concerns/TracksLateness.php'),
+      php('App\\Models\\Concerns', 'trait TracksLateness', '    protected function isLate(): Attribute\n    {\n        return Attribute::get(fn () => false);\n    }\n'),
+    );
+    const model = join(root, 'app/Models/Order.php');
+    writeFileSync(
+      model,
+      readFileSync(model, 'utf8')
+        .replace('use App\\Models\\Generated\\OrderBase;', 'use App\\Models\\Concerns\\TracksLateness;')
+        .replace('class Order extends OrderBase\n{\n', 'class Order extends BilledModel\n{\n    use TracksLateness;\n'),
+    );
+    const between = warning(await planAndGenerate(withAppends, { out: root, now: () => T0 }));
+    expect(between).toContain('appended value total_due,');
+    expect(between).not.toContain('is_late');
+    // A parent class in the model's namespace, itself extending the generated base.
+    writeFileSync(
+      join(root, 'app/Models/BilledModel.php'),
+      php('App\\Models', 'abstract class BilledModel extends Generated\\OrderBase', '    public function getTotalDueAttribute(): int\n    {\n        return 0;\n    }\n'),
+    );
+    expect(warning(await planAndGenerate(withAppends, { out: root, now: () => T0 }))).not.toContain('no accessor');
   }, 60_000);
 });
 

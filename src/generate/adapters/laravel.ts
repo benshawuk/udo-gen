@@ -53,28 +53,69 @@ const controllerCustom = (ctx: ArtifactContext) =>
   (ctx.doc.controller ?? 'auto') === 'custom' ? 'controller: "custom" in UDO' : null;
 
 /**
- * Appended values the developer's model has no accessor for: Eloquent then
- * sends null for each, whatever type the UDO gives it. All of them when the
- * model is about to be scaffolded.
+ * The source of a PHP class under app/ (App\ is app/, as Composer maps it),
+ * with every trait it uses and every class it extends that is also under
+ * app/, a few levels deep: where an accessor may be declared.
+ */
+function classSources(root: string, path: string, depth = 0, seen = new Set<string>()): string[] {
+  if (seen.has(path) || !existsSync(path)) return [];
+  seen.add(path);
+  const source = readFileSync(path, 'utf8');
+  if (depth >= 4) return [source];
+  const classAt = source.search(/\b(?:class|trait)\s+\w+/);
+  if (classAt === -1) return [source];
+  const head = source.slice(0, classAt);
+  const body = source.slice(classAt);
+  const namespace = /\bnamespace\s+([\w\\]+)\s*;/.exec(head)?.[1] ?? '';
+  const imports = new Map<string, string>();
+  for (const m of head.matchAll(/^\s*use\s+([\w\\]+)(?:\s+as\s+(\w+))?\s*;/gm)) {
+    imports.set(m[2] ?? m[1]!.split('\\').pop()!, m[1]!);
+  }
+  const resolveName = (name: string): string => {
+    if (name.startsWith('\\')) return name.slice(1);
+    const [first, ...rest] = name.split('\\');
+    const imported = imports.get(first!);
+    if (imported) return [imported, ...rest].join('\\');
+    return namespace ? `${namespace}\\${name}` : name;
+  };
+  const names = [
+    ...[/^\s*(?:abstract\s+|final\s+)?(?:class|trait)\s+\w+\s+extends\s+([\w\\]+)/m.exec(body)?.[1]].filter((n): n is string => !!n),
+    ...[...body.matchAll(/^\s*use\s+([\w\\\s,]+?)\s*[;{]/gm)].flatMap((m) => m[1]!.split(',').map((n) => n.trim())),
+  ];
+  const out = [source];
+  for (const name of names) {
+    const full = resolveName(name);
+    if (!full.startsWith('App\\')) continue;
+    out.push(...classSources(root, join(root, 'app', ...full.slice(4).split('\\')) + '.php', depth + 1, seen));
+  }
+  return out;
+}
+
+/**
+ * Appended values the developer's model has no accessor for (in the model,
+ * a trait it uses or a class it extends, under app/): Eloquent then sends
+ * null for each, whatever type the UDO gives it, or answers 500 under strict
+ * mode. All of them when the model is about to be scaffolded.
  */
 function missingAccessors(ctx: ArtifactContext): string | undefined {
   const names = Object.keys(ctx.doc.appends ?? {});
   if (names.length === 0) return undefined;
-  const path = join(ctx.root, 'app/Models', `${r(ctx)}.php`);
-  const source = existsSync(path) ? readFileSync(path, 'utf8') : '';
+  const sources = classSources(ctx.root, join(ctx.root, 'app/Models', `${r(ctx)}.php`));
   const missing = names.filter((name) => {
     const studly = snakeToPascal(name);
     const camel = studly.charAt(0).toLowerCase() + studly.slice(1);
-    return !new RegExp(`function\\s+(?:get${studly}Attribute|${camel})\\s*\\(`).test(source);
+    const re = new RegExp(`function\\s+(?:get${studly}Attribute|${camel})\\s*\\(`);
+    return !sources.some((source) => re.test(source));
   });
   if (missing.length === 0) return undefined;
   const stub = (name: string) => {
     const studly = snakeToPascal(name);
     return `    protected function ${studly.charAt(0).toLowerCase() + studly.slice(1)}(): \\Illuminate\\Database\\Eloquent\\Casts\\Attribute\n    {\n        return \\Illuminate\\Database\\Eloquent\\Casts\\Attribute::get(fn () => ...);\n    }`;
   };
+  const one = missing.length === 1;
   return (
-    `${r(ctx)}: app/Models/${r(ctx)}.php has no accessor for the appended ${missing.length === 1 ? 'value' : 'values'} ${missing.join(', ')}, ` +
-    `so the API sends null for ${missing.length === 1 ? 'it' : 'them'} until you add:\n` +
+    `${r(ctx)}: app/Models/${r(ctx)}.php (with its traits and parent classes) has no accessor for the appended ${one ? 'value' : 'values'} ${missing.join(', ')}, ` +
+    `so the API sends null for ${one ? 'it' : 'them'} (or answers 500 under Model::shouldBeStrict()) until you add:\n` +
     missing.map(stub).join('\n')
   );
 }

@@ -3971,7 +3971,7 @@ class EventFactory extends Factory
             'starts_at' => fake()->dateTime(),
             'ends_at' => fake()->dateTime(),
             'all_day' => false,
-            'start_time' => fake()->time(),
+            'start_time' => null,
             'capacity' => fake()->numberBetween(1, 100000),
             'priority' => 2,
             'color' => fake()->regexify('[A-Za-z0-9]{7}'),
@@ -4200,7 +4200,7 @@ class ProfileFactory extends Factory
             'avatar_url' => fake()->url(),
             'website' => fake()->url(),
             'twitter_handle' => fake()->text(15),
-            'birthday' => fake()->date(),
+            'birthday' => null,
         ];
     }
 }
@@ -4243,7 +4243,7 @@ class ProjectFactory extends Factory
             'active' => true,
             'starts_on' => fake()->date(),
             'kickoff_at' => null,
-            'daily_standup' => fake()->time(),
+            'daily_standup' => null,
             'settings' => ['example' => fake()->word()],
             'status' => 'draft',
             'secret_token' => fake()->text(50),

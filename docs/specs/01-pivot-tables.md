@@ -1,6 +1,6 @@
 # 01 - Pivot tables for belongsToMany
 
-Status: partly built. The inline object form (`table`, `columns`,
+Status: built, bar `onDelete`. The inline object form (`table`, `columns`,
 `timestamps`, `migration`) in all four authoring formats, the pivot types,
 `withPivot`/`withTimestamps` through a generated Pivot class (PHP), Go's
 join-row struct and Rust's `#[join_row]`, and the create-once pivot
@@ -16,8 +16,19 @@ existing app has already run, waits for an explicit `migration: true` or
 table is the related UDO's `table`; a declared column an existing pivot
 migration lacks, and two sides that declare different columns, are warned
 about; `udo check` reports pivot migrations; `cast` is refused on a pivot
-column. Still to build: `foreignPivotKey`/`relatedPivotKey`, `onDelete`,
-`sync` and `udo migrate` for pivots. Originally: specced. Depends on nothing; benefits from [08](08-batch-gen.md) (batch
+column. Also built: `foreignPivotKey`/`relatedPivotKey` (both required, and
+different, on a relation to the same model), `sync` (`payload` and
+`endpoint`) on all three backends, typed on the frontend and called from
+URPC, as docs/WIRE.md section 5.4 specifies (WIRE-37 to WIRE-42), and
+`udo migrate` for pivots on all three backends. Deviations: the endpoint
+path offers attach (POST) and detach (DELETE) beside sync (PUT), each
+answering the relation; `udo migrate` diffs each pivot against the relation
+in the UDO's own snapshot (no `udo/.snapshots/pivots/`) and writes the
+backend's ordinary alter migrations for the pivot table (one per change,
+named as for any table), timestamps turned on or off being an add or a drop
+of `created_at` and `updated_at`; a json or binary pivot column is refused in
+a written relation. Still to build: `onDelete` on the pivot keys (always
+cascade). Originally: specced. Depends on nothing; benefits from [08](08-batch-gen.md) (batch
 generation) and [04](04-urpc-laravel-transport.md) (for the URPC relation
 methods, see "URPC" below).
 

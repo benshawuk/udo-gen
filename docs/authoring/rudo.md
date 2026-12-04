@@ -202,6 +202,8 @@ slices.
 `.local_key(..)`, `.pivot(..)`, `.pivot_columns(|t| {..})` (the pivot's own columns, declared as
 fields are), `.pivot_timestamps()`, `.pivot_owned_elsewhere()` (no pivot migration),
 `.pivot_migration()` (write the pivot migration even in an existing app, docs/SPEC.md 3.3),
+`.pivot_keys(own, related)` (the pivot's key columns, when not `{model}_id`),
+`.sync_via(["payload", "endpoint"])` (the write paths, docs/WIRE.md 5.4),
 `.morph_name(..)` and, for a `morph_to`,
 `.models([..])` (every possible parent, for the frontend type). There is no
 `belongs_to` relation method: it is inferred from

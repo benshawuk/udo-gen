@@ -186,22 +186,41 @@ join row carries beyond its two keys (`docs/specs/01-pivot-tables.md`):
 ```
 
 `"pivot": "project_tag"` is exactly `{ "table": "project_tag" }`. The keys
-are each model's snake_case name with `_id` (`project_id`, `tag_id`). The
+are each model's snake_case name with `_id` (`project_id`, `tag_id`), unless
+`foreignPivotKey` (the owner's) and `relatedPivotKey` name others. The
 relation loads the declared columns and timestamps, each typed and encoded
 as a field of its type (section 5, WIRE 6), on the `pivot` object of every
 related row. A column may not be named after a key, `id`, `created_at`,
 `updated_at`, `deleted_at` or `pivot`, and may not carry `hidden`,
-`inResource`, `belongsTo`, `references`, `onDelete`, `renamedFrom`,
-`format` or `cast` (only the Laravel backend could apply a cast, so an
-encrypted pivot column would differ between backends); a model related to
-itself (both keys `user_id`) may declare no columns. PUDO:
+`inResource`, `belongsTo`, `references`, `onDelete`, `format` or `cast`
+(only the Laravel backend could apply a cast, so an encrypted pivot column
+would differ between backends); `renamedFrom` is read by `udo migrate`, as
+on a field. A model related to
+itself names both keys, and they must differ
+(`"foreignPivotKey": "follower_id", "relatedPivotKey": "followed_id"`). PUDO:
 `->pivot('project_tag')->pivotColumns(fn (Blueprint $t) =>
 ...)->pivotTimestamps()`, `->pivotOwnedElsewhere()` (`migration: false`),
 `->pivotMigration()` (`migration: true`); GUDO:
 `.PivotColumns(func(t *gudo.Blueprint) {...}).PivotTimestamps()`,
 `.PivotOwnedElsewhere()`, `.PivotMigration()`; RUDO:
 `.pivot_columns(|t| {...}).pivot_timestamps()`, `.pivot_owned_elsewhere()`,
-`.pivot_migration()`.
+`.pivot_migration()`. The keys and write paths: PUDO `->pivotKeys('follower_id',
+'followed_id')` and `->syncVia('payload', 'endpoint')`, GUDO
+`.PivotKeys(...)` and `.SyncVia("payload", "endpoint")`, RUDO `.pivot_keys(...)` and
+`.sync_via(["payload", "endpoint"])`.
+
+**Writing the relation.** `"sync"` lists the write paths a relation opts
+into, none by default (writing a relation is an authorisation decision):
+`"payload"` adds the relation to the store and update bodies (`author_ids`,
+a list of ids, or, when the pivot declares columns, `labels`, a list of
+`{"id": 3, ...pivot columns}`), synced in the row's transaction; it needs
+`writes: "open"`. `"endpoint"` adds sync (`PUT`), attach (`POST`) and detach
+(`DELETE`) on `{member}/{relation}`, each answering the relation, and a
+`sync`, `attach` and `detach` method per relation on the resource's URPC
+client; it needs the generated controller. Every backend gives the same
+answers (docs/WIRE.md section 5.4, WIRE-37 to WIRE-42); the frontend types
+the payload keys in the write schemas. A json or binary pivot column is
+refused on a written relation.
 
 **The pivot migration.** Every backend writes the pivot table's create
 migration once (the `pivot-migration`, `go-pivot-migration` and
@@ -253,8 +272,7 @@ Either way the answer is one word in the UDO: `"migration": false` when the
 table already exists (or is made by a package), `"migration": true` when it
 does not, which writes it with the usual stamp. `--force` re-emits
 udo-gen's own pivot migration in place and never a hand-written one. Change
-a pivot table that has run with a migration of your own: `udo migrate` does
-not diff pivots yet.
+a pivot table that has run with `udo migrate` (section 8), like any table.
 
 ### 3.4 Controller
 
@@ -818,6 +836,14 @@ writes one reversible `database/migrations/{ts}_alter_{table}_table.php`.
 Other backends write their framework's forward-only migration and patch its
 registry. `--dry-run` prints the diff and the files that would be written,
 and writes nothing.
+
+Each inline pivot the UDO declares is diffed too, against the same relation
+in the snapshot, once its create migration exists: an added, dropped or
+renamed (`renamedFrom`) pivot column, or the pivot's `timestamps` turned on
+or off (an add or a drop of `created_at` and `updated_at`), gives the same
+backend's alter migration for the pivot table. A pivot whose create
+migration has not been written yet is left to `udo gen`; a changed pivot
+table name or key name is reported, for a migration of your own.
 
 ## 9. CLI
 

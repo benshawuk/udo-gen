@@ -289,8 +289,15 @@ they are not inferred. A many-to-many relationship declares its pivot inline:
 loads and types the pivot columns, and every backend writes the pivot table's
 migration once both of its tables exist and no migration already makes it
 (docs/SPEC.md section 3.3; an existing app is asked to confirm with
-`"migration": true` or `false`). Writing pivot rows (attach or sync) stays in
-the app.
+`"migration": true` or `false`), and `udo migrate` alters it when its columns
+or timestamps change. Writing pivot rows is opt-in per relation with
+`"sync"`: `["payload"]` lets the store and update bodies carry the relation
+(`author_ids: [2, 3]`, or `labels: [{ "id": 3, "position": 1 }]` with pivot
+columns), synced in the row's transaction; `["endpoint"]` adds `PUT`, `POST`
+and `DELETE` on `/api/boards/{board}/labels` (sync, attach, detach) and the
+matching URPC methods. Name the pivot keys with `foreignPivotKey` and
+`relatedPivotKey` when they are not the conventional `{model}_id` (a model
+related to itself must). The wire contract is docs/WIRE.md section 5.4.
 
 ### Dates on the wire
 
@@ -705,8 +712,9 @@ The full vocabulary maps 1:1 onto the JSONC syntax:
   `morphTo`, with `foreignKey()`, `localKey()`, `pivot()`, `morphName()` modifiers,
   and `models('Article', 'Video')` on a `morphTo`. A `belongsToMany` also takes
   `pivotColumns(fn (Blueprint $t) => ...)`, `pivotTimestamps()`,
-  `pivotOwnedElsewhere()` (`migration: false`) and `pivotMigration()`
-  (`migration: true`).
+  `pivotOwnedElsewhere()` (`migration: false`), `pivotMigration()`
+  (`migration: true`), `pivotKeys('follower_id', 'followed_id')` and
+  `syncVia('payload', 'endpoint')` (the write paths).
 - Views: override `views(Views $views)` and call `$views->form(...)`,
   `$views->table(...)`, `$views->card(...)` with named arguments.
 

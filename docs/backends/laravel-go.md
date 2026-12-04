@@ -544,6 +544,12 @@ All verified live on PostgreSQL 17 and MariaDB 11.8.2 unless marked unit.
 | WIRE-33 | passed | model-types contract: `internal_note` absent from every `Project` resource body and present in the related `Project` under `GET /api/companies/acme`; `last_seen_at` likewise for the type-only `User` |
 | WIRE-34 | passed | model-types contract: a related `Project` carries `deleted_at` and ends with `display_name`; a related `User` carries `avatar_url` and no `is_admin` |
 | WIRE-35 | passed | model-types contract: `reviewer` (`belongsTo` on `reviewed_by`) loads under its name, `null` and set |
+| WIRE-37 | passed | relation-write replay (tests/support/pivot-replay.ts) on PostgreSQL and MariaDB: payload: `pivot: store writes the labels and authors its body names`, `pivot: update syncs the labels it names and leaves the authors alone`, `pivot: an empty list detaches every author` |
+| WIRE-38 | passed | relation-write replay (tests/support/pivot-replay.ts) on PostgreSQL and MariaDB: endpoints: `pivot: sync makes the labels exactly the ones sent`, `pivot: attach adds labels and updates the pivot values of the ones it names`, `pivot: detach removes the labels whose ids are sent`, `pivot: detach can empty a relation` |
+| WIRE-39 | passed | relation-write replay (tests/support/pivot-replay.ts) on PostgreSQL and MariaDB: `pivot: another tenant's label is invalid`, `pivot: an unknown author and a non-integer id are invalid`, `pivot: a relation that is not a list is invalid`, `pivot: a write without its list is invalid`, `pivot: an unknown related id is invalid` |
+| WIRE-40 | passed | relation-write replay (tests/support/pivot-replay.ts) on PostgreSQL and MariaDB: `pivot: pivot columns are validated by their rules, in rule order` |
+| WIRE-41 | passed | relation-write replay (tests/support/pivot-replay.ts) on PostgreSQL and MariaDB: `pivot: another tenant's board answers 404`, `pivot: a numeric id in the path answers 404` |
+| WIRE-42 | passed | relation-write replay (tests/support/pivot-replay.ts) on PostgreSQL and MariaDB: `pivot: a model related to itself syncs through its own pivot keys`, `pivot: show loads a self relation through its own pivot keys` |
 | WIRE-27 | passed | `tests/backends/go/urpc-smoke.ts`: the generated `Project.urpc.ts`, with only `configureUrpc` (base URL, `data` unwrapped), completes `list`, `listPage`, `listAll`, `get`, `create`, `update` and `remove` against the served app, and every body has `DayString`, `InstantString` and decimal-string values |
 
 ## Tests

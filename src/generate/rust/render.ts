@@ -1198,6 +1198,10 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
   relationImports.forEach((i) => imports.add(i));
   // An owned sync and the hooks read only for some models read `OWNED` and `TENANTED`, TenantScope constants.
   if (actions.some((a) => a.includes('::OWNED') || a.includes('::TENANTED'))) imports.add('crate::udo::runtime::TenantScope');
+  // The models whose constants they read, an eager-loaded one too.
+  for (const [, model] of actions.join('\n').matchAll(/\b([A-Z][A-Za-z0-9]*)::(?:OWNED|TENANTED)\b/g)) {
+    if (model !== R) imports.add(`crate::models::${model}`);
+  }
   if (writes && r.issue) {
     imports.add('laravel::db::AnyTransaction');
     imports.add('laravel::db::Driver');

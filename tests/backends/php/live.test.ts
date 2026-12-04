@@ -68,6 +68,9 @@ describe.skipIf(!LIVE)('laravel (PHP) route keys live (UDO_LIVE_PHP=1)', () => {
       run('npx', ['tsx', 'src/cli.ts', 'gen', `tests/fixtures/wire/route-key/${name}.udo.json`, '-o', app, '--no-react-page']);
     }
     run('npx', ['tsx', 'src/cli.ts', 'gen', join(here, 'fixtures/Hearing.udo.json'), '-o', app, '--no-react-page']);
+    for (const name of ['Supplier', 'Berth']) {
+      run('npx', ['tsx', 'src/cli.ts', 'gen', `tests/fixtures/wire/reads/${name}.udo.json`, '-o', app, '--no-react-page']);
+    }
     run('createdb', ['-h', '127.0.0.1', pg]);
     run('mariadb', ['-h127.0.0.1', '-uudo_verify', '-e', `create database ${my}`], mariaEnv());
   }, 120_000);
@@ -85,6 +88,26 @@ describe.skipIf(!LIVE)('laravel (PHP) route keys live (UDO_LIVE_PHP=1)', () => {
       const issued = await parallel(driver, database, 8);
       expect(new Set(issued).size).toBe(8);
       expect(verify(driver, database, 'check', '8')).toMatch(/PASS.*\n.*PASS/);
+    }, 120_000);
+
+    it(`answers the search and unpaginated exchanges through the generated controllers on ${label}`, () => {
+      const wire = join(repo, 'tests/fixtures/wire');
+      const answers = run('php', [join(here, 'verify.php'), app, driver, database, 'reads'], { ...process.env, UDO_WIRE_DIR: wire })
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line) as { name: string; status: number; body: unknown });
+      const expected = (JSON.parse(readFileSync(join(wire, 'exchanges.json'), 'utf8')) as {
+        name: string;
+        request: { path: string };
+        response: { status: number; body: unknown };
+      }[]).filter((x) => /^\/api\/(suppliers|berths)\?/.test(x.request.path));
+      expect(answers.map((a) => a.name)).toEqual(expected.map((x) => x.name));
+      for (const [i, x] of expected.entries()) {
+        expect(answers[i]!.status, x.name).toBe(x.response.status);
+        expect(answers[i]!.body, x.name).toEqual(x.response.body);
+        // Key order too: the bodies must be the same JSON text once parsed.
+        expect(JSON.stringify(answers[i]!.body), x.name).toBe(JSON.stringify(x.response.body));
+      }
     }, 120_000);
 
     it(`issues the next number inside a transaction that has already read, and after a lock wait, on ${label}`, () => {

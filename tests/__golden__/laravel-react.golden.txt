@@ -553,8 +553,26 @@ abstract class ArticleControllerBase extends Controller
         $query = Article::query();
         $query->with(['author', 'tags']);
         $query->orderBy('published_at', 'desc');
+        $search = request()->query('q');
+        $searching = is_string($search) && $search !== '';
+        if ($searching) {
+            // Any search column contains the term, case folded by the
+            // database on both sides; the binary collation keeps MySQL and
+            // MariaDB from also ignoring accents, as PostgreSQL does not.
+            $like = '%' . addcslashes($search, '\\%_') . '%';
+            $collate = in_array($query->getConnection()->getDriverName(), ['mysql', 'mariadb'], true) ? ' collate utf8mb4_bin' : '';
+            $query->where(function ($where) use ($like, $collate): void {
+                $where->whereRaw('lower(title) like lower(?)' . $collate, [$like]);
+                $where->orWhereRaw('lower(body) like lower(?)' . $collate, [$like]);
+            });
+        }
 
-        return ArticleResource::collection($query->paginate(25));
+        $page = $query->paginate(25);
+        if ($searching) {
+            $page->appends('q', $search);
+        }
+
+        return ArticleResource::collection($page);
     }
 
     public function store(ArticleRequest $request): JsonResponse
@@ -912,8 +930,25 @@ abstract class OrderControllerBase extends Controller
         $query = Order::query();
         $query->with(['customer']);
         $query->orderBy('created_at', 'desc');
+        $search = request()->query('q');
+        $searching = is_string($search) && $search !== '';
+        if ($searching) {
+            // Any search column contains the term, case folded by the
+            // database on both sides; the binary collation keeps MySQL and
+            // MariaDB from also ignoring accents, as PostgreSQL does not.
+            $like = '%' . addcslashes($search, '\\%_') . '%';
+            $collate = in_array($query->getConnection()->getDriverName(), ['mysql', 'mariadb'], true) ? ' collate utf8mb4_bin' : '';
+            $query->where(function ($where) use ($like, $collate): void {
+                $where->whereRaw('lower(reference) like lower(?)' . $collate, [$like]);
+            });
+        }
 
-        return OrderResource::collection($query->paginate(25));
+        $page = $query->paginate(25);
+        if ($searching) {
+            $page->appends('q', $search);
+        }
+
+        return OrderResource::collection($page);
     }
 
     public function store(OrderRequest $request): JsonResponse
@@ -6066,6 +6101,23 @@ export const relatedSchema = z.object({
 /** API endpoint for this resource. */
 export const endpoint = '/api/articles' as const;
 
+/**
+ * Whether index answers a page at a time (`{ data, links, meta }`) or, when
+ * false, the whole collection at once (`{ data }`).
+ */
+export const paginated = true as const;
+
+/** The text columns index searches with `?q=`: any of them contains the term, ignoring case. */
+export const searchColumns = ['title', 'body'] as const;
+
+/** The query index reads. */
+export type ListParams = {
+  /** Search term; blank searches nothing. */
+  q?: string;
+  /** Page number, from 1. */
+  page?: number;
+};
+
 /** TanStack Query key prefix. */
 export const queryKey = ['articles'] as const;
 
@@ -6077,23 +6129,41 @@ export const labelKey = 'articles' as const;
 // DO NOT EDIT. Regenerate with `udo gen Article`.
 
 import { defineResource } from '@/lib/urpc/client';
-import {
-  endpoint,
-  queryKey,
-  createSchema,
-  updateSchema,
-  type Shape,
-  type Create,
-  type Update,
-} from './Article';
+import { endpoint, queryKey, createSchema, updateSchema, type Shape, type Create, type Update, type ListParams } from './Article';
 
-/** Typed CRUD client for the Article resource. */
-export const article = defineResource<Shape, Create, Update>({
+const client = defineResource<Shape, Create, Update>({
   endpoint,
   queryKey,
   createSchema,
   updateSchema,
 });
+
+/**
+ * Typed CRUD client for the Article resource.
+ *
+ * The list calls take `{ q }` to search the columns the UDO names.
+ */
+export const article: {
+  readonly endpoint: string;
+  readonly queryKey: readonly string[];
+  list(params?: ListParams): Promise<Shape[]>;
+  listPage(params?: ListParams): ReturnType<typeof client.listPage>;
+  listAll(params?: ListParams): Promise<Shape[]>;
+  get(key: number | string): Promise<Shape>;
+  create(input: Create): Promise<Shape>;
+  update(key: number | string, input: Update): Promise<Shape>;
+  remove(key: number | string): Promise<void>;
+} = {
+  endpoint: client.endpoint,
+  queryKey: client.queryKey,
+  list: client.list,
+  listPage: client.listPage,
+  listAll: client.listAll,
+  get: client.get,
+  create: client.create,
+  update: client.update,
+  remove: client.remove,
+};
 
 ===== resources/js/udo/Comment.ts =====
 // AUTO-GENERATED from the Comment UDO by udo-gen.
@@ -6206,6 +6276,12 @@ export const relatedSchema = z.object({
 
 /** API endpoint for this resource. */
 export const endpoint = '/api/comments' as const;
+
+/**
+ * Whether index answers a page at a time (`{ data, links, meta }`) or, when
+ * false, the whole collection at once (`{ data }`).
+ */
+export const paginated = true as const;
 
 /** TanStack Query key prefix. */
 export const queryKey = ['comments'] as const;
@@ -6343,6 +6419,12 @@ export const relatedSchema = z.object({
 
 /** API endpoint for this resource. */
 export const endpoint = '/api/companies' as const;
+
+/**
+ * Whether index answers a page at a time (`{ data, links, meta }`) or, when
+ * false, the whole collection at once (`{ data }`).
+ */
+export const paginated = true as const;
 
 /** TanStack Query key prefix. */
 export const queryKey = ['companies'] as const;
@@ -6503,6 +6585,12 @@ export const relatedSchema = z.object({
 /** API endpoint for this resource. */
 export const endpoint = '/api/events' as const;
 
+/**
+ * Whether index answers a page at a time (`{ data, links, meta }`) or, when
+ * false, the whole collection at once (`{ data }`).
+ */
+export const paginated = true as const;
+
 /** TanStack Query key prefix. */
 export const queryKey = ['events'] as const;
 
@@ -6631,6 +6719,12 @@ export const relatedSchema = z.object({
 /** API endpoint for this resource. */
 export const endpoint = '/api/images' as const;
 
+/**
+ * Whether index answers a page at a time (`{ data, links, meta }`) or, when
+ * false, the whole collection at once (`{ data }`).
+ */
+export const paginated = true as const;
+
 /** TanStack Query key prefix. */
 export const queryKey = ['images'] as const;
 
@@ -6737,6 +6831,12 @@ export const relatedSchema = z.object({
 
 /** API endpoint for this resource. */
 export const endpoint = '/api/ledgers' as const;
+
+/**
+ * Whether index answers a page at a time (`{ data, links, meta }`) or, when
+ * false, the whole collection at once (`{ data }`).
+ */
+export const paginated = true as const;
 
 /** TanStack Query key prefix. */
 export const queryKey = ['ledgers'] as const;
@@ -6904,6 +7004,23 @@ export const relatedSchema = z.object({
 /** API endpoint for this resource. */
 export const endpoint = '/api/orders' as const;
 
+/**
+ * Whether index answers a page at a time (`{ data, links, meta }`) or, when
+ * false, the whole collection at once (`{ data }`).
+ */
+export const paginated = true as const;
+
+/** The text columns index searches with `?q=`: any of them contains the term, ignoring case. */
+export const searchColumns = ['reference'] as const;
+
+/** The query index reads. */
+export type ListParams = {
+  /** Search term; blank searches nothing. */
+  q?: string;
+  /** Page number, from 1. */
+  page?: number;
+};
+
 /** TanStack Query key prefix. */
 export const queryKey = ['orders'] as const;
 
@@ -6915,23 +7032,41 @@ export const labelKey = 'orders' as const;
 // DO NOT EDIT. Regenerate with `udo gen Order`.
 
 import { defineResource } from '@/lib/urpc/client';
-import {
-  endpoint,
-  queryKey,
-  createSchema,
-  updateSchema,
-  type Shape,
-  type Create,
-  type Update,
-} from './Order';
+import { endpoint, queryKey, createSchema, updateSchema, type Shape, type Create, type Update, type ListParams } from './Order';
 
-/** Typed CRUD client for the Order resource. */
-export const order = defineResource<Shape, Create, Update>({
+const client = defineResource<Shape, Create, Update>({
   endpoint,
   queryKey,
   createSchema,
   updateSchema,
 });
+
+/**
+ * Typed CRUD client for the Order resource.
+ *
+ * The list calls take `{ q }` to search the columns the UDO names.
+ */
+export const order: {
+  readonly endpoint: string;
+  readonly queryKey: readonly string[];
+  list(params?: ListParams): Promise<Shape[]>;
+  listPage(params?: ListParams): ReturnType<typeof client.listPage>;
+  listAll(params?: ListParams): Promise<Shape[]>;
+  get(key: number | string): Promise<Shape>;
+  create(input: Create): Promise<Shape>;
+  update(key: number | string, input: Update): Promise<Shape>;
+  remove(key: number | string): Promise<void>;
+} = {
+  endpoint: client.endpoint,
+  queryKey: client.queryKey,
+  list: client.list,
+  listPage: client.listPage,
+  listAll: client.listAll,
+  get: client.get,
+  create: client.create,
+  update: client.update,
+  remove: client.remove,
+};
 
 ===== resources/js/udo/Person.ts =====
 // AUTO-GENERATED from the Person UDO by udo-gen.
@@ -7032,6 +7167,12 @@ export const relatedSchema = z.object({
 
 /** API endpoint for this resource. */
 export const endpoint = '/api/people' as const;
+
+/**
+ * Whether index answers a page at a time (`{ data, links, meta }`) or, when
+ * false, the whole collection at once (`{ data }`).
+ */
+export const paginated = true as const;
 
 /** TanStack Query key prefix. */
 export const queryKey = ['people'] as const;
@@ -7186,6 +7327,12 @@ export const relatedSchema = z.object({
 /** API endpoint for this resource. */
 export const endpoint = '/api/products' as const;
 
+/**
+ * Whether index answers a page at a time (`{ data, links, meta }`) or, when
+ * false, the whole collection at once (`{ data }`).
+ */
+export const paginated = true as const;
+
 /** TanStack Query key prefix. */
 export const queryKey = ['products'] as const;
 
@@ -7320,6 +7467,12 @@ export const relatedSchema = z.object({
 
 /** API endpoint for this resource. */
 export const endpoint = '/api/profiles' as const;
+
+/**
+ * Whether index answers a page at a time (`{ data, links, meta }`) or, when
+ * false, the whole collection at once (`{ data }`).
+ */
+export const paginated = true as const;
 
 /** TanStack Query key prefix. */
 export const queryKey = ['profiles'] as const;
@@ -7514,6 +7667,12 @@ export const relatedSchema = z.object({
 /** API endpoint for this resource. */
 export const endpoint = '/api/projects' as const;
 
+/**
+ * Whether index answers a page at a time (`{ data, links, meta }`) or, when
+ * false, the whole collection at once (`{ data }`).
+ */
+export const paginated = true as const;
+
 /** TanStack Query key prefix. */
 export const queryKey = ['projects'] as const;
 
@@ -7626,6 +7785,12 @@ export const relatedSchema = z.object({
 
 /** API endpoint for this resource. */
 export const endpoint = '/api/tags' as const;
+
+/**
+ * Whether index answers a page at a time (`{ data, links, meta }`) or, when
+ * false, the whole collection at once (`{ data }`).
+ */
+export const paginated = true as const;
 
 /** TanStack Query key prefix. */
 export const queryKey = ['tags'] as const;
@@ -7752,6 +7917,12 @@ export const relatedSchema = z.object({
 
 /** API endpoint for this resource. */
 export const endpoint = '/api/verification-codes' as const;
+
+/**
+ * Whether index answers a page at a time (`{ data, links, meta }`) or, when
+ * false, the whole collection at once (`{ data }`).
+ */
+export const paginated = true as const;
 
 /** TanStack Query key prefix. */
 export const queryKey = ['verification-codes'] as const;

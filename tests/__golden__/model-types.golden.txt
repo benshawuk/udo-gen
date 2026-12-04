@@ -222,6 +222,12 @@ export const relatedSchema = z.object({
 export const endpoint = '/api/companies' as const;
 
 /**
+ * Whether index answers a page at a time (`{ data, links, meta }`) or, when
+ * false, the whole collection at once (`{ data }`).
+ */
+export const paginated = true as const;
+
+/**
  * The field a member URL carries instead of the numeric id:
  * `${endpoint}/${row.code}`. An id there answers 404.
  */
@@ -364,6 +370,12 @@ export const relatedSchema = z.object({
 
 /** API endpoint for this resource. */
 export const endpoint = '/api/notes' as const;
+
+/**
+ * Whether index answers a page at a time (`{ data, links, meta }`) or, when
+ * false, the whole collection at once (`{ data }`).
+ */
+export const paginated = true as const;
 
 /** TanStack Query key prefix. */
 export const queryKey = ['notes'] as const;
@@ -556,6 +568,12 @@ export const relatedSchema = z.object({
 export const endpoint = '/api/projects' as const;
 
 /**
+ * Whether index answers a page at a time (`{ data, links, meta }`) or, when
+ * false, the whole collection at once (`{ data }`).
+ */
+export const paginated = true as const;
+
+/**
  * The field a member URL carries instead of the numeric id:
  * `${endpoint}/${row.reference}`. An id there answers 404.
  */
@@ -694,6 +712,12 @@ export const relatedSchema = z.object({
 
 /** API endpoint for this resource. */
 export const endpoint = '/api/tags' as const;
+
+/**
+ * Whether index answers a page at a time (`{ data, links, meta }`) or, when
+ * false, the whole collection at once (`{ data }`).
+ */
+export const paginated = true as const;
 
 /** TanStack Query key prefix. */
 export const queryKey = ['tags'] as const;

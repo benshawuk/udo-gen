@@ -39,7 +39,27 @@ export const relatedSchema = z.object({
 
 /** API endpoint for this resource. */
 export const endpoint = '<%= it.endpoint %>' as const;
-<% if (it.routeKey) { %>
+
+/**
+ * Whether index answers a page at a time (`{ data, links, meta }`) or, when
+ * false, the whole collection at once (`{ data }`).
+ */
+export const paginated = <%= it.paginated !== false %> as const;
+<% if (it.paginated === false) { %>
+/** Checks the unpaginated index body, `{ data: Shape[] }`, at run time. */
+export const collectionSchema = z.object({ data: z.array(readSchema) });
+<% } %><% if ((it.search || []).length > 0) { %>
+/** The text columns index searches with `?q=`: any of them contains the term, ignoring case. */
+export const searchColumns = [<%= it.search.map(function (c) { return "'" + c + "'"; }).join(', ') %>] as const;
+
+/** The query index reads. */
+export type ListParams = {
+  /** Search term; blank searches nothing. */
+  q?: string;
+<% if (it.paginated !== false) { %>  /** Page number, from 1. */
+  page?: number;
+<% } %>};
+<% } %><% if (it.routeKey) { %>
 /**
  * The field a member URL carries instead of the numeric id:
  * `${endpoint}/${row.<%= it.routeKey %>}`. An id there answers 404.

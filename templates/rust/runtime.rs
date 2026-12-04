@@ -462,10 +462,76 @@ fn php_int(text: &str) -> Option<i64> {
     text.parse().ok()
 }
 
+/// `?q=` as Laravel leaves it after `TrimStrings` and `ConvertEmptyStringsToNull`: the last `q`
+/// of the query, trimmed; `None` when there is none or it is blank, which searches nothing
+/// (docs/WIRE.md section 10.1).
+pub fn search_term(request: &Request) -> Option<String> {
+    let query = request.uri().query().unwrap_or("");
+    query
+        .split('&')
+        .filter_map(|pair| pair.split_once('=').or(Some((pair, ""))))
+        .filter(|(key, _)| decode_component(key) == "q")
+        .map(|(_, value)| decode_component(value))
+        .next_back()
+        .map(|term| term.trim().to_owned())
+        .filter(|term| !term.is_empty())
+}
+
+/// The condition a search column (`lower(column)`, as raw SQL) matches `term` by: the term found
+/// anywhere, its `\`, `%` and `_` matching only themselves, both sides lower-cased by the
+/// database and compared byte for byte on MySQL and MariaDB, whose default collations would also
+/// ignore accents, which PostgreSQL does not.
+pub fn search_match(column: laravel::db::Raw, term: &str) -> laravel::db::Condition {
+    let mut pattern = String::with_capacity(term.len() + 2);
+    pattern.push('%');
+    for character in term.chars() {
+        if matches!(character, '\\' | '%' | '_') {
+            pattern.push('\\');
+        }
+        pattern.push(character);
+    }
+    pattern.push('%');
+    laravel::db::expr(column).like_case_sensitive(laravel::db::raw!("lower({pattern})"))
+}
+
+/// PHP's `rawurlencode` (RFC 3986), which Laravel's page links encode their query with: every
+/// byte but `A-Z a-z 0-9 - _ . ~` as `%XX`.
+fn raw_url_encode(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// An unpaginated resource collection: `{"data": [...]}`, no links or meta (docs/WIRE.md
+/// section 7.4).
+pub fn collection(data: Vec<Value>) -> Json<Value> {
+    Json(json!({ "data": data }))
+}
+
 /// Laravel's paginated resource collection: `data`, `links` and `meta`, with absolute URLs.
 pub fn page_envelope(request: &Request, data: Vec<Value>, total: u64, per_page: u64, page: u64) -> Json<Value> {
+    page_envelope_search(request, data, total, per_page, page, None)
+}
+
+/// [`page_envelope`] for a searched index: a term is carried into every page link before the
+/// page, as Laravel's `$paginator->appends('q', $term)` does.
+pub fn page_envelope_search(
+    request: &Request,
+    data: Vec<Value>,
+    total: u64,
+    per_page: u64,
+    page: u64,
+    term: Option<&str>,
+) -> Json<Value> {
     let path = request.url().trim_end_matches('/').to_owned();
-    let url = |page: u64| format!("{path}?page={page}");
+    let query = term.map_or_else(String::new, |term| format!("q={}&", raw_url_encode(term)));
+    let url = |page: u64| format!("{path}?{query}page={page}");
     let last = total.div_ceil(per_page).max(1);
     let count = data.len() as u64;
     let (from, to) = if count == 0 {

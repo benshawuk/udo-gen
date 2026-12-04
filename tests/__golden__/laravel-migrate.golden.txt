@@ -83,7 +83,7 @@ return new class extends Migration
     ],
     "defaultSort": "-created_at",
     "search": [
-      "reference"
+      "reference_renamed"
     ],
     "pageSize": 25
   },

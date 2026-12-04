@@ -93,7 +93,7 @@ export function validateDocument(absolute: string, document: unknown): ParseResu
           .filter((error) => error.keyword !== 'oneOf' || !all.some(
             (detail) => detail !== error && detail.instancePath.startsWith(error.instancePath),
           ))
-          .filter((error) => paging.length === 0 || !(error.keyword === 'oneOf' && error.instancePath === '/controller'))
+          .filter((error) => paging.length === 0 || error.instancePath !== '/controller')
           .map(formatAjvError),
         ...typeOnly,
         ...paging,
@@ -151,7 +151,7 @@ export function searchProblems(doc: UdoDocument): string[] {
       problems.push(`/controller/search/${i}: '${column}' is not a declared field`);
     } else if (!SEARCH_TYPES.has(field.type)) {
       problems.push(
-        `/controller/search/${i}: '${column}' is a ${field.type}; search reads text columns only (string, text, mediumText, longText)`,
+        `/controller/search/${i}: '${column}' is of type ${field.type}; search reads text columns only (string, text, mediumText, longText)`,
       );
     }
   });

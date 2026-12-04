@@ -5,7 +5,7 @@
 // for tests/backends/php/live.test.ts. UDO_LARAVEL_VENDOR names a Laravel
 // app's vendor directory, used read-only. Usage:
 //   php verify.php <app dir> <driver> <database> setup|issue|hold|check|resource|stale|retry|days
-//   php verify.php <app dir> <driver> <database> contract|encoders|unfinished
+//   php verify.php <app dir> <driver> <database> contract|encoders|unfinished|reads
 declare(strict_types=1);
 
 [$self, $appDir, $driver, $database, $mode] = $argv + [null, null, null, null, null];
@@ -82,6 +82,47 @@ if ($mode === 'setup') {
         ['organisation_id' => 4, 'reference' => 'abc-2026-0050', 'title' => 'c', 'deleted_at' => null],
     ]);
     echo "setup done\n";
+    exit(0);
+}
+
+if ($mode === 'reads') {
+    // The search and unpaginated exchanges (docs/WIRE.md sections 7.4 and
+    // 10.1) through the generated SupplierControllerBase and
+    // BerthControllerBase: their migrations, the scenario's rows, then each
+    // request as Laravel's TrimStrings and ConvertEmptyStringsToNull leave it,
+    // answered by index() itself. Prints one JSON line per exchange.
+    $schema = $db->getSchemaBuilder();
+    foreach (['suppliers', 'berths', 'organisations'] as $t) $schema->dropIfExists($t);
+    $schema->create('organisations', function ($t) { $t->id(); $t->string('code')->nullable(); });
+    foreach (glob($appDir . '/database/migrations/*_create_{suppliers,berths}_table.php', GLOB_BRACE) as $file) (require $file)->up();
+    $wire = getenv('UDO_WIRE_DIR');
+    $scenario = json_decode(file_get_contents("$wire/scenario.json"), true);
+    $db->table('organisations')->insert($scenario['organisations']);
+    $db->table('suppliers')->insert($scenario['suppliers']);
+    $db->table('berths')->insert($scenario['berths']);
+    // The framework's English pagination lines (lang/en/pagination.php).
+    $container->make('translator')->addLines(['pagination.previous' => '&laquo; Previous', 'pagination.next' => 'Next &raquo;'], 'en');
+    // The project's tenancy (a global scope its tenant trait would add), for tenant 3.
+    App\Models\Supplier::addGlobalScope('tenant', fn ($q) => $q->where('organisation_id', $scenario['tenantId']));
+    if (! class_exists(App\Http\Controllers\Controller::class)) {
+        eval('namespace App\\Http\\Controllers; abstract class Controller {}');
+    }
+    $controllers = [
+        'suppliers' => new class extends App\Http\Controllers\Generated\SupplierControllerBase {},
+        'berths' => new class extends App\Http\Controllers\Generated\BerthControllerBase {},
+    ];
+    foreach (json_decode(file_get_contents("$wire/exchanges.json"), true) as $x) {
+        if (! preg_match('#^/api/(suppliers|berths)\?#', $x['request']['path'], $m)) continue;
+        $request = Illuminate\Http\Request::create($scenario['baseUrl'] . $x['request']['path'], 'GET');
+        foreach ([new Illuminate\Foundation\Http\Middleware\TrimStrings(), new Illuminate\Foundation\Http\Middleware\ConvertEmptyStringsToNull()] as $middleware) {
+            $request = $middleware->handle($request, fn ($r) => $r);
+        }
+        $container->instance('request', $request);
+        Illuminate\Pagination\PaginationState::resolveUsing($container);
+        $response = $controllers[$m[1]]->index()->toResponse($request);
+        echo json_encode(['name' => $x['name'], 'status' => $response->getStatusCode(), 'body' => json_decode($response->getContent())],
+            JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n";
+    }
     exit(0);
 }
 

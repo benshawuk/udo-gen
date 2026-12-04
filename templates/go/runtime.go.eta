@@ -585,8 +585,19 @@ func Offset(page, perPage int) (int, bool) {
 // Paginate builds the body of JsonResource::collection($paginator) for a
 // length-aware paginator (WIRE section 7): data, links, then meta.
 func Paginate(r *web.Request, items [][]byte, total int64, page, perPage int) []byte {
+	return PaginateSearch(r, items, total, page, perPage, "")
+}
+
+// PaginateSearch is Paginate for a searched index: a non-empty term is
+// carried into every page link before the page, as Laravel's
+// $paginator->appends('q', $term) does (WIRE section 10.1).
+func PaginateSearch(r *web.Request, items [][]byte, total int64, page, perPage int, term string) []byte {
 	path := r.Root() + r.URL.Path
-	url := func(n int) []byte { return String(path + "?page=" + strconv.Itoa(n)) }
+	query := "?"
+	if term != "" {
+		query = "?q=" + rawURLEncode(term) + "&"
+	}
+	url := func(n int) []byte { return String(path + query + "page=" + strconv.Itoa(n)) }
 	last := int((total + int64(perPage) - 1) / int64(perPage))
 	if last < 1 {
 		last = 1
@@ -630,6 +641,55 @@ func Paginate(r *web.Request, items [][]byte, total int64, page, perPage int) []
 			Raw("total", Int(total)).
 			Bytes()).
 		Bytes()
+}
+
+// rawURLEncode is PHP's rawurlencode (RFC 3986), which Laravel's page links
+// encode their query with: every byte but A-Z a-z 0-9 - _ . ~ as %XX.
+func rawURLEncode(text string) string {
+	var out strings.Builder
+	for i := 0; i < len(text); i++ {
+		c := text[i]
+		if 'A' <= c && c <= 'Z' || 'a' <= c && c <= 'z' || '0' <= c && c <= '9' || c == '-' || c == '_' || c == '.' || c == '~' {
+			out.WriteByte(c)
+		} else {
+			fmt.Fprintf(&out, "%%%02X", c)
+		}
+	}
+
+	return out.String()
+}
+
+// SearchTerm reads ?q= as Laravel leaves it after TrimStrings and
+// ConvertEmptyStringsToNull: the last q of the query, trimmed. It reports
+// false when there is none or it is blank, which searches nothing
+// (WIRE section 10.1).
+func SearchTerm(r *web.Request) (string, bool) {
+	values := r.URL.Query()["q"]
+	if len(values) == 0 {
+		return "", false
+	}
+	term := strings.TrimSpace(values[len(values)-1])
+
+	return term, term != ""
+}
+
+// SearchPattern is the LIKE pattern that finds term anywhere in a column, its
+// \, % and _ escaped so they match only themselves.
+func SearchPattern(term string) string {
+	return "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(term) + "%"
+}
+
+// SearchMatch is the condition a search column matches SearchPattern by: both
+// sides lower-cased by the database, and compared byte for byte on MySQL and
+// MariaDB, whose default collations would also ignore accents, which
+// PostgreSQL does not.
+func SearchMatch(d db.Dialect, column string) string {
+	match := "lower(" + d.Quote(column) + ") like lower(?)"
+	if d == db.MySQL || d == db.MariaDB {
+		match += " collate utf8mb4_bin"
+	}
+
+	return match
 }
 
 // window is Laravel's UrlWindow with three links on each side, 0 marking a

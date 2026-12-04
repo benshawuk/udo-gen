@@ -36,6 +36,7 @@ func Everything(r *gudo.Resource) {
 		SkipBackendRules("min").SkipFrontendRules("max")
 	t.String("code", 8).Format("reference").Unique().Index().Default("none").RenamedFrom("old_code")
 	t.String("slug_thing").Format("slug").Nullable().NotInResource()
+	t.String("alt_slug").Nullable()
 	t.String("secret").Hidden().Cast("encrypted")
 	t.Enum("status", "draft", "live")
 	t.Integer("level").Values(1, 2, 3).Default(nil)
@@ -45,6 +46,7 @@ func Everything(r *gudo.Resource) {
 	t.ForeignID("owner_id").References("users.id").CascadeOnDelete().DisplayField("name").BelongsTo("holder")
 
 	t.Unique("title", "code").Name("everything_title_code")
+	t.Exclusive("slug_thing", "alt_slug").Required()
 	t.Index("status", "level")
 
 	rel := r.Relations()

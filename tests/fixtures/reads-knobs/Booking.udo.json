@@ -1,0 +1,16 @@
+{
+  // The read and factory knobs in one resource, authored in all four formats:
+  // an unpaginated, searchable index, and a start that is an instant or a
+  // day, never both (docs/specs/03 and 07).
+  "udoVersion": 1,
+  "resource": "Booking",
+  "timestamps": false,
+  "controller": { "mode": "auto", "search": ["title"], "defaultSort": "title", "paginate": false },
+  "fields": {
+    "title": { "type": "string", "required": true, "max": 120 },
+    "starts_at": { "type": "dateTime", "nullable": true },
+    "starts_on": { "type": "date", "nullable": true },
+    "reminder_at": { "type": "time", "nullable": true }
+  },
+  "exclusive": [{ "columns": ["starts_at", "starts_on"], "required": true }]
+}

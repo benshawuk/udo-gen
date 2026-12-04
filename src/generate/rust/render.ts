@@ -781,13 +781,23 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
     'pub async fn index(request: Request) -> laravel::Result<Json<Value>> {',
     ...tenantLine,
     ...userLine(true),
-    '    let page = wire::page_number(&request);',
+    ...(r.paginate ? ['    let page = wire::page_number(&request);'] : []),
+    ...(r.search.length > 0 ? ['    let term = wire::search_term(&request);'] : []),
     `    let mut query = visible(${visibleArgs});`,
     ...(r.ownedBy ? assignCall('    ', 'query', 'query', `filter(${col(r.ownedBy)}.eq(user))`) : []),
-    '    let total = query.count().await?;',
+    ...(r.search.length > 0
+      ? [
+          '    if let Some(term) = &term {',
+          '        query = query.filter(laravel::db::any([',
+          ...r.search.map((column) => `            wire::search_match(laravel::db::raw!("lower(${column})"), term),`),
+          '        ]));',
+          '    }',
+        ]
+      : []),
+    ...(r.paginate ? ['    let total = query.count().await?;'] : []),
     ...(r.sort ? assignCall('    ', 'query', 'query', `order_by(${R}::${r.sort.column}${r.sort.descending ? '.desc()' : ''})`) : []),
     ...eagerLines,
-    '    query = query.limit(PER_PAGE).offset(wire::page_offset(page, PER_PAGE));',
+    ...(r.paginate ? ['    query = query.limit(PER_PAGE).offset(wire::page_offset(page, PER_PAGE));'] : []),
     '    let rows = query.get().await?;',
     ...(byHand.length > 0
       ? [
@@ -807,7 +817,11 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
             '    }',
           ]
         : ['    let data = rows.iter().map(|row| Value::Object(resource(row))).collect();']),
-    '    Ok(wire::page_envelope(&request, data, total, PER_PAGE, page))',
+    !r.paginate
+      ? '    Ok(wire::collection(data))'
+      : r.search.length > 0
+        ? '    Ok(wire::page_envelope_search(&request, data, total, PER_PAGE, page, term.as_deref()))'
+        : '    Ok(wire::page_envelope(&request, data, total, PER_PAGE, page))',
     '}',
   ];
   const show = [
@@ -915,6 +929,7 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
     writes: r.writes,
     uses: useBlock(imports).join('\n'),
     pageSize: r.pageSize,
+    paginate: r.paginate,
     param: r.param,
     visible: visible.join('\n'),
     actions: actions.join('\n\n'),

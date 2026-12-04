@@ -8,8 +8,8 @@
 
 <%= it.uses %>
 
-const PER_PAGE: u64 = <%= it.pageSize %>;
-const PARAMETER: &str = "<%= it.param %>";
+<% if (it.paginate) { %>const PER_PAGE: u64 = <%= it.pageSize %>;
+<% } %>const PARAMETER: &str = "<%= it.param %>";
 
 <%= it.visible %>
 

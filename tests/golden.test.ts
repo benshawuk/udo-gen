@@ -148,8 +148,13 @@ describe('golden: udo migrate (laravel)', () => {
     const [lastName] = Object.entries(fields).slice(-1)[0]!;
     delete fields[firstName];
     delete fields[lastName];
+    const controller = parsed.document.controller;
     const next: UdoDocument = {
       ...parsed.document,
+      // A search column follows its rename, or the UDO names a field it no longer has.
+      ...(typeof controller === 'object'
+        ? { controller: { ...controller, search: controller.search?.map((c) => (c === firstName ? `${firstName}_renamed` : c)) } }
+        : {}),
       fields: {
         [`${firstName}_renamed`]: { ...firstField, renamedFrom: firstName },
         ...fields,

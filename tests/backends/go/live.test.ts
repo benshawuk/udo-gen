@@ -110,7 +110,8 @@ function buildApp(): void {
   );
 
   const routeKeyed = ['Matter', 'Invoice'].map((n) => join(wireDir, 'route-key', `${n}.udo.json`));
-  for (const udoFile of [join(wireDir, 'Project.udo.json'), ...routeKeyed, ...corpus()]) {
+  const reads = ['Supplier', 'Berth'].map((n) => join(wireDir, 'reads', `${n}.udo.json`));
+  for (const udoFile of [join(wireDir, 'Project.udo.json'), ...routeKeyed, ...reads, ...corpus()]) {
     udo('gen', udoFile, '--backend', 'laravel-go', '-o', app, '--no-react-page');
   }
   // The review-fix fixtures, Squad before the Member and Badge it relates to,

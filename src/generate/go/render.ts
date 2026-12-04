@@ -872,9 +872,11 @@ export function renderHandlers(r: GoResource): string {
   L.push('}');
   L.push('');
 
-  L.push(`// udoPerPage is the index page size (the UDO's pageSize).`);
-  L.push(`const udoPerPage = ${r.pageSize}`);
-  L.push('');
+  if (r.paginate) {
+    L.push(`// udoPerPage is the index page size (the UDO's pageSize).`);
+    L.push(`const udoPerPage = ${r.pageSize}`);
+    L.push('');
+  }
   L.push('// udoQuery is every row this API can see: not soft-deleted, in the current');
   L.push("// tenant, owned by the signed-in user, as the UDO declares. A row outside it");
   L.push('// answers 404 like a missing one (docs/WIRE.md section 9).');
@@ -959,41 +961,92 @@ export function renderHandlers(r: GoResource): string {
     ? `.${r.defaultSort.desc ? 'OrderByDesc' : 'OrderBy'}(${goString(r.defaultSort.column)})`
     : '';
   const withQuery = (q: string) => (eager.length > 0 ? `udoWith(r, ${q})` : q);
-  L.push(`// udoIndex lists ${r.table} a page at a time, as Laravel's paginated resource`);
-  L.push('// collection does (docs/WIRE.md section 7).');
-  L.push('func udoIndex(r *web.Request) *web.Response {');
-  L.push('\tpage := udogen.Page(r)');
-  L.push('\tquery, fail := udoQuery(r)');
-  L.push('\tif fail != nil {');
-  L.push('\t\treturn fail');
-  L.push('\t}');
-  L.push('\ttotal, err := query.Count(r)');
-  L.push('\tif err != nil {');
-  L.push('\t\treturn udogen.Fail(err)');
-  L.push('\t}');
-  L.push('\titems := [][]byte{}');
-  L.push('\tif offset, ok := udogen.Offset(page, udoPerPage); ok {');
-  L.push('\t\tquery, _ = udoQuery(r)');
-  L.push(`\t\trows, err := ${withQuery('query')}${order}.Limit(udoPerPage).Offset(offset).Get(r)`);
-  L.push('\t\tif err != nil {');
-  L.push('\t\t\treturn udogen.Fail(err)');
-  L.push('\t\t}');
-  L.push('\t\tfor i := range rows {');
-  if (hooks) {
-    L.push(`\t\t\titem, err := ${fn}(r, &rows[i], true)`);
-    L.push('\t\t\tif err != nil {');
-    L.push('\t\t\t\treturn udogen.Fail(err)');
-    L.push('\t\t\t}');
-    L.push('\t\t\titems = append(items, item)');
-  } else {
-    L.push(`\t\t\titems = append(items, ${fn}(&rows[i], true))`);
+  const searched = r.search.length > 0;
+  if (searched) {
+    L.push(`// udoSearch narrows query to the rows whose ${r.search.join(', ')} contains the`);
+    L.push('// ?q= term, ignoring case (docs/WIRE.md section 10.1).');
+    L.push(`func udoSearch(r *web.Request, query *model.Builder[${M}], term string) *model.Builder[${M}] {`);
+    L.push('\td := db.From(r).Dialect()');
+    L.push('\tpattern := udogen.SearchPattern(term)');
+    L.push('');
+    L.push(`\treturn query.WhereGroup(func(q *model.Builder[${M}]) *model.Builder[${M}] {`);
+    L.push('\t\treturn q.');
+    r.search.forEach((column, i) => {
+      const end = i === r.search.length - 1 ? '' : '.';
+      L.push(`\t\t\t${i === 0 ? 'WhereRaw' : 'OrWhereRaw'}(udogen.SearchMatch(d, ${goString(column)}), pattern)${end}`);
+    });
+    L.push('\t})');
+    L.push('}');
+    L.push('');
   }
-  L.push('\t\t}');
-  L.push('\t}');
-  L.push('');
-  L.push('\treturn udogen.Respond(http.StatusOK, udogen.Paginate(r, items, int64(total), page, udoPerPage))');
-  L.push('}');
-  L.push('');
+  // The rows index reads: udoQuery, then the search when there is a term.
+  const scoped = searched
+    ? ['\tquery, fail := udoQuery(r)', '\tif fail != nil {', '\t\treturn fail', '\t}', '\tif searching {', '\t\tquery = udoSearch(r, query, term)', '\t}']
+    : ['\tquery, fail := udoQuery(r)', '\tif fail != nil {', '\t\treturn fail', '\t}'];
+  const encodeRows = (indent: string) =>
+    hooks
+      ? [
+          `${indent}item, err := ${fn}(r, &rows[i], true)`,
+          `${indent}if err != nil {`,
+          `${indent}\treturn udogen.Fail(err)`,
+          `${indent}}`,
+          `${indent}items = append(items, item)`,
+        ]
+      : [`${indent}items = append(items, ${fn}(&rows[i], true))`];
+  if (!r.paginate) {
+    L.push(`// udoIndex lists every ${r.table} row at once, as Laravel's resource collection`);
+    L.push('// of an unpaginated query does: {"data": [...]} (docs/WIRE.md section 7.4).');
+    L.push('func udoIndex(r *web.Request) *web.Response {');
+    if (searched) L.push('\tterm, searching := udogen.SearchTerm(r)');
+    L.push(...scoped);
+    L.push(`\trows, err := ${withQuery('query')}${order}.Get(r)`);
+    L.push('\tif err != nil {');
+    L.push('\t\treturn udogen.Fail(err)');
+    L.push('\t}');
+    L.push('\titems := make([][]byte, 0, len(rows))');
+    L.push('\tfor i := range rows {');
+    L.push(...encodeRows('\t\t'));
+    L.push('\t}');
+    L.push('');
+    L.push('\treturn udogen.Respond(http.StatusOK, udogen.NewObject().Raw("data", udogen.List(items)).Bytes())');
+    L.push('}');
+    L.push('');
+  } else {
+    L.push(`// udoIndex lists ${r.table} a page at a time, as Laravel's paginated resource`);
+    L.push('// collection does (docs/WIRE.md section 7).');
+    L.push('func udoIndex(r *web.Request) *web.Response {');
+    L.push('\tpage := udogen.Page(r)');
+    if (searched) L.push('\tterm, searching := udogen.SearchTerm(r)');
+    L.push(...scoped);
+    L.push('\ttotal, err := query.Count(r)');
+    L.push('\tif err != nil {');
+    L.push('\t\treturn udogen.Fail(err)');
+    L.push('\t}');
+    L.push('\titems := [][]byte{}');
+    L.push('\tif offset, ok := udogen.Offset(page, udoPerPage); ok {');
+    L.push('\t\tquery, _ = udoQuery(r)');
+    if (searched) {
+      L.push('\t\tif searching {');
+      L.push('\t\t\tquery = udoSearch(r, query, term)');
+      L.push('\t\t}');
+    }
+    L.push(`\t\trows, err := ${withQuery('query')}${order}.Limit(udoPerPage).Offset(offset).Get(r)`);
+    L.push('\t\tif err != nil {');
+    L.push('\t\t\treturn udogen.Fail(err)');
+    L.push('\t\t}');
+    L.push('\t\tfor i := range rows {');
+    L.push(...encodeRows('\t\t\t'));
+    L.push('\t\t}');
+    L.push('\t}');
+    L.push('');
+    L.push(
+      searched
+        ? '\treturn udogen.Respond(http.StatusOK, udogen.PaginateSearch(r, items, int64(total), page, udoPerPage, term))'
+        : '\treturn udogen.Respond(http.StatusOK, udogen.Paginate(r, items, int64(total), page, udoPerPage))',
+    );
+    L.push('}');
+    L.push('');
+  }
 
   L.push(`// udoShow answers one ${r.resource}, with its eager-loaded relations.`);
   L.push('func udoShow(r *web.Request) *web.Response {');
@@ -1119,7 +1172,7 @@ export function renderHandlers(r: GoResource): string {
       L.push('\tif err := model.Update(r, &row, db.Values{"deleted_at": udogen.Now(r)}); err != nil {');
     } else {
       L.push('\tif err := model.Delete(r, &row); err != nil {');
-      if (!r.issue) imports.delete('go.laravel.com/db');
+      if (!r.issue && r.search.length === 0) imports.delete('go.laravel.com/db');
     }
     L.push('\t\treturn udogen.Fail(err)');
     L.push('\t}');

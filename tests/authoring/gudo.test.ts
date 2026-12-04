@@ -259,7 +259,9 @@ describe('GUDO ↔ schema parity', () => {
       'relationship',
     );
     const ctrl = schema.properties.controller.oneOf.find((o: any) => o.type === 'object');
-    covers(docs.map((d) => d.controller), Object.keys(ctrl.properties), 'controller');
+    // paginate: false cannot sit beside a pageSize; tests/authoring/reads-knobs.test.ts
+    // covers Unpaginated() in every format.
+    covers(docs.map((d) => d.controller), Object.keys(ctrl.properties).filter((p) => p !== 'paginate'), 'controller');
     const tenant = schema.properties.tenant.oneOf.find((o: any) => o.type === 'object');
     covers(docs.map((d) => d.tenant), Object.keys(tenant.properties), 'tenant');
     covers(docs.map((d) => d.nav), Object.keys(schema.properties.nav.properties), 'nav');

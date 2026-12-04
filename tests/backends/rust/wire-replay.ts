@@ -29,6 +29,8 @@ export interface Scenario {
   organisations: { id: number; code: string }[];
   matters: Record<string, unknown>[];
   invoices: Record<string, unknown>[];
+  suppliers: Record<string, unknown>[];
+  berths: Record<string, unknown>[];
 }
 
 export const exchanges = (): Exchange[] =>
@@ -68,14 +70,14 @@ export function seedSql(driver: Driver): string {
   }));
   const organisations = s.organisations.map((o) => ({ ...o, name: `Organisation ${o.id}`, created_at: stamp, updated_at: stamp }));
   const clients = s.clients.map((c) => ({ ...c, name: `Client ${c.id}`, created_at: stamp, updated_at: stamp }));
-  const tables = ['projects', 'matters', 'invoices', 'clients', 'organisations', 'users'];
+  const tables = ['projects', 'matters', 'invoices', 'suppliers', 'berths', 'clients', 'organisations', 'users'];
   const reset =
     driver === 'postgres'
       ? [`TRUNCATE ${tables.join(', ')} RESTART IDENTITY CASCADE;`]
       : ['SET FOREIGN_KEY_CHECKS = 0;', ...tables.map((t) => `TRUNCATE TABLE ${t};`), 'SET FOREIGN_KEY_CHECKS = 1;'];
   const tail =
     driver === 'postgres'
-      ? ['users', 'organisations', 'clients', 'projects', 'matters', 'invoices'].map(
+      ? ['users', 'organisations', 'clients', 'projects', 'matters', 'invoices', 'suppliers', 'berths'].map(
           (t) => `SELECT setval(pg_get_serial_sequence('${t}', 'id'), (SELECT MAX(id) FROM ${t}));`,
         )
       : [];
@@ -87,6 +89,8 @@ export function seedSql(driver: Driver): string {
     insert('projects', s.rows, driver),
     insert('matters', s.matters, driver),
     insert('invoices', s.invoices, driver),
+    insert('suppliers', s.suppliers, driver),
+    insert('berths', s.berths, driver),
     ...tail,
   ].join('\n');
 }

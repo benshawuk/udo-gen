@@ -4,7 +4,8 @@ import { Eta } from 'eta';
 import type { ProjectConfig } from '../config.js';
 import type { UdoDocument, UdoField, PrimitiveType } from '../types.js';
 import { exclusivePeers, ownedByColumn, routeKeyColumn, serverManagedColumns, tenantColumn, tenantParentValidation } from '../utils/doc.js';
-import { defaultTable, deriveBelongsTo, singularize } from '../utils/naming.js';
+import { defaultTable, deriveBelongsTo } from '../utils/naming.js';
+import { routeWildcard } from '../utils/laravel-singular.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const templateDir = resolve(here, '..', '..', 'templates');
@@ -174,7 +175,7 @@ export interface FormRequestContext {
  * singular of the last URI segment, with hyphens turned into underscores.
  */
 function routeParameter(table: string): string {
-  return singularize(table);
+  return routeWildcard(table);
 }
 
 /**

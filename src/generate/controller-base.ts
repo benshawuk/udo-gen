@@ -2,7 +2,8 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Eta } from 'eta';
 import type { UdoDocument, WritesPolicy } from '../types.js';
-import { pascalToCamel, snakeToCamel } from '../utils/naming.js';
+import { defaultTable, snakeToCamel } from '../utils/naming.js';
+import { routeWildcard } from '../utils/laravel-singular.js';
 import { indexScopes, modelRelations, offersWrites, writesPolicy } from '../utils/doc.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -11,6 +12,11 @@ const eta = new Eta({ views: templateDir, autoEscape: false, autoTrim: false });
 
 export interface ControllerBaseContext {
   resource: string;
+  /**
+   * The bound model's parameter: the route wildcard Laravel's apiResource()
+   * names (`{medium}` for a media table), in camelCase, so implicit route
+   * model binding finds it.
+   */
   modelVar: string;
   eagerLoad: string[];
   defaultSortColumn: string | null;
@@ -83,7 +89,7 @@ export function buildControllerBaseContext(doc: UdoDocument): ControllerBaseCont
 
   return {
     resource: doc.resource,
-    modelVar: pascalToCamel(doc.resource),
+    modelVar: snakeToCamel(routeWildcard(doc.table ?? defaultTable(doc.resource))),
     eagerLoad: knobs.eagerLoad,
     defaultSortColumn,
     defaultSortDirection,
@@ -109,7 +115,7 @@ export async function renderControllerBase(doc: UdoDocument): Promise<string> {
 export async function renderControllerExtension(doc: UdoDocument): Promise<string> {
   const ctx = {
     resource: doc.resource,
-    modelVar: pascalToCamel(doc.resource),
+    modelVar: snakeToCamel(routeWildcard(doc.table ?? defaultTable(doc.resource))),
   };
   const rendered = await eta.renderAsync('controller-extension', ctx);
   if (typeof rendered !== 'string') {

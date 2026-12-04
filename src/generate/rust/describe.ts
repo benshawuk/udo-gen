@@ -14,10 +14,10 @@ import {
   defaultTable,
   deriveBelongsTo,
   pascalToSnake,
-  singularize,
   snakeToCamel,
   snakeToPascal,
 } from '../../utils/naming.js';
+import { routeWildcard } from '../../utils/laravel-singular.js';
 import { fieldIdent } from './syntax.js';
 import { pivotSpec, pivotTypeName } from '../../utils/pivot.js';
 
@@ -614,7 +614,7 @@ export function describe(doc: UdoDocument, config?: ProjectConfig): RustResource
     table,
     module: table,
     path: `/${table.replace(/_/g, '-')}`,
-    param: singularize(table),
+    param: routeWildcard(table),
     columns,
     relations,
     skippedRelations,

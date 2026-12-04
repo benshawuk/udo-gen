@@ -46,8 +46,10 @@ the generated code relies on:
 - Member: `/api/{table-kebab}/{id}`. `{id}` is the row's integer primary key
   in decimal, or, when the UDO declares a `routeKey`, that field's value
   (section 2.3). The route parameter is named after the singular of the last
-  segment with `-` turned into `_` (`order_item`); the name is not visible on
-  the wire.
+  segment with `-` turned into `_` (`order_item`), the singular being
+  Laravel's `Str::singular` (`media` gives `medium`, `data` stays `data`), so
+  the `laravel` controller's bound model parameter matches it; the name is
+  not visible on the wire.
 - No trailing slash. Laravel answers `/api/projects/` exactly as
   `/api/projects` (its router trims the slash); a backend should do the same.
 

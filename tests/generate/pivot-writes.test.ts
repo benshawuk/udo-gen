@@ -159,13 +159,14 @@ describe('relation writes: Laravel', () => {
 
   it('syncs the body\'s relations in the transaction that stores or updates the row', async () => {
     const php = await renderControllerBase(load('Board'), CONFIG);
-    expect(php).toContain('use Illuminate\\Support\\Facades\\DB;');
+    // Fully qualified, so a resource named after one of these classes still compiles.
+    expect(php).not.toContain('use Illuminate\\Support\\Facades\\DB;');
     expect(php).toContain(
       [
         '        $data = $request->validated();',
         '        $writes = $this->pullRelationWrites($data);',
         '',
-        '        $record = DB::transaction(function () use ($data, $writes): Board {',
+        '        $record = \\Illuminate\\Support\\Facades\\DB::transaction(function () use ($data, $writes): Board {',
         '            $record = Board::create($data);',
         '            $this->writeRelations($record, $writes);',
       ].join('\n'),
@@ -174,7 +175,7 @@ describe('relation writes: Laravel', () => {
     expect(php).toContain("            $writes['authors'] = array_fill_keys($data['author_ids'], []);");
     // Each attempt of the retried transaction updates a fresh copy: a retry of the model itself would save nothing.
     expect(php).toContain(
-      '        DB::transaction(function () use ($board, $data, $writes): void {\n' +
+      '        \\Illuminate\\Support\\Facades\\DB::transaction(function () use ($board, $data, $writes): void {\n' +
         '            // A fresh copy each attempt: after a deadlock rolls an attempt back, the model\n' +
         '            // itself would already hold the values sent, so its retry would save nothing.\n' +
         '            $fresh = clone $board;\n            $fresh->update($data);\n            $this->writeRelations($fresh, $writes);\n        }, 5);',
@@ -188,10 +189,10 @@ describe('relation writes: Laravel', () => {
         '            $this->udoSyncRelation($board->{$relation}(), $records);',
       ].join('\n'),
     );
-    expect(php).toContain('public function syncLabels(Request $request, Board $board): JsonResponse');
+    expect(php).toContain('public function syncLabels(\\Illuminate\\Http\\Request $request, Board $board): \\Illuminate\\Http\\JsonResponse');
     expect(php).toContain(
       [
-        '        DB::transaction(function () use ($board, $data): void {',
+        '        \\Illuminate\\Support\\Facades\\DB::transaction(function () use ($board, $data): void {',
         '            $this->udoLockForRelations($board);',
         "            $this->udoSyncRelation($board->labels(), $this->pivotRecords($data['items']));",
         '        }, 5);',
@@ -201,7 +202,7 @@ describe('relation writes: Laravel', () => {
     // A detach is locked and transacted as every relation write is (WIRE 5.4).
     expect(php).toContain(
       [
-        '        DB::transaction(function () use ($board, $data): void {',
+        '        \\Illuminate\\Support\\Facades\\DB::transaction(function () use ($board, $data): void {',
         '            $this->udoLockForRelations($board);',
         "            $board->labels()->detach($data['ids']);",
         '        }, 5);',
@@ -297,7 +298,7 @@ describe('relation writes: Laravel', () => {
     const doc = load('Label');
     const php = await renderControllerBase({ ...doc, controller: 'auto' }, CONFIG);
     expect(php).not.toContain('DB::');
-    expect(php).not.toContain('(Request $request,');
+    expect(php).not.toContain('\\Illuminate\\Http\\Request $request,');
   });
 
   it('writes a resource\'s relation routes under its apiResource line, and reads old one-line entries the same', () => {

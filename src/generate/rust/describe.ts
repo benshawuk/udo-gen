@@ -14,10 +14,10 @@ import {
   defaultTable,
   deriveBelongsTo,
   pascalToSnake,
-  singularize,
   snakeToCamel,
   snakeToPascal,
 } from '../../utils/naming.js';
+import { routeWildcard } from '../../utils/laravel-singular.js';
 import { attribute, fieldIdent } from './syntax.js';
 import { pivotSpec, pivotTypeName, type PivotSpec } from '../../utils/pivot.js';
 import { relatedTenantKey } from '../pivot-writes.js';
@@ -163,6 +163,10 @@ export interface RustResource {
   requestCustom: boolean;
   transformerCustom: boolean;
   pageSize: number;
+  /** False: index answers the whole collection (docs/WIRE.md section 7.4). */
+  paginate: boolean;
+  /** Text columns `?q=` searches (docs/WIRE.md section 10.1), in declared order. */
+  search: string[];
   sort: { column: string; descending: boolean } | null;
   eagerLoad: RustRelation[];
   /** The routeKey column member URLs carry instead of the id, or null. */
@@ -625,7 +629,7 @@ export function describe(doc: UdoDocument, config?: ProjectConfig): RustResource
     table,
     module: table,
     path: `/${table.replace(/_/g, '-')}`,
-    param: singularize(table),
+    param: routeWildcard(table),
     columns,
     relations,
     skippedRelations,
@@ -642,6 +646,8 @@ export function describe(doc: UdoDocument, config?: ProjectConfig): RustResource
     requestCustom: (doc.request ?? 'auto') === 'custom',
     transformerCustom: (doc.transformer ?? 'auto') === 'custom',
     pageSize: options.pageSize ?? 25,
+    paginate: options.paginate !== false,
+    search: options.search ?? [],
     sort,
     eagerLoad,
     routeKey: columns.find((c) => c.name === routeKeyColumn(doc)) ?? null,

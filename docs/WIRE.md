@@ -46,8 +46,10 @@ the generated code relies on:
 - Member: `/api/{table-kebab}/{id}`. `{id}` is the row's integer primary key
   in decimal, or, when the UDO declares a `routeKey`, that field's value
   (section 2.3). The route parameter is named after the singular of the last
-  segment with `-` turned into `_` (`order_item`); the name is not visible on
-  the wire.
+  segment with `-` turned into `_` (`order_item`), the singular being
+  Laravel's `Str::singular` (`media` gives `medium`, `data` stays `data`), so
+  the `laravel` controller's bound model parameter matches it; the name is
+  not visible on the wire.
 - No trailing slash. Laravel answers `/api/projects/` exactly as
   `/api/projects` (its router trims the slash); a backend should do the same.
 
@@ -120,10 +122,12 @@ Both apply recursively inside arrays and objects.
 
 ### 3.4 Query parameters
 
-The index reads exactly one query parameter, `page` (section 7.3). Every
-other parameter is ignored: there is no filtering, sorting, `per_page` or
-`include`. Laravel reads `page` with `$request->input('page')`, so a `page`
-key in a JSON body is honoured too; clients must not rely on that.
+The index reads at most two query parameters: `page` (section 7.3), on a
+paginated index, and `q` (section 10.1), on a resource that declares
+`search`. Every other parameter is ignored: there is no filtering, sorting,
+`per_page` or `include`. Laravel reads `page` with `$request->input('page')`,
+so a `page` key in a JSON body is honoured too; clients must not rely on
+that.
 
 ## 4. Status codes and error bodies
 
@@ -155,7 +159,8 @@ client accepts both).
 ### 5.1 Wrapping
 
 A single resource is wrapped: `{"data": {...}}`. That holds for show, store
-and update. A collection is the paginator envelope of section 7.
+and update. A collection is the paginator envelope of section 7, or
+`{"data": [...]}` alone for an unpaginated resource (section 7.4).
 
 ### 5.2 Keys and their order
 
@@ -537,6 +542,22 @@ of the contract because the version checked (13.35.0) sends it.
 last answers 200 with `data: []`, `from` and `to` `null`, and `current_page`
 as requested.
 
+### 7.4 Unpaginated collections
+
+A resource whose controller declares `paginate: false` answers index with the
+whole collection, wrapped and nothing else:
+
+```json
+{ "data": [ { "id": 2, ... }, { "id": 1, ... } ] }
+```
+
+- No `links`, no `meta`, whatever the row count; there is no ceiling.
+- `page` is ignored: `?page=2` answers the whole collection too.
+- The rows are those of section 10 (tenancy, soft deletes, ownership, the
+  search of section 10.1), in the `defaultSort` order, each with its
+  eager-loaded relations, exactly as a page's `data` would carry them.
+- An empty collection is `{"data": []}`.
+
 ## 8. Validation
 
 ### 8.1 Rules per field
@@ -558,6 +579,7 @@ a lead rule, then the derived rules in this order:
 | 7 | `validation.backend` extras | verbatim, in order |
 | 8 | tenant-scoped existence | section 9.1 |
 | 9 | `unique` ignoring the current row | `unique: true`, or a `unique:{own table}[,{own column}]` extra |
+| 10 | `prohibits:{others}`, then on create `required_without_all:{others}` | a column of an `exclusive` group; the second only in a `required` group (section 8.7) |
 
 A rule named in `validation.skip.backend` is removed, and a duplicate rule is
 kept once.
@@ -641,6 +663,11 @@ field name with `_` turned into spaces (`starts_on` reads `starts on`):
 | `in` | `The selected {attribute} is invalid.` |
 | `exists`, tenant-scoped existence | `The selected {attribute} is invalid.` |
 | `unique` | `The {attribute} has already been taken.` |
+| `prohibits` | `The {attribute} field prohibits {others} from being present.` |
+| `required_without_all` | `The {attribute} field is required when none of {others} are present.` |
+
+`{others}` is the group's other columns, each named as `{attribute}` is,
+joined with ` / ` (`starts on / ends on`), in declared order.
 
 `size`, `min` and `max` use the numeric wording when the field has a
 numeric type rule, else the string wording. Messages for
@@ -720,6 +747,69 @@ the client never sends it (a sent value is dropped, section 3.3):
 - People read a reference uppercased (`SCC-2026-0042`); the wire and the URL
   carry the lowercase form.
 
+### 8.7 Exclusive column groups
+
+A UDO's `exclusive` groups name nullable columns of which at most one holds a
+value, or exactly one when the group is `required`. Every column of a group
+is one the client writes: validation refuses the `ownedBy` column, an issued
+reference, a `binary` column and a `hashed` or encrypted one, and generation
+refuses the tenant key. Store and update check a group with Laravel's
+`prohibits` and `required_without_all` rules and their messages:
+
+- A column is filled when it holds a value that is not `null`, not a blank
+  string and not an empty array or object (`{}` and `[]` are empty).
+- On store, the group is the request body. Every filled column of a group
+  that has another filled column fails with `prohibits`, so a body that
+  fills two columns gets a message on each; and in a `required` group every
+  column fails with `required_without_all` when none is filled, sent as
+  `null` or left out alike.
+- On update, the group is the row as it would be stored: each column the
+  request sends counts with the value it sends, and each column it leaves
+  out with the value the row holds. Only the columns the request sends are
+  checked, as only they change, so a request that sends none of a group
+  passes whatever the row holds. A sent column that is filled fails with
+  `prohibits` when another column of the group would hold a value (sent, or
+  stored and not sent); in a `required` group a sent column that is not
+  filled fails with `required_without_all` when no other column would hold
+  one. A row of another user (`ownedBy`, section 9.2) is not read: it is
+  judged as holding no values. Its answer is still 404 on Go, which looks
+  the row up by owner before validating, but PHP and Rust validate the body
+  before their ownership check, so a body that fails validation answers 422
+  there, not 404. This ordering predates the stored-row check (`{"title": 5}`
+  behaves the same) and is a known gap against section 9.2.
+- The rules come after the column's other rules (section 8.1, row 10), so
+  their messages come last for the column.
+
+So on a berth whose `pontoon` is `P1`:
+
+| Update body | Answer |
+| --- | --- |
+| `{"buoy": "B9"}` | 422, `buoy`: `The buoy field prohibits pontoon from being present.` |
+| `{"pontoon": null}` (a required group) | 422, `pontoon`: `The pontoon field is required when none of buoy are present.` |
+| `{"pontoon": "P7"}` | 200 |
+| `{"pontoon": null, "buoy": "B9"}` | 200: the value moves |
+| `{"pontoon": "P1", "buoy": "B9"}` | 422, a `prohibits` message on each |
+| `{"length_m": 125}` | 200: the group is not touched |
+
+The database has no `CHECK` constraint, so a row written around the API can
+still break a group. Nor is the update check atomic: each backend reads the
+row, validates against it and then writes, with no row lock or transaction,
+so two concurrent updates of one row can each pass against the same stored
+values and together break a group. On a berth at `(P1, null)`,
+`{"pontoon": null, "buoy": "B9"}` and `{"pontoon": "P2"}` sent at once can
+leave it at `(P2, B9)`; `{"pontoon": null, "buoy": "B9"}` and `{"buoy":
+null}` can leave a required group empty. This is the same race as Laravel's
+`unique` rule, without the index that backs `unique`. An app that needs the
+guarantee under concurrent writes adds a `CHECK` constraint in its own
+migration (PostgreSQL `num_nonnulls(a, b) <= 1`; MariaDB and MySQL 8.0.16+
+`CHECK ((a is not null) + (b is not null) <= 1)`).
+
+The TS module's `createSchema` runs the store check (`exclusiveGroups`), with
+the same messages on the same paths. Its `updateSchema` can only see the
+body: it refuses two filled columns, and cannot know what the row holds, so
+the server is authoritative on update (a body that fills one column while
+the row holds another passes the schema and answers 422).
+
 ## 9. Tenancy and ownership
 
 ### 9.1 Tenant-scoped resources
@@ -769,14 +859,121 @@ show, update, destroy). `unique` and `exists` still see it (section 8.1).
 ## 10. Index query
 
 The index is: the resource's rows, filtered by tenancy (9.1), soft deletes
-(9.3) and ownership (9.2), sorted, paginated, with relations loaded.
+(9.3), ownership (9.2), the named scopes (10.2) and the search term (10.1),
+sorted, paginated (or not, section 7.4), with relations loaded.
 
 - `defaultSort`: one `ORDER BY` on that column, ascending, or descending with
   a leading `-`. Ties, and the order when no `defaultSort` is declared, are
   whatever the database returns and are not part of the contract.
 - `pageSize`: the page size, default 25.
+- `paginate: false`: no pages (section 7.4).
 - `eagerLoad`: relations loaded on index and show (section 5.3).
-- `scopes` and `search` are reserved and have no wire effect in v1.
+- `search`: the columns `?q=` searches (section 10.1).
+- `scopes`: named scopes applied to every index query (section 10.2).
+
+### 10.1 Search, `?q=`
+
+A resource whose controller declares `search` (a list of text columns) reads
+`q` on index:
+
+1. The term is `q` as PHP reads the query string and Laravel's input
+   normalisation (section 3.2) leaves it:
+   - Each key and value is decoded as PHP's `urldecode` does: a `+` is a
+     space, `%` and two hex digits are that byte, and any other `%` stands
+     for itself, so `?q=50%` searches for `50%`. Leading spaces of a key are
+     dropped.
+   - When `q` appears more than once the last one counts. A `q[...]` key
+     makes `q` an array, which is no term, so `?q=a&q[]=b` searches nothing
+     and `?q[]=b&q=a` searches for `a`.
+   - A term that is not valid UTF-8 (`?q=%FF`) is no term.
+   - A term with a NUL (U+0000) inside it once trimmed (`?q=a%00b`) is no
+     term: PostgreSQL refuses a NUL in text, so every backend treats it so
+     on every database rather than answer 500.
+   - The term is trimmed as Laravel's `Str::trim` trims: whitespace and the
+     invisible characters Laravel lists (U+0000, U+0009 to U+000D, U+0020,
+     U+0085, U+00A0, U+00AD, U+034F, U+061C, U+115F, U+1160, U+1680, U+17B4,
+     U+17B5, U+180E, U+2000 to U+200F, U+2028, U+2029, U+202F, U+205F, U+2060
+     to U+2065, U+206A to U+206F, U+2800, U+3000, U+3164, U+FEFF, U+FFA0,
+     U+1D159, U+1D173 to U+1D17A, U+E0020). So `?q=`, `?q=%20%20` and a lone
+     zero width space (`?q=%E2%80%8B`) are no term at all.
+2. With no term, the index is exactly what it is without search.
+3. With a term, a row matches when any search column contains the term as a
+   substring. Case is ignored by lower-casing both sides in the database
+   (`lower(column) like lower(pattern)`); accents are significant on every
+   database (`cafe` does not find `Café`, `café` does). The term's `\`, `%`
+   and `_` match only themselves. A `null` column matches nothing.
+4. The search is ANDed with the other filters: other tenants' rows,
+   soft-deleted rows and rows another user owns never match, and `meta.total`
+   counts the matching rows only. Sorting and paging are unchanged.
+5. On a paginated index every page link carries the term before the page:
+   `{path}?q={term}&page={n}`, the term encoded as PHP's `rawurlencode` does
+   (RFC 3986: every byte but `A-Z a-z 0-9 - _ . ~` as `%XX`, uppercase hex,
+   so a space is `%20` and `%` is `%25`). `meta.path` stays bare. With no term
+   the links are those of section 7.
+
+Backends get identical results on PostgreSQL and MariaDB by comparing with
+the binary collation on MySQL and MariaDB (`... like lower(?) collate
+utf8mb4_bin`), whose default case-insensitive collations would also fold
+accents. The ASCII letters fold alike everywhere; how a database lower-cases
+other letters (`É` to `é`) follows its own Unicode tables and, on PostgreSQL,
+the database's locale, so terms and data outside ASCII should be compared in
+the case they are stored in. Search columns are text types only (validation
+refuses others, and also refuses a column that is `hidden`, not in the
+resource, `hashed` or encrypted, whose value a reader could otherwise recover
+one character at a time from which terms match), and a term is matched as
+given: there is no splitting into words, no ranking and no full-text index.
+Each search column is quoted as an identifier for the database, so a column
+named `key`, `group` or `user` is searched like any other.
+
+SQLite is outside the supported pair, but a Laravel app's own feature tests
+run on it by default, so every backend searches there too: SQLite's `like`
+has no escape character unless told, and every backend adds `escape '\'`
+on SQLite only. SQLite's `lower` and `like` fold ASCII letters only.
+
+### 10.2 Named scopes
+
+A resource whose controller declares `scopes` (camelCase names, each once)
+applies every one of them to the index query, after tenancy, soft deletes and
+ownership and before the search, and to nothing else: show, update and
+destroy still find a row a scope leaves out of the list (`scopes: a named
+scope keeps a row out of the index, not out of show`).
+
+A scope's conditions are grouped in parentheses and ANDed with the rest of
+the query, so a scope written with an OR (`where(...)->orWhere(...)`) narrows
+the list and can never widen the tenant, soft-delete and ownership filters
+(`scopes: a scope written with an OR keeps other tenants' and soft-deleted
+rows out`). Laravel's local scopes are grouped this way; the Go index applies
+each scope through the builder's `Scope`, which brackets what it adds; the
+Rust builder has no top-level OR.
+
+A scope's body is application logic, which the UDO does not hold. The
+developer writes it once per backend, and the generated index calls it:
+
+| Backend | The scope `published` is | Where |
+| --- | --- | --- |
+| `laravel` | the local scope `scopePublished(Builder $query): void` (or a `#[Scope]` method `published`) | the model extension, `app/Models/{Model}.php` |
+| `laravel-go` | the method `PublishedScope(r *web.Request, query *model.Builder[{Model}]) (*model.Builder[{Model}], error)` on `{Model}` | the model extension, `models/{model}.go` |
+| `laravel-rust` | the function `published_scope(request: &Request, query: Builder<Self>) -> Builder<Self>` in an `impl {Model}` block | the model extension, `src/models/{model}.rs` |
+
+Any name is accepted, including one Laravel's builder also has as a method
+(`latest`, `oldest`, `with`, ...): the `laravel` index applies each scope
+through `$query->scopes([...])`, which reaches the model's scope, never the
+builder's method. Elsewhere in a Laravel app, though, `Post::latest()` still
+calls the builder's own `latest`, so such a name is best avoided for clarity.
+
+A new model extension is scaffolded with a stub per scope that keeps every
+row. A scope with no body as the index calls it (an extension written before
+the scope was named, a stub removed, a misspelt name, a Go method of another
+signature, or a PHP scope that needs arguments) also keeps every row, and is
+never a 500: the PHP index skips it, the Go index calls the method only when
+the model has it with that signature, and the Rust index falls back to a
+pass-through that a function of the same name in an `impl {Model}` block
+replaces. Each backend logs a warning, once per process, naming the scope and
+what to write (`Log::warning`, `slog.Warn`, `tracing::warn!`), and `udo check`
+lists every scope the model extension does not implement. So naming a scope
+never breaks a running app, and does not fail silently either; the list
+narrows once the body is written. What a scope keeps is the developer's, so
+the contract is only that the index lists the rows the written scopes keep.
 
 ## 11. Not part of the contract
 
@@ -826,6 +1023,17 @@ resource:
   the exchanges named `route key: ...` and `issued prefix: ...` cover them.
   They sit in a subdirectory so the Laravel golden output, which sweeps
   `tests/fixtures/wire/*.udo.json`, does not include them.
+- `reads/Supplier.udo.json` and `reads/Berth.udo.json`: the read knobs
+  (sections 7.4 and 10.1), a tenant-scoped, soft-deleting resource searched
+  over two columns with a page size of 2, and an unpaginated one searched
+  over `name` and a column named `group`, an SQL reserved word, whose
+  `pontoon` and `buoy` form a required exclusive group (section 8.7).
+  `scenario.json` seeds `suppliers` (including a soft-deleted row and another
+  tenant's, both matching the search term) and `berths`; the exchanges named
+  `search: ...`, `unpaginated: ...` and `exclusive: ...` cover them. The PHP
+  live suite answers the reads through the generated controller bases
+  themselves, and checks the writes' 422 bodies through the generated
+  BerthRequest's rules and Laravel's validator, on PostgreSQL and MariaDB.
 
 - `pivot/`: the relation writes (section 5.4). `Board` (tenant-scoped,
   issued references) writes its `labels` (pivot columns, timestamps, a
@@ -904,6 +1112,43 @@ the fixture exchange that tests it, where there is one.
 - [ ] WIRE-14 The index sorts by `defaultSort` (descending with `-`), pages
   by `pageSize` (default 25), and ignores every other query parameter
   (`index page 1`).
+- [ ] WIRE-37 Under `paginate: false` the index answers the whole collection
+  as `{"data": [...]}`, sorted, with no `links` or `meta`, and ignores `page`
+  (`unpaginated: index answers the whole collection with no links or meta`);
+  `?q=` narrows it like any index (`unpaginated: search narrows the whole
+  collection`).
+- [ ] WIRE-38 `?q=` finds the term in any search column, ignoring ASCII case,
+  within the tenant and soft-delete scopes, with `total` counting the matches
+  (`search: ?q= matches any search column, ignoring case`), and carries the
+  term into every page link before `page` (`search: the term is kept in every
+  page link`).
+- [ ] WIRE-39 A search term is trimmed (invisible characters too), `+` is a
+  space, a `%` that starts no escape stands for itself, `\`, `%` and `_`
+  match only themselves and are `%5C`, `%25` and `_` in the links, accents
+  are significant on PostgreSQL and MariaDB alike, and a blank term, a term
+  that is not UTF-8 and a `q` array search nothing (`search: % and _ in the
+  term match only themselves`, `search: a backslash in the term matches only
+  itself`, `search: a plus is a space and the term is trimmed`, `search:
+  invisible characters around the term are trimmed`, `search: a percent sign
+  that starts no escape stands for itself`, `search: accents are
+  significant`, `search: a term with an accent matches it`, `search: a blank
+  term lists everything`, `search: a term that is not UTF-8 lists
+  everything`, `search: a q array after the term lists everything`). The
+  seeded rows include ones only an unescaped pattern would match (`Dock 10
+  Ltd`, `Pier 0x`, `Glass Works`), so an implementation that does not escape
+  fails these exchanges.
+- [ ] WIRE-40 Search columns are quoted as identifiers: a column named
+  `group` searches like any other on PostgreSQL and MariaDB (`search: a
+  column named after a reserved word is quoted`).
+- [ ] WIRE-41 An exclusive group refuses a store or update that fills two of
+  its columns, with `prohibits` on each, and a store that fills none of a
+  required group, with `required_without_all` on each; one column passes, an
+  update may leave the group out, and an update moves the value by sending
+  the old column as `null` (the exchanges named `exclusive: ...`).
+- [ ] WIRE-42 Each named scope narrows the index and only the index, once
+  its body is written (`unpaginated: index answers the whole collection with
+  no links or meta` lists the charted berths only; `scopes: a named scope
+  keeps a row out of the index, not out of show`).
 
 **Writes**
 
@@ -990,18 +1235,18 @@ corpus, checked by each live suite's model-types contract step)
 
 **Relation writes** (section 5.4; the `tests/fixtures/wire/pivot` exchanges)
 
-- [ ] WIRE-37 A store or update body's relation key syncs the relation in
+- [ ] WIRE-43 A store or update body's relation key syncs the relation in
   the same transaction, an absent key leaves it alone and `[]` empties it
   (`pivot: store writes the labels and authors its body names`, `pivot:
   update syncs the labels it names and leaves the authors alone`, `pivot: an
   empty list detaches every author`).
-- [ ] WIRE-38 `PUT`, `POST` and `DELETE` on `{member}/{relation}` sync,
+- [ ] WIRE-44 `PUT`, `POST` and `DELETE` on `{member}/{relation}` sync,
   attach and detach, answering the relation's related rows with their pivot
   values in related id order (`pivot: sync makes the labels exactly the ones
   sent`, `pivot: attach adds labels and updates the pivot values of the ones
   it names`, `pivot: detach removes the labels whose ids are sent`, `pivot:
   detach can empty a relation`).
-- [ ] WIRE-39 A related id in another tenant, an unknown id, a non-integer id
+- [ ] WIRE-45 A related id in another tenant, an unknown id, a non-integer id
   (a bare one or an item's), a soft-deleted related row under tenancy and a
   list that is not one answer 422 with the section 8.5 body, list items named
   by their path (`pivot: another tenant's label is invalid`, `pivot: an
@@ -1012,17 +1257,17 @@ corpus, checked by each live suite's model-types contract step)
   invalid`); outside tenancy a soft-deleted related row is read from its
   table (`pivot: outside tenancy a soft-deleted note is read from its table,
   so it is linked but not answered`).
-- [ ] WIRE-40 Pivot columns are validated by their rules, messages in rule
+- [ ] WIRE-46 Pivot columns are validated by their rules, messages in rule
   then item order (`pivot: pivot columns are validated by their rules, in
   rule order`).
-- [ ] WIRE-41 A member the API cannot see, or addressed by a numeric id on a
+- [ ] WIRE-47 A member the API cannot see, or addressed by a numeric id on a
   `routeKey` resource, answers 404 before its body is validated (`pivot:
   another tenant's board answers 404, before its body is validated`, `pivot:
   a numeric id in the path answers 404, before the body is validated`).
-- [ ] WIRE-42 A model related to itself reads and writes through its own
+- [ ] WIRE-48 A model related to itself reads and writes through its own
   pivot keys (`pivot: a model related to itself syncs through its own pivot
   keys`, `pivot: show loads a self relation through its own pivot keys`).
-- [ ] WIRE-43 A related row of an `ownedBy` resource that another user owns
+- [ ] WIRE-49 A related row of an `ownedBy` resource that another user owns
   answers 422 and is neither linked nor answered, through an endpoint and
   through an update body, under tenancy and outside it, while the user's own
   rows link; the seed links another user's note to the shared board, so an
@@ -1031,7 +1276,7 @@ corpus, checked by each live suite's model-types contract step)
   cannot link another user's note`, `pivot: an update body links the user's
   own notes, and keeps another user's`, `pivot: outside tenancy another
   user's note is invalid`).
-- [ ] WIRE-44 A repeated id counts once, in a list of ids and in a list of
+- [ ] WIRE-50 A repeated id counts once, in a list of ids and in a list of
   items (whose last values are kept); `PUT` and `POST` take the bare
   `{"ids": [...]}` body of a relation without pivot columns; keys an item
   carries beyond its pivot columns are dropped (`pivot: attach with bare ids
@@ -1039,10 +1284,10 @@ corpus, checked by each live suite's model-types contract step)
   the user's notes exactly the ones sent, and keeps another user's`, `pivot:
   a repeated item counts once, its last values kept`, `pivot: keys an item
   carries beyond its pivot columns are dropped`).
-- [ ] WIRE-45 A store whose relation write fails after the row is inserted
+- [ ] WIRE-51 A store whose relation write fails after the row is inserted
   leaves neither: the row is not there afterwards (`pivot: a relation write
   that fails after its row is written leaves neither`).
-- [ ] WIRE-46 Through a relation to an `ownedBy` resource a caller sees and
+- [ ] WIRE-52 Through a relation to an `ownedBy` resource a caller sees and
   touches only their own rows: show and index eager-load only the user's
   rows, another user sees theirs, a guest none; a sync, an empty one too,
   replaces only the user's links and keeps another user's; a detach of
@@ -1055,11 +1300,11 @@ corpus, checked by each live suite's model-types contract step)
   another user's note`, `pivot: an empty sync removes only the user's own
   notes`, `pivot: sync with bare ids makes the user's notes exactly the ones
   sent, and keeps another user's`).
-- [ ] WIRE-47 Concurrent attaches of the same new id to one member each
+- [ ] WIRE-53 Concurrent attaches of the same new id to one member each
   answer 200 and link it once, for a bare id and for an item
   (`concurrentAttach` in `tests/support/pivot-replay.ts`, run by every live
   suite).
-- [ ] WIRE-48 A `belongsToMany` to an `ownedBy` resource that its UDO does
+- [ ] WIRE-54 A `belongsToMany` to an `ownedBy` resource that its UDO does
   not write, whose pivot the owned side writes, eager-loads only the user's
   rows on show and index, and none for a guest; a write from outside tenancy
   to a tenant-scoped related model finds another tenant's row invalid
@@ -1067,11 +1312,11 @@ corpus, checked by each live suite's model-types contract step)
   and only they see it there`, `pivot: index loads only the user's own notes
   through a relation the resource does not write`, `pivot: outside tenancy
   another tenant's shelf is invalid, and is not linked`).
-- [ ] WIRE-49 A relation write retried after a deadlock stores what was sent:
+- [ ] WIRE-55 A relation write retried after a deadlock stores what was sent:
   an update whose first attempt rolls back writes the row's own fields and
   its relations on the retry, and answers them (`forcedRetry` in
   `tests/support/pivot-replay.ts`, run by every live suite).
-- [ ] WIRE-50 From a resource outside tenancy, a relation write's answer and
+- [ ] WIRE-56 From a resource outside tenancy, a relation write's answer and
   the eager load of a tenant-scoped related model carry only the current
   tenant's rows, while a link to another tenant's row stays (`pivot: outside
   tenancy a relation write's answer and the eager load hold only the current
@@ -1082,4 +1327,6 @@ corpus, checked by each live suite's model-types contract step)
 - [ ] WIRE-27 The generated URPC client, unchanged, completes `list`,
   `listPage`, `listAll`, `get`, `create`, `update` and `remove` against the
   backend, and every read body parses with the TS module's types
-  (`DayString`, `InstantString`).
+  (`DayString`, `InstantString`). An unpaginated resource's client has no
+  `listPage`, and its `listAll` is the one `list` request; a searchable
+  resource's list calls take `{ q }`.

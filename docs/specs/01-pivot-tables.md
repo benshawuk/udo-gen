@@ -19,7 +19,7 @@ about; `udo check` reports pivot migrations; `cast` is refused on a pivot
 column. Also built: `foreignPivotKey`/`relatedPivotKey` (both required, and
 different, on a relation to the same model), `sync` (`payload` and
 `endpoint`) on all three backends, typed on the frontend and called from
-URPC, as docs/WIRE.md section 5.4 specifies (WIRE-37 to WIRE-47), and
+URPC, as docs/WIRE.md section 5.4 specifies (WIRE-43 to WIRE-53), and
 `udo migrate` for pivots on all three backends. Deviations: the endpoint
 path offers attach (POST) and detach (DELETE) beside sync (PUT), each
 answering the relation; `udo migrate` diffs each pivot against the same

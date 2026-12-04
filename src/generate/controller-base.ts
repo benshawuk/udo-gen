@@ -4,8 +4,9 @@ import { fileURLToPath } from 'node:url';
 import { Eta } from 'eta';
 import type { ProjectConfig } from '../config.js';
 import type { UdoDocument, WritesPolicy } from '../types.js';
-import { defaultTable, pascalToCamel, singularize, snakeToCamel } from '../utils/naming.js';
-import { modelRelations, offersWrites, writesPolicy } from '../utils/doc.js';
+import { defaultTable, snakeToCamel } from '../utils/naming.js';
+import { routeWildcard } from '../utils/laravel-singular.js';
+import { indexScopes, modelRelations, offersWrites, writesPolicy } from '../utils/doc.js';
 import { endpointWrites, payloadWrites, phpExists, phpRuleRows, pivotWrites, type PivotWrite } from './pivot-writes.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -14,6 +15,11 @@ const eta = new Eta({ views: templateDir, autoEscape: false, autoTrim: false });
 
 export interface ControllerBaseContext {
   resource: string;
+  /**
+   * The bound model's parameter: the route wildcard Laravel's apiResource()
+   * names (`{medium}` for a media table), in camelCase, so implicit route
+   * model binding finds it.
+   */
   modelVar: string;
   eagerLoad: string[];
   /**
@@ -25,6 +31,12 @@ export interface ControllerBaseContext {
   defaultSortColumn: string | null;
   defaultSortDirection: 'asc' | 'desc';
   pageSize: number;
+  /** False: index() answers the whole collection, unpaginated. */
+  paginate: boolean;
+  /** Text columns ?q= searches, in declaration order; empty for none. */
+  search: string[];
+  /** Named scopes index() applies, each the model's local scope once written. */
+  scopes: string[];
   ownedBy: string | null;
   /** Declared write policy, for the class docblock. */
   writes: WritesPolicy;
@@ -64,16 +76,20 @@ function controllerKnobs(doc: UdoDocument): {
   eagerLoad: string[];
   defaultSort: string | null;
   pageSize: number;
+  paginate: boolean;
+  search: string[];
   ownedBy: string | null;
 } {
   const controller = doc.controller ?? 'auto';
   if (controller === 'auto' || controller === 'custom') {
-    return { eagerLoad: [], defaultSort: null, pageSize: 25, ownedBy: null };
+    return { eagerLoad: [], defaultSort: null, pageSize: 25, paginate: true, search: [], ownedBy: null };
   }
   return {
     eagerLoad: [...new Set((controller.eagerLoad ?? []).map((entry) => resolveEagerLoad(doc, entry)))],
     defaultSort: controller.defaultSort ?? null,
     pageSize: controller.pageSize ?? 25,
+    paginate: controller.paginate !== false,
+    search: controller.search ?? [],
     ownedBy: controller.ownedBy ?? null,
   };
 }
@@ -102,12 +118,15 @@ export function buildControllerBaseContext(doc: UdoDocument, config?: ProjectCon
     : `[${loads.map((l) => `'${l.name}'`).join(', ')}]`;
   return {
     resource: doc.resource,
-    modelVar: pascalToCamel(doc.resource),
+    modelVar: modelVarOf(doc),
     eagerLoad: knobs.eagerLoad,
     eagerLoadList,
     defaultSortColumn,
     defaultSortDirection,
     pageSize: knobs.pageSize,
+    paginate: knobs.paginate,
+    search: knobs.search,
+    scopes: indexScopes(doc),
     ownedBy: knobs.ownedBy,
     writes: writesPolicy(doc),
     emitWrites: offersWrites(doc),
@@ -155,7 +174,7 @@ export async function renderControllerBase(doc: UdoDocument, config?: ProjectCon
 export async function renderControllerExtension(doc: UdoDocument): Promise<string> {
   const ctx = {
     resource: doc.resource,
-    modelVar: pascalToCamel(doc.resource),
+    modelVar: modelVarOf(doc),
   };
   const rendered = await eta.renderAsync('controller-extension', ctx);
   if (typeof rendered !== 'string') {
@@ -177,7 +196,8 @@ function pivotParts(
   eagerOwned: boolean,
 ): Pick<ControllerBaseContext, 'payload' | 'payloadStore' | 'payloadUpdate' | 'endpoints' | 'pivotMethods' | 'transactions'> {
   const R = doc.resource;
-  const v = pascalToCamel(R);
+  // The bound model's parameter, as every action names it (see modelVar).
+  const v = modelVarOf(doc);
   const payload = offersWrites(doc) ? payloadWrites(doc, config) : [];
   const endpoints = doc.controller === 'custom' ? [] : endpointWrites(doc, config);
   const out: string[] = [];
@@ -187,13 +207,13 @@ function pivotParts(
   let payloadUpdate = '';
   if (payload.length > 0) {
     payloadStore = [
-      `    public function store(${R}Request $request): JsonResponse`,
+      `    public function store(${R}Request $request): \\Illuminate\\Http\\JsonResponse`,
       '    {',
       '        $data = $request->validated();',
       ...(ownedBy ? [`        $data['${ownedBy}'] = auth()->id();`] : []),
       '        $writes = $this->pullRelationWrites($data);',
       '',
-      `        $record = DB::transaction(function () use ($data, $writes): ${R} {`,
+      `        $record = \\Illuminate\\Support\\Facades\\DB::transaction(function () use ($data, $writes): ${R} {`,
       `            $record = ${R}::create($data);`,
       '            $this->writeRelations($record, $writes);',
       '',
@@ -214,7 +234,7 @@ function pivotParts(
       '        $data = $request->validated();',
       '        $writes = $this->pullRelationWrites($data);',
       '',
-      `        DB::transaction(function () use ($${v}, $data, $writes): void {`,
+      `        \\Illuminate\\Support\\Facades\\DB::transaction(function () use ($${v}, $data, $writes): void {`,
       '            // A fresh copy each attempt: after a deadlock rolls an attempt back, the model',
       '            // itself would already hold the values sent, so its retry would save nothing.',
       `            $${copy} = clone $${v};`,
@@ -278,7 +298,7 @@ function pivotParts(
     const records = w.items ? `$this->pivotRecords($data['items'])` : `array_fill_keys($data['ids'], [])`;
     /** A write's transaction: the row locked, then `write`. */
     const transaction = (write: string) => [
-      `        DB::transaction(function () use ($${v}, $data): void {`,
+      `        \\Illuminate\\Support\\Facades\\DB::transaction(function () use ($${v}, $data): void {`,
       `            $this->udoLockForRelations($${v});`,
       `            ${write};`,
       '        }, 5);',
@@ -286,14 +306,14 @@ function pivotParts(
     const doc1 = (verb: string, what: string[]) => [
       '',
       '    /**',
-      `     * ${verb} /api/${path}/{${singularize(table)}}/${w.segment}: ${what[0]}`,
+      `     * ${verb} /api/${path}/{${routeWildcard(table)}}/${w.segment}: ${what[0]}`,
       ...what.slice(1).map((l) => `     * ${l}`),
       '     * Answers the relation as it then is (udo-gen docs/WIRE.md section 5.4).',
       '     */',
     ];
     out.push(
       ...doc1('PUT', [`the ${w.relation} become exactly the ones sent.`]),
-      `    public function sync${w.pascal}(Request $request, ${R} $${v}): JsonResponse`,
+      `    public function sync${w.pascal}(\\Illuminate\\Http\\Request $request, ${R} $${v}): \\Illuminate\\Http\\JsonResponse`,
       '    {',
       ...(ownership ? [ownership.replace(/\n$/, '')] : []),
       `        $data = $request->validate($this->${w.relation}Rules(${w.items ? `'${list}'` : ''}));`,
@@ -302,7 +322,7 @@ function pivotParts(
       `        return $this->${w.relation}Response($${v});`,
       '    }',
       ...doc1('POST', [`the ${w.relation} sent are added to the ones already`, 'there, whose pivot values are updated when sent.']),
-      `    public function attach${w.pascal}(Request $request, ${R} $${v}): JsonResponse`,
+      `    public function attach${w.pascal}(\\Illuminate\\Http\\Request $request, ${R} $${v}): \\Illuminate\\Http\\JsonResponse`,
       '    {',
       ...(ownership ? [ownership.replace(/\n$/, '')] : []),
       `        $data = $request->validate($this->${w.relation}Rules(${w.items ? `'${list}'` : ''}));`,
@@ -311,7 +331,7 @@ function pivotParts(
       `        return $this->${w.relation}Response($${v});`,
       '    }',
       ...doc1('DELETE', [`the ${w.relation} whose ids are sent are removed.`]),
-      `    public function detach${w.pascal}(Request $request, ${R} $${v}): JsonResponse`,
+      `    public function detach${w.pascal}(\\Illuminate\\Http\\Request $request, ${R} $${v}): \\Illuminate\\Http\\JsonResponse`,
       '    {',
       ...(ownership ? [ownership.replace(/\n$/, '')] : []),
       `        $data = $request->validate($this->${w.relation}Rules(${w.items ? "'ids'" : ''}));`,
@@ -354,7 +374,7 @@ function pivotParts(
       '    }',
       '',
       '    /** The relation as the current user sees it (udoOwnRelated), related id order, each row with its pivot (WIRE 5.3). */',
-      `    protected function ${w.relation}Response(${R} $${v}): JsonResponse`,
+      `    protected function ${w.relation}Response(${R} $${v}): \\Illuminate\\Http\\JsonResponse`,
       '    {',
       `        $relation = $this->udoOwnRelated($${v}->${w.relation}());`,
       '',
@@ -422,6 +442,15 @@ function pivotParts(
   };
 }
 
+/**
+ * The bound model's parameter in the controller: the route wildcard Laravel's apiResource()
+ * names (`{medium}` for a media table) in camelCase, so implicit route model binding finds it,
+ * in the CRUD actions and the relation writes' alike.
+ */
+export function modelVarOf(doc: UdoDocument): string {
+  return snakeToCamel(routeWildcard(doc.table ?? defaultTable(doc.resource)));
+}
+
 function partial(name: string): string {
   return readFileSync(resolve(templateDir, 'partials', `${name}.eta`), 'utf8');
 }
@@ -431,7 +460,8 @@ export function pivotRouteLines(doc: UdoDocument, config?: ProjectConfig): strin
   if (doc.controller === 'custom') return [];
   const table = doc.table ?? defaultTable(doc.resource);
   const path = table.replace(/_/g, '-');
-  const param = singularize(table);
+  // The parameter apiResource() names, so the action's bound model is found by it.
+  const param = routeWildcard(table);
   return endpointWrites(doc, config).flatMap((w: PivotWrite) => [
     `Route::put('${path}/{${param}}/${w.segment}', [${doc.resource}Controller::class, 'sync${w.pascal}']);`,
     `Route::post('${path}/{${param}}/${w.segment}', [${doc.resource}Controller::class, 'attach${w.pascal}']);`,

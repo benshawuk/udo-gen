@@ -1,6 +1,6 @@
 # 03 - Page size cap and unpaginated reads
 
-Status: specced.
+Status: built (rulings R3.1 and R3.2 as recommended). Every backend answers `paginate: false` with `{"data": [...]}` (docs/WIRE.md section 7.4, WIRE-37); the URPC change is made in the per-resource file, so it works on any runtime.
 
 ## Problem
 

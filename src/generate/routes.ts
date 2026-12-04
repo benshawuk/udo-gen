@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import type { ProjectConfig } from '../config.js';
 import type { UdoDocument } from '../types.js';
 import { defaultTable, singularize } from '../utils/naming.js';
+import { routeWildcard } from '../utils/laravel-singular.js';
 import { offersWrites } from '../utils/doc.js';
 import { pivotRouteLines } from './controller-base.js';
 
@@ -246,9 +247,12 @@ const RELATION_ACTION: Record<string, string> = { put: 'sync', post: 'attach', d
  */
 function isGeneratedRelationRoute(line: string, doc: UdoDocument, route: string): boolean {
   const escaped = route.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const param = singularize(doc.table ?? defaultTable(doc.resource));
+  // The parameter as udo-gen names it now (Laravel's own singular), or as it named it before,
+  // so the routes an earlier version wrote are recognised and replaced, never duplicated.
+  const table = doc.table ?? defaultTable(doc.resource);
+  const param = [...new Set([routeWildcard(table), singularize(table)])].join('|');
   const match = new RegExp(
-    `^\\s*Route::(put|post|delete)\\('${escaped}/\\{${param}\\}/([a-z0-9]+(?:-[a-z0-9]+)*)', \\[${doc.resource}Controller::class, '(sync|attach|detach)([A-Z][A-Za-z0-9]*)'\\]\\);\\s*$`,
+    `^\\s*Route::(put|post|delete)\\('${escaped}/\\{(?:${param})\\}/([a-z0-9]+(?:-[a-z0-9]+)*)', \\[${doc.resource}Controller::class, '(sync|attach|detach)([A-Z][A-Za-z0-9]*)'\\]\\);\\s*$`,
   ).exec(line);
   if (!match) return false;
   const [, verb, segment, action, pascal] = match;

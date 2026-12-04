@@ -126,6 +126,21 @@ export interface PageOptions {
   page: number;
   perPage: number;
   total: number;
+  /**
+   * The search term the links carry (`$paginator->appends('q', ...)`), before
+   * `page`, encoded as PHP's `http_build_query` with RFC 3986 does.
+   */
+  q?: string;
+}
+
+/** PHP's `rawurlencode`: everything but `A-Z a-z 0-9 - _ . ~` as `%XX`. */
+export function rawUrlEncode(text: string): string {
+  return [...new TextEncoder().encode(text)]
+    .map((byte) => {
+      const c = String.fromCharCode(byte);
+      return /[A-Za-z0-9\-_.~]/.test(c) ? c : `%${byte.toString(16).toUpperCase().padStart(2, '0')}`;
+    })
+    .join('');
 }
 
 /** Laravel's `onEachSide = 3` URL window, as `[page | '...']`. */
@@ -149,9 +164,10 @@ function windowPages(current: number, last: number): (number | '...')[] {
 
 /** `JsonResource::collection($paginator)` for one page of already-encoded items. */
 export function encodePage(items: unknown[], options: PageOptions): Record<string, unknown> {
-  const { path, page, perPage, total } = options;
+  const { path, page, perPage, total, q } = options;
   const lastPage = Math.max(Math.ceil(total / Math.max(perPage, 1)), 1);
-  const url = (p: number) => `${path}?page=${Math.max(p, 1)}`;
+  const query = q === undefined ? '' : `q=${rawUrlEncode(q)}&`;
+  const url = (p: number) => `${path}?${query}page=${Math.max(p, 1)}`;
   const prev = page > 1 ? url(page - 1) : null;
   const hasMore = page < lastPage;
   const next = hasMore ? url(page + 1) : null;

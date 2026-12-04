@@ -78,6 +78,10 @@
             "nullable": true,
             "inResource": false
         },
+        "alt_slug": {
+            "type": "string",
+            "nullable": true
+        },
         "secret": {
             "type": "string",
             "hidden": true,
@@ -212,6 +216,15 @@
                 "status",
                 "level"
             ]
+        }
+    ],
+    "exclusive": [
+        {
+            "columns": [
+                "slug_thing",
+                "alt_slug"
+            ],
+            "required": true
         }
     ],
     "views": {

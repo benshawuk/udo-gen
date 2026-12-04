@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { UdoDocument } from '../../types.js';
-import { defaultTable, pascalToSnake, singularize } from '../../utils/naming.js';
+import { defaultTable, pascalToSnake } from '../../utils/naming.js';
+import { routeWildcard } from '../../utils/laravel-singular.js';
 import { matchingBracket } from './source.js';
 
 /**
@@ -79,7 +80,7 @@ export function routePath(doc: UdoDocument): string {
 
 /** The route parameter: the singular of the table, as Laravel's apiResource names it. */
 export function routeParam(doc: UdoDocument): string {
-  return singularize(tableOf(doc));
+  return routeWildcard(tableOf(doc));
 }
 
 const GO_KEYWORDS = new Set([

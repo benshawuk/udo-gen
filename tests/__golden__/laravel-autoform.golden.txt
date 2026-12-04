@@ -544,12 +544,9 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Generated;
 
-use App\Http\Controllers\Controller;
 use App\Http\Requests\ArticleRequest;
 use App\Http\Resources\ArticleResource;
 use App\Models\Article;
-use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
 /**
  * DO NOT EDIT.
@@ -561,21 +558,77 @@ use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
  * App\Http\Controllers\ArticleController (the extension class
  * that extends this one).
  */
-abstract class ArticleControllerBase extends Controller
+abstract class ArticleControllerBase extends \App\Http\Controllers\Controller
 {
-    public function index(): AnonymousResourceCollection
+    public function index(): \Illuminate\Http\Resources\Json\AnonymousResourceCollection
     {
         $query = Article::query();
+        $this->udoApplyScopes($query, ['published']);
         $query->with([
             'author',
             'tags' => fn ($query) => $this->udoOwnRelated($query),
         ]);
         $query->orderBy('published_at', 'desc');
+        $search = request()->query('q');
+        // A term as Laravel's input normalisation leaves it: text, not blank,
+        // valid UTF-8 and with no NUL, which PostgreSQL refuses in text;
+        // anything else searches nothing (docs/WIRE.md 10.1).
+        $searching = is_string($search) && $search !== '' && mb_check_encoding($search, 'UTF-8') && ! str_contains($search, "\0");
+        if ($searching) {
+            // Any search column contains the term, case folded by the
+            // database on both sides. The binary collation keeps MySQL and
+            // MariaDB from also ignoring accents, as PostgreSQL does not, and
+            // SQLite has no escape character unless told.
+            $like = '%'.addcslashes($search, '\\%_').'%';
+            $match = 'lower(%s) like lower(?)'.match ($query->getConnection()->getDriverName()) {
+                'mysql', 'mariadb' => ' collate utf8mb4_bin',
+                'sqlite' => " escape '\\'",
+                default => '',
+            };
+            $grammar = $query->getQuery()->getGrammar();
+            $query->where(function ($where) use ($like, $match, $grammar): void {
+                $where->whereRaw(sprintf($match, $grammar->wrap('title')), [$like]);
+                $where->orWhereRaw(sprintf($match, $grammar->wrap('body')), [$like]);
+            });
+        }
 
-        return ArticleResource::collection($query->paginate(25));
+        $page = $query->paginate(25);
+        if ($searching) {
+            $page->appends('q', $search);
+        }
+
+        return ArticleResource::collection($page);
     }
 
-    public function store(ArticleRequest $request): JsonResponse
+    /**
+     * Applies the UDO's named scopes (docs/WIRE.md section 10.2), each the
+     * model's local scope, which Eloquent groups in parentheses and ANDs. One
+     * not written yet, misspelt, or needing arguments keeps every row and is
+     * logged once.
+     *
+     * @param  \Illuminate\Database\Eloquent\Builder<Article>  $query
+     * @param  list<string>  $scopes
+     */
+    protected function udoApplyScopes(\Illuminate\Database\Eloquent\Builder $query, array $scopes): void
+    {
+        static $logged = [];
+        $model = $query->getModel();
+        foreach ($scopes as $scope) {
+            $method = method_exists($model, 'scope'.ucfirst($scope)) ? 'scope'.ucfirst($scope) : $scope;
+            if ($query->hasNamedScope($scope) && (new \ReflectionMethod($model, $method))->getNumberOfRequiredParameters() <= 1) {
+                $query->scopes([$scope]);
+            } elseif (! isset($logged[$model::class][$scope])) {
+                $logged[$model::class][$scope] = true;
+                \Illuminate\Support\Facades\Log::warning('udo: a named scope is not written, or needs arguments, so the index keeps every row', [
+                    'resource' => class_basename($model),
+                    'scope' => $scope,
+                    'write' => 'public function scope'.ucfirst($scope).'(Builder $query): void',
+                ]);
+            }
+        }
+    }
+
+    public function store(ArticleRequest $request): \Illuminate\Http\JsonResponse
     {
         $record = Article::create($request->validated());
         $record->refresh();
@@ -591,6 +644,7 @@ abstract class ArticleControllerBase extends Controller
             'author',
             'tags' => fn ($query) => $this->udoOwnRelated($query),
         ]);
+
         return new ArticleResource($article);
     }
 
@@ -601,7 +655,7 @@ abstract class ArticleControllerBase extends Controller
         return new ArticleResource($article->fresh());
     }
 
-    public function destroy(Article $article): JsonResponse
+    public function destroy(Article $article): \Illuminate\Http\JsonResponse
     {
         $article->delete();
 
@@ -646,12 +700,9 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Generated;
 
-use App\Http\Controllers\Controller;
 use App\Http\Requests\CommentRequest;
 use App\Http\Resources\CommentResource;
 use App\Models\Comment;
-use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
 /**
  * DO NOT EDIT.
@@ -663,16 +714,16 @@ use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
  * App\Http\Controllers\CommentController (the extension class
  * that extends this one).
  */
-abstract class CommentControllerBase extends Controller
+abstract class CommentControllerBase extends \App\Http\Controllers\Controller
 {
-    public function index(): AnonymousResourceCollection
+    public function index(): \Illuminate\Http\Resources\Json\AnonymousResourceCollection
     {
         $query = Comment::query();
 
         return CommentResource::collection($query->paginate(25));
     }
 
-    public function store(CommentRequest $request): JsonResponse
+    public function store(CommentRequest $request): \Illuminate\Http\JsonResponse
     {
         $record = Comment::create($request->validated());
         $record->refresh();
@@ -694,7 +745,7 @@ abstract class CommentControllerBase extends Controller
         return new CommentResource($comment->fresh());
     }
 
-    public function destroy(Comment $comment): JsonResponse
+    public function destroy(Comment $comment): \Illuminate\Http\JsonResponse
     {
         $comment->delete();
 
@@ -709,12 +760,9 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Generated;
 
-use App\Http\Controllers\Controller;
 use App\Http\Requests\CompanyRequest;
 use App\Http\Resources\CompanyResource;
 use App\Models\Company;
-use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
 /**
  * DO NOT EDIT.
@@ -726,16 +774,16 @@ use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
  * App\Http\Controllers\CompanyController (the extension class
  * that extends this one).
  */
-abstract class CompanyControllerBase extends Controller
+abstract class CompanyControllerBase extends \App\Http\Controllers\Controller
 {
-    public function index(): AnonymousResourceCollection
+    public function index(): \Illuminate\Http\Resources\Json\AnonymousResourceCollection
     {
         $query = Company::query();
 
         return CompanyResource::collection($query->paginate(25));
     }
 
-    public function store(CompanyRequest $request): JsonResponse
+    public function store(CompanyRequest $request): \Illuminate\Http\JsonResponse
     {
         $record = Company::create($request->validated());
         $record->refresh();
@@ -757,7 +805,7 @@ abstract class CompanyControllerBase extends Controller
         return new CompanyResource($company->fresh());
     }
 
-    public function destroy(Company $company): JsonResponse
+    public function destroy(Company $company): \Illuminate\Http\JsonResponse
     {
         $company->delete();
 
@@ -772,12 +820,9 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Generated;
 
-use App\Http\Controllers\Controller;
 use App\Http\Requests\EventRequest;
 use App\Http\Resources\EventResource;
 use App\Models\Event;
-use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
 /**
  * DO NOT EDIT.
@@ -789,16 +834,16 @@ use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
  * App\Http\Controllers\EventController (the extension class
  * that extends this one).
  */
-abstract class EventControllerBase extends Controller
+abstract class EventControllerBase extends \App\Http\Controllers\Controller
 {
-    public function index(): AnonymousResourceCollection
+    public function index(): \Illuminate\Http\Resources\Json\AnonymousResourceCollection
     {
         $query = Event::query();
 
         return EventResource::collection($query->paginate(25));
     }
 
-    public function store(EventRequest $request): JsonResponse
+    public function store(EventRequest $request): \Illuminate\Http\JsonResponse
     {
         $record = Event::create($request->validated());
         $record->refresh();
@@ -820,7 +865,7 @@ abstract class EventControllerBase extends Controller
         return new EventResource($event->fresh());
     }
 
-    public function destroy(Event $event): JsonResponse
+    public function destroy(Event $event): \Illuminate\Http\JsonResponse
     {
         $event->delete();
 
@@ -835,12 +880,9 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Generated;
 
-use App\Http\Controllers\Controller;
 use App\Http\Requests\ImageRequest;
 use App\Http\Resources\ImageResource;
 use App\Models\Image;
-use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
 /**
  * DO NOT EDIT.
@@ -852,16 +894,16 @@ use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
  * App\Http\Controllers\ImageController (the extension class
  * that extends this one).
  */
-abstract class ImageControllerBase extends Controller
+abstract class ImageControllerBase extends \App\Http\Controllers\Controller
 {
-    public function index(): AnonymousResourceCollection
+    public function index(): \Illuminate\Http\Resources\Json\AnonymousResourceCollection
     {
         $query = Image::query();
 
         return ImageResource::collection($query->paginate(25));
     }
 
-    public function store(ImageRequest $request): JsonResponse
+    public function store(ImageRequest $request): \Illuminate\Http\JsonResponse
     {
         $record = Image::create($request->validated());
         $record->refresh();
@@ -883,7 +925,7 @@ abstract class ImageControllerBase extends Controller
         return new ImageResource($image->fresh());
     }
 
-    public function destroy(Image $image): JsonResponse
+    public function destroy(Image $image): \Illuminate\Http\JsonResponse
     {
         $image->delete();
 
@@ -898,10 +940,8 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Generated;
 
-use App\Http\Controllers\Controller;
 use App\Http\Resources\LedgerResource;
 use App\Models\Ledger;
-use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
 /**
  * DO NOT EDIT.
@@ -916,9 +956,9 @@ use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
  * The UDO declares `writes: "readonly"`, so no store, update or
  * destroy is generated and only index and show are routed.
  */
-abstract class LedgerControllerBase extends Controller
+abstract class LedgerControllerBase extends \App\Http\Controllers\Controller
 {
-    public function index(): AnonymousResourceCollection
+    public function index(): \Illuminate\Http\Resources\Json\AnonymousResourceCollection
     {
         $query = Ledger::query();
         $query->orderBy('recorded_at', 'desc');
@@ -939,12 +979,9 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Generated;
 
-use App\Http\Controllers\Controller;
 use App\Http\Requests\OrderRequest;
 use App\Http\Resources\OrderResource;
 use App\Models\Order;
-use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
 /**
  * DO NOT EDIT.
@@ -956,18 +993,44 @@ use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
  * App\Http\Controllers\OrderController (the extension class
  * that extends this one).
  */
-abstract class OrderControllerBase extends Controller
+abstract class OrderControllerBase extends \App\Http\Controllers\Controller
 {
-    public function index(): AnonymousResourceCollection
+    public function index(): \Illuminate\Http\Resources\Json\AnonymousResourceCollection
     {
         $query = Order::query();
         $query->with(['customer']);
         $query->orderBy('created_at', 'desc');
+        $search = request()->query('q');
+        // A term as Laravel's input normalisation leaves it: text, not blank,
+        // valid UTF-8 and with no NUL, which PostgreSQL refuses in text;
+        // anything else searches nothing (docs/WIRE.md 10.1).
+        $searching = is_string($search) && $search !== '' && mb_check_encoding($search, 'UTF-8') && ! str_contains($search, "\0");
+        if ($searching) {
+            // Any search column contains the term, case folded by the
+            // database on both sides. The binary collation keeps MySQL and
+            // MariaDB from also ignoring accents, as PostgreSQL does not, and
+            // SQLite has no escape character unless told.
+            $like = '%'.addcslashes($search, '\\%_').'%';
+            $match = 'lower(%s) like lower(?)'.match ($query->getConnection()->getDriverName()) {
+                'mysql', 'mariadb' => ' collate utf8mb4_bin',
+                'sqlite' => " escape '\\'",
+                default => '',
+            };
+            $grammar = $query->getQuery()->getGrammar();
+            $query->where(function ($where) use ($like, $match, $grammar): void {
+                $where->whereRaw(sprintf($match, $grammar->wrap('reference')), [$like]);
+            });
+        }
 
-        return OrderResource::collection($query->paginate(25));
+        $page = $query->paginate(25);
+        if ($searching) {
+            $page->appends('q', $search);
+        }
+
+        return OrderResource::collection($page);
     }
 
-    public function store(OrderRequest $request): JsonResponse
+    public function store(OrderRequest $request): \Illuminate\Http\JsonResponse
     {
         $record = Order::create($request->validated());
         $record->refresh();
@@ -980,6 +1043,7 @@ abstract class OrderControllerBase extends Controller
     public function show(Order $order): OrderResource
     {
         $order->load(['customer']);
+
         return new OrderResource($order);
     }
 
@@ -990,7 +1054,7 @@ abstract class OrderControllerBase extends Controller
         return new OrderResource($order->fresh());
     }
 
-    public function destroy(Order $order): JsonResponse
+    public function destroy(Order $order): \Illuminate\Http\JsonResponse
     {
         $order->delete();
 
@@ -1005,12 +1069,9 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Generated;
 
-use App\Http\Controllers\Controller;
 use App\Http\Requests\PersonRequest;
 use App\Http\Resources\PersonResource;
 use App\Models\Person;
-use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
 /**
  * DO NOT EDIT.
@@ -1022,16 +1083,16 @@ use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
  * App\Http\Controllers\PersonController (the extension class
  * that extends this one).
  */
-abstract class PersonControllerBase extends Controller
+abstract class PersonControllerBase extends \App\Http\Controllers\Controller
 {
-    public function index(): AnonymousResourceCollection
+    public function index(): \Illuminate\Http\Resources\Json\AnonymousResourceCollection
     {
         $query = Person::query();
 
         return PersonResource::collection($query->paginate(25));
     }
 
-    public function store(PersonRequest $request): JsonResponse
+    public function store(PersonRequest $request): \Illuminate\Http\JsonResponse
     {
         $record = Person::create($request->validated());
         $record->refresh();
@@ -1053,7 +1114,7 @@ abstract class PersonControllerBase extends Controller
         return new PersonResource($person->fresh());
     }
 
-    public function destroy(Person $person): JsonResponse
+    public function destroy(Person $person): \Illuminate\Http\JsonResponse
     {
         $person->delete();
 
@@ -1068,12 +1129,9 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Generated;
 
-use App\Http\Controllers\Controller;
 use App\Http\Requests\ProductRequest;
 use App\Http\Resources\ProductResource;
 use App\Models\Product;
-use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
 /**
  * DO NOT EDIT.
@@ -1085,9 +1143,9 @@ use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
  * App\Http\Controllers\ProductController (the extension class
  * that extends this one).
  */
-abstract class ProductControllerBase extends Controller
+abstract class ProductControllerBase extends \App\Http\Controllers\Controller
 {
-    public function index(): AnonymousResourceCollection
+    public function index(): \Illuminate\Http\Resources\Json\AnonymousResourceCollection
     {
         $query = Product::query();
         $query->with(['category']);
@@ -1096,7 +1154,7 @@ abstract class ProductControllerBase extends Controller
         return ProductResource::collection($query->paginate(50));
     }
 
-    public function store(ProductRequest $request): JsonResponse
+    public function store(ProductRequest $request): \Illuminate\Http\JsonResponse
     {
         $record = Product::create($request->validated());
         $record->refresh();
@@ -1109,6 +1167,7 @@ abstract class ProductControllerBase extends Controller
     public function show(Product $product): ProductResource
     {
         $product->load(['category']);
+
         return new ProductResource($product);
     }
 
@@ -1119,7 +1178,7 @@ abstract class ProductControllerBase extends Controller
         return new ProductResource($product->fresh());
     }
 
-    public function destroy(Product $product): JsonResponse
+    public function destroy(Product $product): \Illuminate\Http\JsonResponse
     {
         $product->delete();
 
@@ -1134,12 +1193,9 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Generated;
 
-use App\Http\Controllers\Controller;
 use App\Http\Requests\ProfileRequest;
 use App\Http\Resources\ProfileResource;
 use App\Models\Profile;
-use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
 /**
  * DO NOT EDIT.
@@ -1151,16 +1207,16 @@ use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
  * App\Http\Controllers\ProfileController (the extension class
  * that extends this one).
  */
-abstract class ProfileControllerBase extends Controller
+abstract class ProfileControllerBase extends \App\Http\Controllers\Controller
 {
-    public function index(): AnonymousResourceCollection
+    public function index(): \Illuminate\Http\Resources\Json\AnonymousResourceCollection
     {
         $query = Profile::query();
 
         return ProfileResource::collection($query->paginate(25));
     }
 
-    public function store(ProfileRequest $request): JsonResponse
+    public function store(ProfileRequest $request): \Illuminate\Http\JsonResponse
     {
         $record = Profile::create($request->validated());
         $record->refresh();
@@ -1182,7 +1238,7 @@ abstract class ProfileControllerBase extends Controller
         return new ProfileResource($profile->fresh());
     }
 
-    public function destroy(Profile $profile): JsonResponse
+    public function destroy(Profile $profile): \Illuminate\Http\JsonResponse
     {
         $profile->delete();
 
@@ -1197,12 +1253,9 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Generated;
 
-use App\Http\Controllers\Controller;
 use App\Http\Requests\ProjectRequest;
 use App\Http\Resources\ProjectResource;
 use App\Models\Project;
-use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
 /**
  * DO NOT EDIT.
@@ -1214,9 +1267,9 @@ use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
  * App\Http\Controllers\ProjectController (the extension class
  * that extends this one).
  */
-abstract class ProjectControllerBase extends Controller
+abstract class ProjectControllerBase extends \App\Http\Controllers\Controller
 {
-    public function index(): AnonymousResourceCollection
+    public function index(): \Illuminate\Http\Resources\Json\AnonymousResourceCollection
     {
         $query = Project::query();
         $query->where('owner_id', auth()->id());
@@ -1226,7 +1279,7 @@ abstract class ProjectControllerBase extends Controller
         return ProjectResource::collection($query->paginate(2));
     }
 
-    public function store(ProjectRequest $request): JsonResponse
+    public function store(ProjectRequest $request): \Illuminate\Http\JsonResponse
     {
         $data = $request->validated();
         $data['owner_id'] = auth()->id();
@@ -1244,6 +1297,7 @@ abstract class ProjectControllerBase extends Controller
         $this->authorizeOwnership($project);
 
         $project->load(['client']);
+
         return new ProjectResource($project);
     }
 
@@ -1256,7 +1310,7 @@ abstract class ProjectControllerBase extends Controller
         return new ProjectResource($project->fresh());
     }
 
-    public function destroy(Project $project): JsonResponse
+    public function destroy(Project $project): \Illuminate\Http\JsonResponse
     {
         $this->authorizeOwnership($project);
 
@@ -1282,12 +1336,9 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Generated;
 
-use App\Http\Controllers\Controller;
 use App\Http\Requests\TagRequest;
 use App\Http\Resources\TagResource;
 use App\Models\Tag;
-use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
 /**
  * DO NOT EDIT.
@@ -1299,16 +1350,16 @@ use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
  * App\Http\Controllers\TagController (the extension class
  * that extends this one).
  */
-abstract class TagControllerBase extends Controller
+abstract class TagControllerBase extends \App\Http\Controllers\Controller
 {
-    public function index(): AnonymousResourceCollection
+    public function index(): \Illuminate\Http\Resources\Json\AnonymousResourceCollection
     {
         $query = Tag::query();
 
         return TagResource::collection($query->paginate(25));
     }
 
-    public function store(TagRequest $request): JsonResponse
+    public function store(TagRequest $request): \Illuminate\Http\JsonResponse
     {
         $record = Tag::create($request->validated());
         $record->refresh();
@@ -1330,7 +1381,7 @@ abstract class TagControllerBase extends Controller
         return new TagResource($tag->fresh());
     }
 
-    public function destroy(Tag $tag): JsonResponse
+    public function destroy(Tag $tag): \Illuminate\Http\JsonResponse
     {
         $tag->delete();
 
@@ -2571,6 +2622,7 @@ declare(strict_types=1);
 namespace App\Models;
 
 use App\Models\Generated\ArticleBase;
+use Illuminate\Database\Eloquent\Builder;
 
 /**
  * Article model.
@@ -2585,7 +2637,17 @@ use App\Models\Generated\ArticleBase;
  */
 class Article extends ArticleBase
 {
-    //
+    /**
+     * The `published` scope, which the generated index applies (the UDO's
+     * controller.scopes): keep only the rows the list shows. Until it
+     * filters, the index lists every row.
+     *
+     * @param  Builder<self>  $query
+     */
+    public function scopePublished(Builder $query): void
+    {
+        //
+    }
 }
 
 ===== app/Models/Comment.php =====
@@ -3833,15 +3895,14 @@ declare(strict_types=1);
 namespace Database\Factories;
 
 use App\Models\Article;
-use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
- * @extends Factory<Article>
+ * @extends \Illuminate\Database\Eloquent\Factories\Factory<Article>
  *
  * Auto-generated from the Article UDO by udo-gen.
  * Override defaults at the call site (e.g. ::factory()->state(['code' => '1234'])).
  */
-class ArticleFactory extends Factory
+class ArticleFactory extends \Illuminate\Database\Eloquent\Factories\Factory
 {
     /** @var class-string<\Illuminate\Database\Eloquent\Model> */
     protected $model = Article::class;
@@ -3853,7 +3914,7 @@ class ArticleFactory extends Factory
     {
         return [
             'title' => fake()->text(50),
-            'slug' => rtrim(substr(fake()->slug(), 0, 255), '-'),
+            'slug' => rtrim(substr(fake()->unique()->slug(), 0, 255), '-'),
             'body' => fake()->paragraphs(3, true),
             'excerpt' => fake()->paragraph(),
             'status' => 'draft',
@@ -3861,7 +3922,7 @@ class ArticleFactory extends Factory
             'rating' => (string) fake()->randomFloat(2, 0, 9999),
             'is_featured' => false,
             'metadata' => ['example' => fake()->word()],
-            'external_id' => fake()->uuid(),
+            'external_id' => fake()->unique()->uuid(),
             'author_id' => \App\Models\User::factory(),
             'published_at' => null,
         ];
@@ -3876,15 +3937,14 @@ declare(strict_types=1);
 namespace Database\Factories;
 
 use App\Models\Comment;
-use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
- * @extends Factory<Comment>
+ * @extends \Illuminate\Database\Eloquent\Factories\Factory<Comment>
  *
  * Auto-generated from the Comment UDO by udo-gen.
  * Override defaults at the call site (e.g. ::factory()->state(['code' => '1234'])).
  */
-class CommentFactory extends Factory
+class CommentFactory extends \Illuminate\Database\Eloquent\Factories\Factory
 {
     /** @var class-string<\Illuminate\Database\Eloquent\Model> */
     protected $model = Comment::class;
@@ -3913,15 +3973,14 @@ declare(strict_types=1);
 namespace Database\Factories;
 
 use App\Models\Company;
-use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
- * @extends Factory<Company>
+ * @extends \Illuminate\Database\Eloquent\Factories\Factory<Company>
  *
  * Auto-generated from the Company UDO by udo-gen.
  * Override defaults at the call site (e.g. ::factory()->state(['code' => '1234'])).
  */
-class CompanyFactory extends Factory
+class CompanyFactory extends \Illuminate\Database\Eloquent\Factories\Factory
 {
     /** @var class-string<\Illuminate\Database\Eloquent\Model> */
     protected $model = Company::class;
@@ -3950,15 +4009,14 @@ declare(strict_types=1);
 namespace Database\Factories;
 
 use App\Models\Event;
-use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
- * @extends Factory<Event>
+ * @extends \Illuminate\Database\Eloquent\Factories\Factory<Event>
  *
  * Auto-generated from the Event UDO by udo-gen.
  * Override defaults at the call site (e.g. ::factory()->state(['code' => '1234'])).
  */
-class EventFactory extends Factory
+class EventFactory extends \Illuminate\Database\Eloquent\Factories\Factory
 {
     /** @var class-string<\Illuminate\Database\Eloquent\Model> */
     protected $model = Event::class;
@@ -3974,7 +4032,7 @@ class EventFactory extends Factory
             'starts_at' => fake()->dateTime(),
             'ends_at' => fake()->dateTime(),
             'all_day' => false,
-            'start_time' => fake()->time(),
+            'start_time' => null,
             'capacity' => fake()->numberBetween(1, 100000),
             'priority' => 2,
             'color' => fake()->regexify('[A-Za-z0-9]{7}'),
@@ -3991,15 +4049,14 @@ declare(strict_types=1);
 namespace Database\Factories;
 
 use App\Models\Image;
-use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
- * @extends Factory<Image>
+ * @extends \Illuminate\Database\Eloquent\Factories\Factory<Image>
  *
  * Auto-generated from the Image UDO by udo-gen.
  * Override defaults at the call site (e.g. ::factory()->state(['code' => '1234'])).
  */
-class ImageFactory extends Factory
+class ImageFactory extends \Illuminate\Database\Eloquent\Factories\Factory
 {
     /** @var class-string<\Illuminate\Database\Eloquent\Model> */
     protected $model = Image::class;
@@ -4027,15 +4084,14 @@ declare(strict_types=1);
 namespace Database\Factories;
 
 use App\Models\Ledger;
-use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
- * @extends Factory<Ledger>
+ * @extends \Illuminate\Database\Eloquent\Factories\Factory<Ledger>
  *
  * Auto-generated from the Ledger UDO by udo-gen.
  * Override defaults at the call site (e.g. ::factory()->state(['code' => '1234'])).
  */
-class LedgerFactory extends Factory
+class LedgerFactory extends \Illuminate\Database\Eloquent\Factories\Factory
 {
     /** @var class-string<\Illuminate\Database\Eloquent\Model> */
     protected $model = Ledger::class;
@@ -4046,7 +4102,7 @@ class LedgerFactory extends Factory
     public function definition(): array
     {
         return [
-            'reference' => fake()->text(32),
+            'reference' => fake()->unique()->text(32),
             'state' => 'open',
             'balance' => (string) fake()->randomFloat(2, 0, 9999),
             'recorded_at' => fake()->dateTime(),
@@ -4062,15 +4118,14 @@ declare(strict_types=1);
 namespace Database\Factories;
 
 use App\Models\Order;
-use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
- * @extends Factory<Order>
+ * @extends \Illuminate\Database\Eloquent\Factories\Factory<Order>
  *
  * Auto-generated from the Order UDO by udo-gen.
  * Override defaults at the call site (e.g. ::factory()->state(['code' => '1234'])).
  */
-class OrderFactory extends Factory
+class OrderFactory extends \Illuminate\Database\Eloquent\Factories\Factory
 {
     /** @var class-string<\Illuminate\Database\Eloquent\Model> */
     protected $model = Order::class;
@@ -4081,7 +4136,7 @@ class OrderFactory extends Factory
     public function definition(): array
     {
         return [
-            'reference' => fake()->text(32),
+            'reference' => fake()->unique()->text(32),
             'customer_id' => \App\Models\User::factory(),
             'status' => 'pending',
             'subtotal' => (string) fake()->randomFloat(2, 0, 9999),
@@ -4104,15 +4159,14 @@ declare(strict_types=1);
 namespace Database\Factories;
 
 use App\Models\Person;
-use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
- * @extends Factory<Person>
+ * @extends \Illuminate\Database\Eloquent\Factories\Factory<Person>
  *
  * Auto-generated from the Person UDO by udo-gen.
  * Override defaults at the call site (e.g. ::factory()->state(['code' => '1234'])).
  */
-class PersonFactory extends Factory
+class PersonFactory extends \Illuminate\Database\Eloquent\Factories\Factory
 {
     /** @var class-string<\Illuminate\Database\Eloquent\Model> */
     protected $model = Person::class;
@@ -4127,7 +4181,7 @@ class PersonFactory extends Factory
             'last_name' => fake()->text(50),
             'email' => fake()->safeEmail(),
             'company_id' => null,
-            'ssn' => fake()->uuid(),
+            'ssn' => fake()->unique()->uuid(),
         ];
     }
 }
@@ -4140,15 +4194,14 @@ declare(strict_types=1);
 namespace Database\Factories;
 
 use App\Models\Product;
-use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
- * @extends Factory<Product>
+ * @extends \Illuminate\Database\Eloquent\Factories\Factory<Product>
  *
  * Auto-generated from the Product UDO by udo-gen.
  * Override defaults at the call site (e.g. ::factory()->state(['code' => '1234'])).
  */
-class ProductFactory extends Factory
+class ProductFactory extends \Illuminate\Database\Eloquent\Factories\Factory
 {
     /** @var class-string<\Illuminate\Database\Eloquent\Model> */
     protected $model = Product::class;
@@ -4160,7 +4213,7 @@ class ProductFactory extends Factory
     {
         return [
             'title' => fake()->text(50),
-            'slug' => rtrim(substr(fake()->slug(), 0, 255), '-'),
+            'slug' => rtrim(substr(fake()->unique()->slug(), 0, 255), '-'),
             'description' => fake()->paragraph(),
             'price' => (string) fake()->randomFloat(2, 0, 9999),
             'status' => 'draft',
@@ -4179,15 +4232,14 @@ declare(strict_types=1);
 namespace Database\Factories;
 
 use App\Models\Profile;
-use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
- * @extends Factory<Profile>
+ * @extends \Illuminate\Database\Eloquent\Factories\Factory<Profile>
  *
  * Auto-generated from the Profile UDO by udo-gen.
  * Override defaults at the call site (e.g. ::factory()->state(['code' => '1234'])).
  */
-class ProfileFactory extends Factory
+class ProfileFactory extends \Illuminate\Database\Eloquent\Factories\Factory
 {
     /** @var class-string<\Illuminate\Database\Eloquent\Model> */
     protected $model = Profile::class;
@@ -4203,7 +4255,7 @@ class ProfileFactory extends Factory
             'avatar_url' => fake()->url(),
             'website' => fake()->url(),
             'twitter_handle' => fake()->text(15),
-            'birthday' => fake()->date(),
+            'birthday' => null,
         ];
     }
 }
@@ -4216,15 +4268,14 @@ declare(strict_types=1);
 namespace Database\Factories;
 
 use App\Models\Project;
-use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
- * @extends Factory<Project>
+ * @extends \Illuminate\Database\Eloquent\Factories\Factory<Project>
  *
  * Auto-generated from the Project UDO by udo-gen.
  * Override defaults at the call site (e.g. ::factory()->state(['code' => '1234'])).
  */
-class ProjectFactory extends Factory
+class ProjectFactory extends \Illuminate\Database\Eloquent\Factories\Factory
 {
     /** @var class-string<\Illuminate\Database\Eloquent\Model> */
     protected $model = Project::class;
@@ -4238,7 +4289,7 @@ class ProjectFactory extends Factory
             'organisation_id' => \App\Models\Organisation::factory(),
             'owner_id' => \App\Models\User::factory(),
             'client_id' => null,
-            'name' => fake()->text(50),
+            'name' => fake()->unique()->text(50),
             'code' => fake()->uuid(),
             'budget' => (string) fake()->randomFloat(2, 0, 9999),
             'hours' => fake()->randomFloat(2, 0, 9999),
@@ -4246,7 +4297,7 @@ class ProjectFactory extends Factory
             'active' => true,
             'starts_on' => fake()->date(),
             'kickoff_at' => null,
-            'daily_standup' => fake()->time(),
+            'daily_standup' => null,
             'settings' => ['example' => fake()->word()],
             'status' => 'draft',
             'secret_token' => fake()->text(50),
@@ -4262,15 +4313,14 @@ declare(strict_types=1);
 namespace Database\Factories;
 
 use App\Models\Tag;
-use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
- * @extends Factory<Tag>
+ * @extends \Illuminate\Database\Eloquent\Factories\Factory<Tag>
  *
  * Auto-generated from the Tag UDO by udo-gen.
  * Override defaults at the call site (e.g. ::factory()->state(['code' => '1234'])).
  */
-class TagFactory extends Factory
+class TagFactory extends \Illuminate\Database\Eloquent\Factories\Factory
 {
     /** @var class-string<\Illuminate\Database\Eloquent\Model> */
     protected $model = Tag::class;
@@ -4281,7 +4331,7 @@ class TagFactory extends Factory
     public function definition(): array
     {
         return [
-            'name' => fake()->text(50),
+            'name' => fake()->unique()->text(50),
             'slug' => rtrim(substr(fake()->slug(), 0, 60), '-'),
         ];
     }
@@ -4295,15 +4345,14 @@ declare(strict_types=1);
 namespace Database\Factories;
 
 use App\Models\VerificationCode;
-use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
- * @extends Factory<VerificationCode>
+ * @extends \Illuminate\Database\Eloquent\Factories\Factory<VerificationCode>
  *
  * Auto-generated from the VerificationCode UDO by udo-gen.
  * Override defaults at the call site (e.g. ::factory()->state(['code' => '1234'])).
  */
-class VerificationCodeFactory extends Factory
+class VerificationCodeFactory extends \Illuminate\Database\Eloquent\Factories\Factory
 {
     /** @var class-string<\Illuminate\Database\Eloquent\Model> */
     protected $model = VerificationCode::class;
@@ -7250,8 +7299,11 @@ export const fields = {
   published_at: { type: 'dateTime', nullable: true },
 } as const;
 
-/** Zod schema for create (POST). */
-export const createSchema = z.object({
+/**
+ * The writable fields as a plain object schema, on every resource: use it for
+ * `.shape`, `.extend()` and `.pick()`, which a refined createSchema lacks.
+ */
+export const createFields = z.object({
   title: z.string().min(1).max(255),
   slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'Must be kebab-case').min(1).max(255),
   body: z.string().nullable().optional(),
@@ -7266,8 +7318,11 @@ export const createSchema = z.object({
   published_at: z.string().datetime({ offset: true }).nullable().optional(),
 });
 
+/** Zod schema for create (POST). */
+export const createSchema = createFields;
+
 /** Zod schema for update (PATCH/PUT). All fields optional. */
-export const updateSchema = createSchema.partial();
+export const updateSchema = createFields.partial();
 
 /** Type derived from createSchema. Use as the input type for new records. */
 export type Create = z.infer<typeof createSchema>;
@@ -7372,6 +7427,23 @@ export const relatedSchema = z.object({
 /** API endpoint for this resource. */
 export const endpoint = '/api/articles' as const;
 
+/**
+ * Whether index answers a page at a time (`{ data, links, meta }`) or, when
+ * false, the whole collection at once (`{ data }`).
+ */
+export const paginated = true as const;
+
+/** The text columns index searches with `?q=`: any of them contains the term, ignoring case. */
+export const searchColumns = ['title', 'body'] as const;
+
+/** The query index reads. */
+export type ListParams = {
+  /** Search term; blank searches nothing. */
+  q?: string;
+  /** Page number, from 1. */
+  page?: number;
+};
+
 /** TanStack Query key prefix. */
 export const queryKey = ['articles'] as const;
 
@@ -7383,23 +7455,41 @@ export const labelKey = 'articles' as const;
 // DO NOT EDIT. Regenerate with `udo gen Article`.
 
 import { defineResource } from '@/lib/urpc/client';
-import {
-  endpoint,
-  queryKey,
-  createSchema,
-  updateSchema,
-  type Shape,
-  type Create,
-  type Update,
-} from './Article';
+import { endpoint, queryKey, createSchema, updateSchema, type Shape, type Create, type Update, type ListParams } from './Article';
 
-/** Typed CRUD client for the Article resource. */
-export const article = defineResource<Shape, Create, Update>({
+const client = defineResource<Shape, Create, Update>({
   endpoint,
   queryKey,
   createSchema,
   updateSchema,
 });
+
+/**
+ * Typed CRUD client for the Article resource.
+ *
+ * The list calls take `{ q }` to search the columns the UDO names.
+ */
+export const article: {
+  readonly endpoint: string;
+  readonly queryKey: readonly string[];
+  list(params?: ListParams): Promise<Shape[]>;
+  listPage(params?: ListParams): ReturnType<typeof client.listPage>;
+  listAll(params?: ListParams): Promise<Shape[]>;
+  get(key: number | string): Promise<Shape>;
+  create(input: Create): Promise<Shape>;
+  update(key: number | string, input: Update): Promise<Shape>;
+  remove(key: number | string): Promise<void>;
+} = {
+  endpoint: client.endpoint,
+  queryKey: client.queryKey,
+  list: client.list,
+  listPage: client.listPage,
+  listAll: client.listAll,
+  get: client.get,
+  create: client.create,
+  update: client.update,
+  remove: client.remove,
+};
 
 ===== resources/js/udo/Comment.ts =====
 // AUTO-GENERATED from the Comment UDO by udo-gen.
@@ -7422,8 +7512,11 @@ export const fields = {
   parent_id: { type: 'foreignId', nullable: true },
 } as const;
 
-/** Zod schema for create (POST). */
-export const createSchema = z.object({
+/**
+ * The writable fields as a plain object schema, on every resource: use it for
+ * `.shape`, `.extend()` and `.pick()`, which a refined createSchema lacks.
+ */
+export const createFields = z.object({
   body: z.string().min(1).max(2000),
   status: z.enum(['pending', 'approved', 'spam']),
   is_pinned: z.boolean().optional(),
@@ -7432,8 +7525,11 @@ export const createSchema = z.object({
   parent_id: z.number().int().nonnegative().nullable().optional(),
 });
 
+/** Zod schema for create (POST). */
+export const createSchema = createFields;
+
 /** Zod schema for update (PATCH/PUT). All fields optional. */
-export const updateSchema = createSchema.partial();
+export const updateSchema = createFields.partial();
 
 /** Type derived from createSchema. Use as the input type for new records. */
 export type Create = z.infer<typeof createSchema>;
@@ -7513,6 +7609,12 @@ export const relatedSchema = z.object({
 /** API endpoint for this resource. */
 export const endpoint = '/api/comments' as const;
 
+/**
+ * Whether index answers a page at a time (`{ data, links, meta }`) or, when
+ * false, the whole collection at once (`{ data }`).
+ */
+export const paginated = true as const;
+
 /** TanStack Query key prefix. */
 export const queryKey = ['comments'] as const;
 
@@ -7563,8 +7665,11 @@ export const fields = {
   employee_count: { type: 'unsignedInteger' },
 } as const;
 
-/** Zod schema for create (POST). */
-export const createSchema = z.object({
+/**
+ * The writable fields as a plain object schema, on every resource: use it for
+ * `.shape`, `.extend()` and `.pick()`, which a refined createSchema lacks.
+ */
+export const createFields = z.object({
   name: z.string().min(1).max(200),
   email: z.string().email().min(1),
   phone: z.string().nullable().optional(),
@@ -7573,8 +7678,11 @@ export const createSchema = z.object({
   employee_count: z.number().int().nonnegative().optional(),
 });
 
+/** Zod schema for create (POST). */
+export const createSchema = createFields;
+
 /** Zod schema for update (PATCH/PUT). All fields optional. */
-export const updateSchema = createSchema.partial();
+export const updateSchema = createFields.partial();
 
 /** Type derived from createSchema. Use as the input type for new records. */
 export type Create = z.infer<typeof createSchema>;
@@ -7650,6 +7758,12 @@ export const relatedSchema = z.object({
 /** API endpoint for this resource. */
 export const endpoint = '/api/companies' as const;
 
+/**
+ * Whether index answers a page at a time (`{ data, links, meta }`) or, when
+ * false, the whole collection at once (`{ data }`).
+ */
+export const paginated = true as const;
+
 /** TanStack Query key prefix. */
 export const queryKey = ['companies'] as const;
 
@@ -7703,8 +7817,11 @@ export const fields = {
   organizer_id: { type: 'foreignId', required: true },
 } as const;
 
-/** Zod schema for create (POST). */
-export const createSchema = z.object({
+/**
+ * The writable fields as a plain object schema, on every resource: use it for
+ * `.shape`, `.extend()` and `.pick()`, which a refined createSchema lacks.
+ */
+export const createFields = z.object({
   title: z.string().min(1).max(255),
   description: z.string().nullable().optional(),
   starts_at: z.string().datetime({ offset: true }),
@@ -7717,8 +7834,11 @@ export const createSchema = z.object({
   organizer_id: z.number().int().nonnegative(),
 });
 
+/** Zod schema for create (POST). */
+export const createSchema = createFields;
+
 /** Zod schema for update (PATCH/PUT). All fields optional. */
-export const updateSchema = createSchema.partial();
+export const updateSchema = createFields.partial();
 
 /** Type derived from createSchema. Use as the input type for new records. */
 export type Create = z.infer<typeof createSchema>;
@@ -7809,6 +7929,12 @@ export const relatedSchema = z.object({
 /** API endpoint for this resource. */
 export const endpoint = '/api/events' as const;
 
+/**
+ * Whether index answers a page at a time (`{ data, links, meta }`) or, when
+ * false, the whole collection at once (`{ data }`).
+ */
+export const paginated = true as const;
+
 /** TanStack Query key prefix. */
 export const queryKey = ['events'] as const;
 
@@ -7856,8 +7982,11 @@ export const fields = {
   size_bytes: { type: 'bigInteger', nullable: true },
 } as const;
 
-/** Zod schema for create (POST). */
-export const createSchema = z.object({
+/**
+ * The writable fields as a plain object schema, on every resource: use it for
+ * `.shape`, `.extend()` and `.pick()`, which a refined createSchema lacks.
+ */
+export const createFields = z.object({
   path: z.string().min(1).max(2048),
   alt_text: z.string().max(255).nullable().optional(),
   width: z.number().int().nonnegative().nullable().optional(),
@@ -7865,8 +7994,11 @@ export const createSchema = z.object({
   size_bytes: z.number().int().nullable().optional(),
 });
 
+/** Zod schema for create (POST). */
+export const createSchema = createFields;
+
 /** Zod schema for update (PATCH/PUT). All fields optional. */
-export const updateSchema = createSchema.partial();
+export const updateSchema = createFields.partial();
 
 /** Type derived from createSchema. Use as the input type for new records. */
 export type Create = z.infer<typeof createSchema>;
@@ -7936,6 +8068,12 @@ export const relatedSchema = z.object({
 
 /** API endpoint for this resource. */
 export const endpoint = '/api/images' as const;
+
+/**
+ * Whether index answers a page at a time (`{ data, links, meta }`) or, when
+ * false, the whole collection at once (`{ data }`).
+ */
+export const paginated = true as const;
 
 /** TanStack Query key prefix. */
 export const queryKey = ['images'] as const;
@@ -8044,6 +8182,12 @@ export const relatedSchema = z.object({
 /** API endpoint for this resource. */
 export const endpoint = '/api/ledgers' as const;
 
+/**
+ * Whether index answers a page at a time (`{ data, links, meta }`) or, when
+ * false, the whole collection at once (`{ data }`).
+ */
+export const paginated = true as const;
+
 /** TanStack Query key prefix. */
 export const queryKey = ['ledgers'] as const;
 
@@ -8097,8 +8241,11 @@ export const fields = {
   shipped_at: { type: 'timestamp', nullable: true },
 } as const;
 
-/** Zod schema for create (POST). */
-export const createSchema = z.object({
+/**
+ * The writable fields as a plain object schema, on every resource: use it for
+ * `.shape`, `.extend()` and `.pick()`, which a refined createSchema lacks.
+ */
+export const createFields = z.object({
   reference: z.string().min(1).max(32),
   customer_id: z.number().int().nonnegative(),
   status: z.enum(['pending', 'paid', 'shipped', 'delivered', 'cancelled', 'refunded']),
@@ -8112,8 +8259,11 @@ export const createSchema = z.object({
   shipped_at: z.string().datetime({ offset: true }).nullable().optional(),
 });
 
+/** Zod schema for create (POST). */
+export const createSchema = createFields;
+
 /** Zod schema for update (PATCH/PUT). All fields optional. */
-export const updateSchema = createSchema.partial();
+export const updateSchema = createFields.partial();
 
 /** Type derived from createSchema. Use as the input type for new records. */
 export type Create = z.infer<typeof createSchema>;
@@ -8210,6 +8360,23 @@ export const relatedSchema = z.object({
 /** API endpoint for this resource. */
 export const endpoint = '/api/orders' as const;
 
+/**
+ * Whether index answers a page at a time (`{ data, links, meta }`) or, when
+ * false, the whole collection at once (`{ data }`).
+ */
+export const paginated = true as const;
+
+/** The text columns index searches with `?q=`: any of them contains the term, ignoring case. */
+export const searchColumns = ['reference'] as const;
+
+/** The query index reads. */
+export type ListParams = {
+  /** Search term; blank searches nothing. */
+  q?: string;
+  /** Page number, from 1. */
+  page?: number;
+};
+
 /** TanStack Query key prefix. */
 export const queryKey = ['orders'] as const;
 
@@ -8221,23 +8388,41 @@ export const labelKey = 'orders' as const;
 // DO NOT EDIT. Regenerate with `udo gen Order`.
 
 import { defineResource } from '@/lib/urpc/client';
-import {
-  endpoint,
-  queryKey,
-  createSchema,
-  updateSchema,
-  type Shape,
-  type Create,
-  type Update,
-} from './Order';
+import { endpoint, queryKey, createSchema, updateSchema, type Shape, type Create, type Update, type ListParams } from './Order';
 
-/** Typed CRUD client for the Order resource. */
-export const order = defineResource<Shape, Create, Update>({
+const client = defineResource<Shape, Create, Update>({
   endpoint,
   queryKey,
   createSchema,
   updateSchema,
 });
+
+/**
+ * Typed CRUD client for the Order resource.
+ *
+ * The list calls take `{ q }` to search the columns the UDO names.
+ */
+export const order: {
+  readonly endpoint: string;
+  readonly queryKey: readonly string[];
+  list(params?: ListParams): Promise<Shape[]>;
+  listPage(params?: ListParams): ReturnType<typeof client.listPage>;
+  listAll(params?: ListParams): Promise<Shape[]>;
+  get(key: number | string): Promise<Shape>;
+  create(input: Create): Promise<Shape>;
+  update(key: number | string, input: Update): Promise<Shape>;
+  remove(key: number | string): Promise<void>;
+} = {
+  endpoint: client.endpoint,
+  queryKey: client.queryKey,
+  list: client.list,
+  listPage: client.listPage,
+  listAll: client.listAll,
+  get: client.get,
+  create: client.create,
+  update: client.update,
+  remove: client.remove,
+};
 
 ===== resources/js/udo/Person.ts =====
 // AUTO-GENERATED from the Person UDO by udo-gen.
@@ -8258,8 +8443,11 @@ export const fields = {
   ssn: { type: 'uuid', format: 'uuid', nullable: true, unique: true },
 } as const;
 
-/** Zod schema for create (POST). */
-export const createSchema = z.object({
+/**
+ * The writable fields as a plain object schema, on every resource: use it for
+ * `.shape`, `.extend()` and `.pick()`, which a refined createSchema lacks.
+ */
+export const createFields = z.object({
   first_name: z.string().min(1).max(100),
   last_name: z.string().min(1).max(100),
   email: z.string().email().nullable().optional(),
@@ -8267,8 +8455,11 @@ export const createSchema = z.object({
   ssn: z.string().uuid().nullable().optional(),
 });
 
+/** Zod schema for create (POST). */
+export const createSchema = createFields;
+
 /** Zod schema for update (PATCH/PUT). All fields optional. */
-export const updateSchema = createSchema.partial();
+export const updateSchema = createFields.partial();
 
 /** Type derived from createSchema. Use as the input type for new records. */
 export type Create = z.infer<typeof createSchema>;
@@ -8339,6 +8530,12 @@ export const relatedSchema = z.object({
 /** API endpoint for this resource. */
 export const endpoint = '/api/people' as const;
 
+/**
+ * Whether index answers a page at a time (`{ data, links, meta }`) or, when
+ * false, the whole collection at once (`{ data }`).
+ */
+export const paginated = true as const;
+
 /** TanStack Query key prefix. */
 export const queryKey = ['people'] as const;
 
@@ -8392,8 +8589,11 @@ export const fields = {
   published_at: { type: 'dateTime', nullable: true },
 } as const;
 
-/** Zod schema for create (POST). */
-export const createSchema = z.object({
+/**
+ * The writable fields as a plain object schema, on every resource: use it for
+ * `.shape`, `.extend()` and `.pick()`, which a refined createSchema lacks.
+ */
+export const createFields = z.object({
   title: z.string().min(1).max(255),
   slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'Must be kebab-case').min(1).max(255),
   description: z.string().nullable().optional(),
@@ -8404,8 +8604,11 @@ export const createSchema = z.object({
   published_at: z.string().datetime({ offset: true }).nullable().optional(),
 });
 
+/** Zod schema for create (POST). */
+export const createSchema = createFields;
+
 /** Zod schema for update (PATCH/PUT). All fields optional. */
-export const updateSchema = createSchema.partial();
+export const updateSchema = createFields.partial();
 
 /** Type derived from createSchema. Use as the input type for new records. */
 export type Create = z.infer<typeof createSchema>;
@@ -8492,6 +8695,12 @@ export const relatedSchema = z.object({
 /** API endpoint for this resource. */
 export const endpoint = '/api/products' as const;
 
+/**
+ * Whether index answers a page at a time (`{ data, links, meta }`) or, when
+ * false, the whole collection at once (`{ data }`).
+ */
+export const paginated = true as const;
+
 /** TanStack Query key prefix. */
 export const queryKey = ['products'] as const;
 
@@ -8541,8 +8750,11 @@ export const fields = {
   birthday: { type: 'date', nullable: true },
 } as const;
 
-/** Zod schema for create (POST). */
-export const createSchema = z.object({
+/**
+ * The writable fields as a plain object schema, on every resource: use it for
+ * `.shape`, `.extend()` and `.pick()`, which a refined createSchema lacks.
+ */
+export const createFields = z.object({
   user_id: z.number().int().nonnegative(),
   bio: z.string().nullable().optional(),
   avatar_url: z.string().url().nullable().optional(),
@@ -8551,8 +8763,11 @@ export const createSchema = z.object({
   birthday: z.string().date().nullable().optional(),
 });
 
+/** Zod schema for create (POST). */
+export const createSchema = createFields;
+
 /** Zod schema for update (PATCH/PUT). All fields optional. */
-export const updateSchema = createSchema.partial();
+export const updateSchema = createFields.partial();
 
 /** Type derived from createSchema. Use as the input type for new records. */
 export type Create = z.infer<typeof createSchema>;
@@ -8627,6 +8842,12 @@ export const relatedSchema = z.object({
 /** API endpoint for this resource. */
 export const endpoint = '/api/profiles' as const;
 
+/**
+ * Whether index answers a page at a time (`{ data, links, meta }`) or, when
+ * false, the whole collection at once (`{ data }`).
+ */
+export const paginated = true as const;
+
 /** TanStack Query key prefix. */
 export const queryKey = ['profiles'] as const;
 
@@ -8686,8 +8907,11 @@ export const fields = {
   secret_token: { type: 'string', nullable: true },
 } as const;
 
-/** Zod schema for create (POST). */
-export const createSchema = z.object({
+/**
+ * The writable fields as a plain object schema, on every resource: use it for
+ * `.shape`, `.extend()` and `.pick()`, which a refined createSchema lacks.
+ */
+export const createFields = z.object({
   organisation_id: z.number().int().nonnegative(),
   client_id: z.number().int().nonnegative().nullable().optional(),
   name: z.string().min(1).max(120),
@@ -8704,8 +8928,11 @@ export const createSchema = z.object({
   secret_token: z.string().nullable().optional(),
 });
 
+/** Zod schema for create (POST). */
+export const createSchema = createFields;
+
 /** Zod schema for update (PATCH/PUT). All fields optional. */
-export const updateSchema = createSchema.partial();
+export const updateSchema = createFields.partial();
 
 /** Type derived from createSchema. Use as the input type for new records. */
 export type Create = z.infer<typeof createSchema>;
@@ -8820,6 +9047,12 @@ export const relatedSchema = z.object({
 /** API endpoint for this resource. */
 export const endpoint = '/api/projects' as const;
 
+/**
+ * Whether index answers a page at a time (`{ data, links, meta }`) or, when
+ * false, the whole collection at once (`{ data }`).
+ */
+export const paginated = true as const;
+
 /** TanStack Query key prefix. */
 export const queryKey = ['projects'] as const;
 
@@ -8866,14 +9099,20 @@ export const fields = {
   slug: { type: 'string', format: 'slug', required: true, max: 60 },
 } as const;
 
-/** Zod schema for create (POST). */
-export const createSchema = z.object({
+/**
+ * The writable fields as a plain object schema, on every resource: use it for
+ * `.shape`, `.extend()` and `.pick()`, which a refined createSchema lacks.
+ */
+export const createFields = z.object({
   name: z.string().min(1).max(50),
   slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'Must be kebab-case').min(1).max(60),
 });
 
+/** Zod schema for create (POST). */
+export const createSchema = createFields;
+
 /** Zod schema for update (PATCH/PUT). All fields optional. */
-export const updateSchema = createSchema.partial();
+export const updateSchema = createFields.partial();
 
 /** Type derived from createSchema. Use as the input type for new records. */
 export type Create = z.infer<typeof createSchema>;
@@ -8933,6 +9172,12 @@ export const relatedSchema = z.object({
 /** API endpoint for this resource. */
 export const endpoint = '/api/tags' as const;
 
+/**
+ * Whether index answers a page at a time (`{ data, links, meta }`) or, when
+ * false, the whole collection at once (`{ data }`).
+ */
+export const paginated = true as const;
+
 /** TanStack Query key prefix. */
 export const queryKey = ['tags'] as const;
 
@@ -8980,8 +9225,11 @@ export const fields = {
   ip_address: { type: 'string', format: 'ipAddress', nullable: true, length: 45 },
 } as const;
 
-/** Zod schema for create (POST). */
-export const createSchema = z.object({
+/**
+ * The writable fields as a plain object schema, on every resource: use it for
+ * `.shape`, `.extend()` and `.pick()`, which a refined createSchema lacks.
+ */
+export const createFields = z.object({
   identifier: z.string().min(1).max(255),
   code: z.string().length(4),
   expires_at: z.string().datetime({ offset: true }),
@@ -8989,8 +9237,11 @@ export const createSchema = z.object({
   ip_address: z.string().regex(/^((\d{1,3}\.){3}\d{1,3}|[0-9a-fA-F:]+)$/, 'Invalid IP address').length(45).nullable().optional(),
 });
 
+/** Zod schema for create (POST). */
+export const createSchema = createFields;
+
 /** Zod schema for update (PATCH/PUT). All fields optional. */
-export const updateSchema = createSchema.partial();
+export const updateSchema = createFields.partial();
 
 /** Type derived from createSchema. Use as the input type for new records. */
 export type Create = z.infer<typeof createSchema>;
@@ -9058,6 +9309,12 @@ export const relatedSchema = z.object({
 
 /** API endpoint for this resource. */
 export const endpoint = '/api/verification-codes' as const;
+
+/**
+ * Whether index answers a page at a time (`{ data, links, meta }`) or, when
+ * false, the whole collection at once (`{ data }`).
+ */
+export const paginated = true as const;
 
 /** TanStack Query key prefix. */
 export const queryKey = ['verification-codes'] as const;

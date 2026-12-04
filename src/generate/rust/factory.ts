@@ -2,6 +2,7 @@ import type { ProjectConfig } from '../../config.js';
 import type { UdoDocument } from '../../types.js';
 import { describe, STRING_TYPES, type RustColumn } from './describe.js';
 import { MAX_WIDTH, STRUCT_LIT_WIDTH, useBlock } from './syntax.js';
+import { exclusiveRole } from '../../utils/doc.js';
 
 /**
  * The model factory (`#[factory(Model)]`), regenerated like the PHP factory. Its definition sets
@@ -99,7 +100,11 @@ export function renderFactory(
   const imports = new Set(['laravel::model::Faker', 'laravel::model::IntoCreate', 'laravel::model::create', 'laravel::model::factory', `crate::models::${r.resource}`]);
   const fields: string[] = [];
   for (const c of r.columns) {
-    if (c.nullable || (c.udo.default !== undefined && c.udo.default !== null)) continue;
+    const defaulted = c.udo.default !== undefined && c.udo.default !== null;
+    // The first column of an exclusive group holds the row's one value, so it
+    // is filled even though it is nullable; the others stay empty (None).
+    const fill = exclusiveRole(doc, c.name) === 'fill' && !defaulted;
+    if (!fill && (c.nullable || defaulted)) continue;
     const rel = r.relations.find((x) => x.kind === 'belongsTo' && x.foreignKey === c.ident);
     if (rel && rel.model !== r.resource && parentHasFactory(rel.model)) {
       imports.add(`crate::models::${rel.model}`);
@@ -110,7 +115,7 @@ export function renderFactory(
     }
     if (rel && rel.model !== r.resource) {
       plainKeys.push(`\`${c.ident}\` (${rel.model})`);
-      fields.push(`            ${c.ident}: 1,`);
+      fields.push(`            ${c.ident}: ${c.nullable ? 'Some(1)' : '1'},`);
       continue;
     }
     const value = fakeValue(c);
@@ -118,7 +123,7 @@ export function renderFactory(
     if (value.startsWith('Time::')) imports.add('laravel::time::civil::Time');
     if (value.startsWith('json!')) imports.add('serde_json::json');
     if (c.enumType) imports.add(`crate::models::${c.enumType.name}`);
-    fields.push(`            ${c.ident}: ${value},`);
+    fields.push(`            ${c.ident}: ${c.nullable ? `Some(${value})` : value},`);
   }
   const usesFake = fields.some((f) => f.includes('fake.'));
   const inline = fields.map((f) => f.trim().replace(/,$/, '')).join(', ');

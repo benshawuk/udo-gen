@@ -127,7 +127,12 @@ function buildApp(): void {
   );
 
   const routeKeyed = ['Matter', 'Invoice'].map((n) => join(wireDir, 'route-key', `${n}.udo.json`));
-  for (const udoFile of [join(wireDir, 'Project.udo.json'), ...routeKeyed, ...corpus()]) {
+  const reads = [
+    ...['Supplier', 'Berth'].map((n) => join(wireDir, 'reads', `${n}.udo.json`)),
+    // Exclusive groups, one over foreign keys, whose factory TestUdoExclusiveFactory runs.
+    join(repo, 'tests/fixtures/reads-knobs/Booking.udo.json'),
+  ];
+  for (const udoFile of [join(wireDir, 'Project.udo.json'), ...routeKeyed, ...reads, ...corpus()]) {
     udo('gen', udoFile, '--backend', 'laravel-go', '-o', app, '--no-react-page');
   }
   // The relation-write fixtures (docs/WIRE.md section 5.4).
@@ -142,6 +147,10 @@ function buildApp(): void {
   cpSync(join(app, 'udogen/hooks/hooks.go'), join(app, 'udogen/hooks/hooks.go.scaffolded'));
   cpSync(join(harness, 'udogen/hooks/hooks.go'), join(app, 'udogen/hooks/hooks.go'));
   cpSync(join(harness, 'models/project.go'), join(app, 'models/project.go'));
+  // The Berth and Supplier scopes written by hand, and a Booking extension that predates its scope.
+  cpSync(join(harness, 'models/berth.go'), join(app, 'models/berth.go'));
+  cpSync(join(harness, 'models/supplier.go'), join(app, 'models/supplier.go'));
+  cpSync(join(harness, 'models/booking.go'), join(app, 'models/booking.go'));
   cpSync(join(harness, 'tests/feature/udo_wire_test.go'), join(app, 'tests/feature/udo_wire_test.go'));
   cpSync(join(harness, 'tests/feature/udo_fixes_test.go'), join(app, 'tests/feature/udo_fixes_test.go'));
   if (!existsSync(join(app, 'node_modules'))) symlinkSync(join(repo, 'node_modules'), join(app, 'node_modules'));
@@ -149,10 +158,10 @@ function buildApp(): void {
 }
 
 function replay(url: string): { passed: string[]; output: string } {
-  const output = run('go', ['test', './tests/feature', '-run', 'Test(Wire(Exchanges|Checklist)|UdoReviewFixes)$', '-count=1', '-v'], {
+  const output = run('go', ['test', './tests/feature', '-run', 'Test(Wire(Exchanges|Checklist)|UdoReviewFixes|UdoExclusiveFactory|UdoUnwrittenScope|UdoFilledTrimsAsPHP)$', '-count=1', '-v'], {
     env: appEnv(url),
   });
-  const passed = [...output.matchAll(/--- PASS: (Test(?:Wire|UdoReviewFixes)\S*)/g)].map((m) => m[1]!);
+  const passed = [...output.matchAll(/--- PASS: (Test(?:Wire|UdoReviewFixes|UdoExclusiveFactory|UdoUnwrittenScope|UdoFilledTrimsAsPHP)\S*)/g)].map((m) => m[1]!);
   return { passed, output: redact(output) };
 }
 
@@ -274,6 +283,9 @@ describe.skipIf(!LIVE)('laravel-go live (UDO_LIVE_GO=1)', () => {
       expect(passed, output).toContain('TestWireExchanges');
       expect(passed, output).toContain('TestWireChecklist');
       expect(passed, output).toContain('TestUdoReviewFixes');
+      expect(passed, output).toContain('TestUdoExclusiveFactory');
+      expect(passed, output).toContain('TestUdoUnwrittenScope');
+      expect(passed, output).toContain('TestUdoFilledTrimsAsPHP');
       expect(passed.filter((p) => p.startsWith('TestUdoReviewFixes/')).length, output).toBe(6);
 
       expect(await urpc(database.url(), database.port)).toMatch(/URPC OK/);

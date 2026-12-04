@@ -347,6 +347,9 @@ func (r *Resource) document() *object {
 	if len(r.fields.indexes) > 0 {
 		doc.set("indexes", r.fields.indexesArray())
 	}
+	if len(r.fields.exclusive) > 0 {
+		doc.set("exclusive", r.fields.exclusiveArray())
+	}
 	if views := r.views.toObject(); !views.empty() {
 		doc.set("views", views)
 	}

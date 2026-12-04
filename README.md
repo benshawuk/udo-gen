@@ -130,6 +130,33 @@ create migration over the same filename, so the migration keeps its place in the
 run order (re-run it only if it has not been applied yet). Reach for
 `--force-scaffold` only when you genuinely want a fresh scaffold.
 
+#### Upgrading: what regeneration now changes
+
+- `search` is live and validated. It was accepted and ignored; now the index
+  filters on `?q=`, and validation refuses an empty list, a non-text, unknown,
+  dotted or repeated column, and one the API never sends (`hidden`,
+  `inResource: false`, `hashed`, encrypted).
+- `scopes` is live: each named scope narrows the index once you write it
+  (above). An existing model extension has no stub, so the index keeps every
+  row until you add the method, logging a warning once, and `udo check` lists
+  it; names must be camelCase and listed once. An existing PHP scope of that name that
+  takes arguments (`scopePublished(Builder $query, string $since)`) is not
+  called, as the index has none to give: the index keeps every row and logs
+  it, rather than fail with a 500. Give it defaults, or name another scope.
+- `exclusive` groups are validated on store and update, update against the
+  stored row, and a column in a group may no longer declare a non-null
+  `default`, nor be `ownedBy`, the tenant key, `binary`, `hashed` or
+  encrypted.
+- Every TS module exports `createFields`, the writable fields as a plain
+  `z.object`, on every resource; `createSchema` is refined (no `.shape`) on a
+  resource with `exclusive` groups.
+- Factories leave nullable `date` and `time` columns null, fill the first
+  column of each exclusive group, and draw `unique` columns from the unique
+  set.
+- PUDO's `$controller` is a typed property (`protected string $controller`):
+  a PUDO class that declares it untyped or with another type is now a PHP
+  fatal error, so declare it `protected string $controller = 'custom';`.
+
 ---
 
 ## Project config (`udo/config.json`)
@@ -272,6 +299,63 @@ controller can reuse it. `readonly` means nothing writes through this resource;
 controller, registered under your own routes, with their own payloads. In both
 cases the generated client never advertises a call the server does not answer.
 
+`writes` and `controller` are separate knobs: `controller: "custom"` routes and
+generates nothing server side, while `writes` shapes the TS and URPC surface.
+To route nothing and advertise no writes, set both (`controller: "custom"`,
+`writes: "custom"`; in PUDO `protected string $controller = 'custom';`).
+`writes: "custom"` alone still routes the generated index and show, which
+`udo validate` points out. The full matrix is in docs/SPEC.md section 3.5.
+
+### Index reads: search, scopes and unpaginated collections
+
+```jsonc
+"controller": { "mode": "auto", "search": ["name", "email"], "defaultSort": "name" }
+```
+
+`search` lists text columns that `GET /api/{table}?q=term` searches: a row
+matches when any of them contains the term, ignoring case (accents count),
+inside the usual tenant, ownership and soft-delete scopes, and the term is
+kept in the page links. The URPC client takes it: `supplier.listPage({ q:
+'harbour', page: 2 })`. PostgreSQL and MariaDB give the same rows on every
+backend, and SQLite searches too (docs/WIRE.md section 10.1). Validation
+refuses a column the API never sends (`hidden`, `inResource: false`, `hashed`
+or encrypted): a substring search would let a reader recover it one character
+at a time.
+
+`"scopes": ["published"]` narrows every index (and only the index) through a
+scope you write once per backend: `scopePublished` on the Laravel model,
+`PublishedScope` on the Go model, `published_scope` in an `impl` block of the
+Rust model. Its conditions are grouped and ANDed, so an `orWhere` in it never
+reaches past the tenant, soft-delete and ownership filters. A fresh model
+extension is scaffolded with a stub that keeps every row, and a scope with no
+body keeps every row too, logs a warning once at run time, and is listed by
+`udo check` (docs/WIRE.md section 10.2).
+
+`"paginate": false` answers the whole collection as `{ "data": [...] }`, with
+no links or meta. Use it for collections bounded by the product (a team's
+boards, its labels), never ones that grow with time (messages); it cannot be
+combined with `pageSize`, which stays capped at 200. The URPC client then has
+no `listPage`, and `listAll` is a single request.
+
+### Exclusive columns
+
+```jsonc
+"exclusive": [{ "columns": ["starts_at", "starts_on"], "required": true }]
+```
+
+Nullable columns of which at most one holds a value (exactly one with
+`required`). Store and update enforce it on every backend with Laravel's
+`prohibits` and `required_without_all` (docs/WIRE.md section 8.7). Update
+judges each column it sends against the row as it would be stored, so to move
+the value to another column, send the old one as `null` with the new one. The
+TS `createSchema` gives the server's messages; `updateSchema` sees only the
+body, so the server has the last word on update. Every column of a group is
+one the client writes: not `ownedBy`, the tenant key or an issued reference,
+not `binary`, `hashed` or encrypted. The generated factories on every backend
+fill the first column of each group and leave the others null. Factories also
+leave every nullable `date`, `dateTime`, `timestamp` and `time` column null
+unless it has a default, and draw a `unique` column from Faker's unique set.
+
 ### Custom controllers and relationships
 
 Set `controller: "custom"` for endpoints whose URL or payload is not flat CRUD.
@@ -303,7 +387,9 @@ user's links to a shared parent stay, unseen; a guest sees none). That holds
 for every `belongsToMany` to an owned model, even one declared without
 `sync` on the side that only eager-loads it. From a resource outside
 tenancy, a related id of a tenant-scoped model must be in the current
-tenant. Name the pivot keys with
+tenant, and its answers and eager loads carry only that tenant's rows. The
+user is read only for a relation to an owned model, so a project without
+auth middleware writes every other relation. Name the pivot keys with
 `foreignPivotKey` and `relatedPivotKey` when they are not the conventional
 `{model}_id` (a model related to itself must); when both sides declare the
 relation, the other side names the same two keys swapped. The wire contract
@@ -453,10 +539,10 @@ Most real UDOs are a fraction of this size; this one is a tour.
   "controller": {
     "mode": "auto",
     "eagerLoad": ["author", "tags"], // ->with([...]) on index() and show()
-    "scopes": ["published"],          // named scopes applied to the index query
-    "search": ["title", "body"],      // ?q= searches these columns
+    "scopes": ["published"],          // $query->published() on index(), once you write scopePublished
+    "search": ["title", "body"],      // ?q= searches these text columns, ignoring case
     "defaultSort": "-published_at",   // leading - = descending
-    "pageSize": 25                    // paginate(N)
+    "pageSize": 25                    // paginate(N), 1 to 200; or "paginate": false for the whole set
   },
   "transformer": "auto",          // "auto" | "custom" (skip the API Resource)
   "factory": "auto",              // "auto" | false (skip the factory)
@@ -713,7 +799,7 @@ The full vocabulary maps 1:1 onto the JSONC syntax:
 
 - Document knobs are properties: `$resource` (defaults to the class name), `$table`,
   `$timestamps`, `$softDeletes`, `$transformer`, `$request`, `$factory`, `$tenant`,
-  `$writes`, `$nav`, and `$appends` (computed accessors: `['has_password' => 'boolean', 'display_name' =>
+  `$writes`, `$controller` (`'auto'` or `'custom'`; a `controller()` method wins), `$nav`, and `$appends` (computed accessors: `['has_password' => 'boolean', 'display_name' =>
   ['type' => 'string', 'nullable' => true]]` - the accessor bodies live in your model
   extension; the declared type flows to the API Resource and the frontend Shape; an
   array entry may add `'values'` and `'inResource' => false`), `$resourceFields`

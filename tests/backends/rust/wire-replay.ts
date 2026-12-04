@@ -29,6 +29,8 @@ export interface Scenario {
   organisations: { id: number; code: string }[];
   matters: Record<string, unknown>[];
   invoices: Record<string, unknown>[];
+  suppliers: Record<string, unknown>[];
+  berths: Record<string, unknown>[];
 }
 
 export const exchanges = (): Exchange[] =>
@@ -43,15 +45,22 @@ function sqlValue(value: unknown, driver: Driver): string {
   if (value === null || value === undefined) return 'NULL';
   if (typeof value === 'boolean') return driver === 'postgres' ? String(value) : value ? '1' : '0';
   if (typeof value === 'number') return String(value);
-  if (typeof value === 'object') return `'${JSON.stringify(value).replace(/'/g, "''")}'`;
-  return `'${String(value).replace(/'/g, "''")}'`;
+  const text = typeof value === 'object' ? JSON.stringify(value) : String(value);
+  // MariaDB reads a backslash in a string literal as an escape; PostgreSQL does not.
+  const escaped = driver === 'mariadb' ? text.replace(/\\/g, '\\\\') : text;
+  return `'${escaped.replace(/'/g, "''")}'`;
+}
+
+/** A column name quoted for the database, so one named after a reserved word (`group`) inserts. */
+function quoted(column: string, driver: Driver): string {
+  return driver === 'postgres' ? `"${column}"` : `\`${column}\``;
 }
 
 function insert(table: string, rows: Record<string, unknown>[], driver: Driver): string {
   if (rows.length === 0) return '';
   const columns = Object.keys(rows[0]!);
   const values = rows.map((row) => `(${columns.map((c) => sqlValue(row[c], driver)).join(', ')})`);
-  return `INSERT INTO ${table} (${columns.join(', ')}) VALUES ${values.join(', ')};`;
+  return `INSERT INTO ${table} (${columns.map((c) => quoted(c, driver)).join(', ')}) VALUES ${values.join(', ')};`;
 }
 
 /** The SQL that resets the scenario tables and seeds them (users, organisations, clients, projects). */
@@ -68,14 +77,14 @@ export function seedSql(driver: Driver): string {
   }));
   const organisations = s.organisations.map((o) => ({ ...o, name: `Organisation ${o.id}`, created_at: stamp, updated_at: stamp }));
   const clients = s.clients.map((c) => ({ ...c, name: `Client ${c.id}`, created_at: stamp, updated_at: stamp }));
-  const tables = ['projects', 'matters', 'invoices', 'clients', 'organisations', 'users'];
+  const tables = ['projects', 'matters', 'invoices', 'suppliers', 'berths', 'clients', 'organisations', 'users'];
   const reset =
     driver === 'postgres'
       ? [`TRUNCATE ${tables.join(', ')} RESTART IDENTITY CASCADE;`]
       : ['SET FOREIGN_KEY_CHECKS = 0;', ...tables.map((t) => `TRUNCATE TABLE ${t};`), 'SET FOREIGN_KEY_CHECKS = 1;'];
   const tail =
     driver === 'postgres'
-      ? ['users', 'organisations', 'clients', 'projects', 'matters', 'invoices'].map(
+      ? ['users', 'organisations', 'clients', 'projects', 'matters', 'invoices', 'suppliers', 'berths'].map(
           (t) => `SELECT setval(pg_get_serial_sequence('${t}', 'id'), (SELECT MAX(id) FROM ${t}));`,
         )
       : [];
@@ -87,6 +96,8 @@ export function seedSql(driver: Driver): string {
     insert('projects', s.rows, driver),
     insert('matters', s.matters, driver),
     insert('invoices', s.invoices, driver),
+    insert('suppliers', s.suppliers, driver),
+    insert('berths', s.berths, driver),
     ...tail,
   ].join('\n');
 }

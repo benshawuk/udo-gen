@@ -33,7 +33,7 @@ mod resource;
 mod value;
 mod views;
 
-pub use blueprint::{Blueprint, Index};
+pub use blueprint::{Blueprint, Exclusive, Index};
 pub use field::{EnumValue, Field, OnDelete, Scalar, Type};
 pub use relations::{Relation, Relations};
 pub use resource::{Controller, Nav, Resource, Tenant, TenantOptions, Writes};

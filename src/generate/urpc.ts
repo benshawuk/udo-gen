@@ -36,6 +36,10 @@ export async function renderUrpcResource(
   relationRuntime = true,
 ): Promise<string> {
   const writes = writesPolicy(doc);
+  const controller = typeof doc.controller === 'object' ? doc.controller : null;
+  const paginated = controller?.paginate !== false;
+  const searchable = (controller?.search ?? []).length > 0;
+  if (!paginated || searchable) return renderListShapedUrpcResource(doc, paginated, searchable);
   const rendered = await eta.renderAsync('urpc-resource', {
     resource: doc.resource,
     camel: pascalToCamel(doc.resource),
@@ -125,6 +129,93 @@ export function relationRuntimeWarning(doc: UdoDocument, config?: ProjectConfig)
     `${doc.resource}: its relation endpoints have no URPC methods, because lib/urpc/client.ts predates relationWrite. ` +
     'Copy relationWrite and the transport send() from a fresh scaffold (udo gen --force-scaffold writes one over yours) to get them.'
   );
+}
+
+/**
+ * The client of a resource whose index reads differ from the stock paged
+ * list: unpaginated (no `listPage`, and `listAll` is the one `list` request,
+ * docs/specs/03-unpaginated-reads.md) and/or searchable (the list calls take
+ * the module's `ListParams`, so `q` is typed). The shape is spelled out in
+ * the file rather than in the scaffold-once runtime, so it works whatever
+ * runtime the project has.
+ */
+function renderListShapedUrpcResource(doc: UdoDocument, paginated: boolean, searchable: boolean): string {
+  const writes = writesPolicy(doc);
+  const open = writes === 'open';
+  const camel = pascalToCamel(doc.resource);
+  const routeKey = routeKeyColumn(doc);
+  const C = open ? 'Create' : 'never';
+  const U = open ? 'Update' : 'never';
+  const params = searchable ? 'ListParams' : 'Record<string, unknown>';
+  const key = routeKey ? `Shape['${routeKey}']` : 'number | string';
+  const moduleImports = [
+    'endpoint',
+    'queryKey',
+    ...(open ? ['createSchema', 'updateSchema'] : []),
+    'type Shape',
+    ...(open ? ['type Create', 'type Update'] : []),
+    ...(searchable ? ['type ListParams'] : []),
+  ];
+  const member = (call: string, args: string) =>
+    routeKey ? `(key${args ? `, ${args}` : ''}) => client.${call}(encodeURIComponent(key)${args ? `, ${args}` : ''})` : `client.${call}`;
+
+  const about: string[] = [];
+  about.push(open ? `Typed CRUD client for the ${doc.resource} resource.` : `Typed read client for the ${doc.resource} resource.`);
+  if (!paginated) {
+    about.push(
+      'Its index is unpaginated (`paginate: false`): `list` returns the whole',
+      'collection in one request, `listAll` is the same call, and there is no',
+      '`listPage` because the response carries no `meta`.',
+    );
+  }
+  if (searchable) about.push('', 'The list calls take `{ q }` to search the columns the UDO names.');
+  if (!open) {
+    about.push(
+      '',
+      `The resource is declared \`writes: "${writes}"\`, so create, update and`,
+      'remove are absent rather than present and answering 405.',
+    );
+  }
+  if (routeKey) about.push('', `Member calls take the row's \`${routeKey}\` (its route key), never its numeric id.`);
+
+  const L: string[] = [
+    `// AUTO-GENERATED from the ${doc.resource} UDO by udo-gen.`,
+    `// DO NOT EDIT. Regenerate with \`udo gen ${doc.resource}\`.`,
+    '',
+    "import { defineResource } from '@/lib/urpc/client';",
+    `import { ${moduleImports.join(', ')} } from './${doc.resource}';`,
+    '',
+    `const client = defineResource<Shape, ${C}, ${U}>({`,
+    '  endpoint,',
+    '  queryKey,',
+    ...(open ? ['  createSchema,', '  updateSchema,'] : []),
+    '});',
+    '',
+    '/**',
+    ...about.map((line) => (line ? ` * ${line}` : ' *')),
+    ' */',
+    `export const ${camel}: {`,
+    '  readonly endpoint: string;',
+    '  readonly queryKey: readonly string[];',
+    `  list(params?: ${params}): Promise<Shape[]>;`,
+    ...(paginated ? [`  listPage(params?: ${params}): ReturnType<typeof client.listPage>;`] : []),
+    `  listAll(params?: ${params}): Promise<Shape[]>;`,
+    `  get(key: ${key}): Promise<Shape>;`,
+    ...(open
+      ? [`  create(input: Create): Promise<Shape>;`, `  update(key: ${key}, input: Update): Promise<Shape>;`, `  remove(key: ${key}): Promise<void>;`]
+      : []),
+    '} = {',
+    '  endpoint: client.endpoint,',
+    '  queryKey: client.queryKey,',
+    '  list: client.list,',
+    ...(paginated ? ['  listPage: client.listPage,', '  listAll: client.listAll,'] : ['  listAll: client.list,']),
+    `  get: ${member('get', '')},`,
+    ...(open
+      ? ['  create: client.create,', `  update: ${member('update', 'input')},`, `  remove: ${member('remove', '')},`]
+      : []),
+    '};',
+  ];
+  return `${L.join('\n')}\n`;
 }
 
 /** Whether a file is a URPC client udo-gen wrote (its first line says so). */

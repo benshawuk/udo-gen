@@ -38,12 +38,14 @@ pub fn define() -> Resource {
                 .skip_frontend(["max"]);
             t.string("code").length(8).format("reference").unique().index().default("none").renamed_from("old_code");
             t.string("slug_thing").format("slug").nullable().not_in_resource();
+            t.string("alt_slug").nullable();
             t.string("secret").hidden().cast("encrypted");
             t.enumeration("status", ["draft", "live"]);
             t.decimal("price").precision(10).scale(2);
             t.foreign_id("owner_id").references("users.id").cascade_on_delete().display_field("name").belongs_to("holder");
 
             t.unique(["title", "code"]).name("everything_title_code");
+            t.exclusive(["slug_thing", "alt_slug"]).required();
         })
         .relationships(|r| {
             r.has_many("items", "Item").foreign_key("everything_id").local_key("id");

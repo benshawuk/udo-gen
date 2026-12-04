@@ -10,16 +10,70 @@ export const fields = {
 <% it.fieldsMetadata.forEach(function (f) { %>  <%= f.name %>: <%= f.meta %>,
 <% }) %>} as const;
 
-<%~ it.relationItems || '' %><% if (it.emitWriteSchemas !== false) { %>/** Zod schema for create (POST). */
-export const createSchema = z.object({
+<%~ it.relationItems || '' %><% if (it.emitWriteSchemas !== false) { %>/**
+ * The writable fields as a plain object schema, on every resource: use it for
+ * `.shape`, `.extend()` and `.pick()`, which a refined createSchema lacks.
+ */
+export const createFields = z.object({
 <% it.fields.forEach(function (f) { %>  <%= f.name %>: <%= f.zod %>,
 <% }); %><% (it.relationFields || []).forEach(function (f) { %>  <%= f.name %>: <%= f.zod %>,
 <% }) %>});
 
-<% if (it.routeKeyInCreate) { %>/** Zod schema for update (PATCH/PUT). All fields optional; the route key is fixed once created. */
-export const updateSchema = createSchema.omit({ <%= it.routeKey %>: true }).partial();<% } else { %>/** Zod schema for update (PATCH/PUT). All fields optional. */
-export const updateSchema = createSchema.partial();<% } %>
+<% if ((it.exclusive || []).length > 0) { %>/**
+ * The exclusive column groups (docs/WIRE.md section 8.7): at most one column
+ * of each holds a value, and on create exactly one when the group is
+ * required. A failing column gets the message the server's 422 gives it.
+ */
+export const exclusiveGroups: readonly { readonly columns: readonly string[]; readonly required: boolean }[] = [
+<% it.exclusive.forEach(function (g) { %>  { columns: [<%= g.columns.map(function (c) { return "'" + c + "'"; }).join(', ') %>], required: <%= g.required %> },
+<% }) %>];
 
+function exclusiveIssues(value: Record<string, unknown>, ctx: z.RefinementCtx, create: boolean): void {
+  // Filled as Laravel's required rule reads it: not null, not a blank string,
+  // not an empty array or JSON object.
+  const empty = (v: unknown) =>
+    (typeof v === 'string' && v.trim() === '') ||
+    (Array.isArray(v) && v.length === 0) ||
+    (typeof v === 'object' && v !== null && Object.getPrototypeOf(v) === Object.prototype && Object.keys(v).length === 0);
+  const filled = (v: unknown) => v !== undefined && v !== null && !empty(v);
+  const label = (column: string) => column.replace(/_/g, ' ');
+  for (const group of exclusiveGroups) {
+    const others = (column: string) => group.columns.filter((c) => c !== column).map(label).join(' / ');
+    const sent = group.columns.filter((c) => filled(value[c]));
+    if (sent.length > 1) {
+      for (const c of sent) {
+        ctx.addIssue({ code: 'custom', path: [c], message: `The ${label(c)} field prohibits ${others(c)} from being present.` });
+      }
+    } else if (create && group.required && sent.length === 0) {
+      for (const c of group.columns) {
+        ctx.addIssue({ code: 'custom', path: [c], message: `The ${label(c)} field is required when none of ${others(c)} are present.` });
+      }
+    }
+  }
+}
+
+/** Zod schema for create (POST). */
+export const createSchema = createFields.superRefine((value, ctx) => exclusiveIssues(value, ctx, true));
+
+/**
+ * Zod schema for update (PATCH/PUT). All fields optional<% if (it.routeKeyInCreate) { %>, the route key fixed once
+ * created<% } %>. It checks a group on the body alone, so it refuses two filled
+ * columns; the server is authoritative, judging a group against the row as it
+ * would be stored (a column left out keeps its stored value), so a body that
+ * fills one column while the row holds another passes here and fails there.
+ * To move a value, send the old column as null with the new one.
+ */
+<% if (it.routeKeyInCreate) { %>export const updateSchema = createFields
+  .omit({ <%= it.routeKey %>: true })
+  .partial()
+  .superRefine((value, ctx) => exclusiveIssues(value, ctx, false));<% } else { %>export const updateSchema = createFields.partial().superRefine((value, ctx) => exclusiveIssues(value, ctx, false));<% } %>
+<% } else { %>/** Zod schema for create (POST). */
+export const createSchema = createFields;
+
+<% if (it.routeKeyInCreate) { %>/** Zod schema for update (PATCH/PUT). All fields optional; the route key is fixed once created. */
+export const updateSchema = createFields.omit({ <%= it.routeKey %>: true }).partial();<% } else { %>/** Zod schema for update (PATCH/PUT). All fields optional. */
+export const updateSchema = createFields.partial();<% } %>
+<% } %>
 /** Type derived from createSchema. Use as the input type for new records. */
 export type Create = z.infer<typeof createSchema>;
 
@@ -40,7 +94,27 @@ export const relatedSchema = z.object({
 
 /** API endpoint for this resource. */
 export const endpoint = '<%= it.endpoint %>' as const;
-<% if (it.routeKey) { %>
+
+/**
+ * Whether index answers a page at a time (`{ data, links, meta }`) or, when
+ * false, the whole collection at once (`{ data }`).
+ */
+export const paginated = <%= it.paginated !== false %> as const;
+<% if (it.paginated === false) { %>
+/** Checks the unpaginated index body, `{ data: Shape[] }`, at run time. */
+export const collectionSchema = z.object({ data: z.array(readSchema) });
+<% } %><% if ((it.search || []).length > 0) { %>
+/** The text columns index searches with `?q=`: any of them contains the term, ignoring case. */
+export const searchColumns = [<%= it.search.map(function (c) { return "'" + c + "'"; }).join(', ') %>] as const;
+
+/** The query index reads. */
+export type ListParams = {
+  /** Search term; blank searches nothing. */
+  q?: string;
+<% if (it.paginated !== false) { %>  /** Page number, from 1. */
+  page?: number;
+<% } %>};
+<% } %><% if (it.routeKey) { %>
 /**
  * The field a member URL carries instead of the numeric id:
  * `${endpoint}/${row.<%= it.routeKey %>}`. An id there answers 404.

@@ -1,0 +1,13 @@
+{
+  // The PHP live check's unwritten scopes (docs/WIRE.md section 10.2): the
+  // model extension misspells visible and writes since with an argument the
+  // index cannot give, so the index keeps every row and logs each scope once.
+  "$schema": "../../../../schema/udo-v1.schema.json",
+  "udoVersion": 1,
+  "resource": "Mooring",
+  "timestamps": false,
+  "controller": { "mode": "auto", "scopes": ["visible", "since"], "paginate": false },
+  "fields": {
+    "name": { "type": "string", "required": true, "max": 60 }
+  }
+}

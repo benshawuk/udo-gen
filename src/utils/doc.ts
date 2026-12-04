@@ -263,3 +263,56 @@ export function modelRelations(doc: UdoDocument): ModelRelation[] {
 export function inResourceForm(field: { hidden?: boolean; inResource?: boolean }): boolean {
   return field.hidden !== true && field.inResource !== false;
 }
+
+/**
+ * A column's part in its `exclusive` group, for the factories: `fill` for the
+ * first column of a group (generated even when nullable, so the row holds
+ * one value), `empty` for the others (always null), and null outside any
+ * group (docs/specs/07-factory-and-exclusive-columns.md).
+ */
+export function exclusiveRole(doc: UdoDocument, column: string): 'fill' | 'empty' | null {
+  for (const group of doc.exclusive ?? []) {
+    const at = group.columns.indexOf(column);
+    if (at === 0) return 'fill';
+    if (at > 0) return 'empty';
+  }
+  return null;
+}
+
+/**
+ * What an `exclusive` group asks of one of its columns on a write
+ * (docs/WIRE.md section 8.7): `others` are the group's other columns, in
+ * declared order; the column prohibits them (Laravel's `prohibits`), and on
+ * create, when the group is `required`, is required without all of them
+ * (`required_without_all`). Null for a column in no group.
+ */
+export function exclusivePeers(
+  doc: UdoDocument,
+  column: string,
+): { others: string[]; required: boolean } | null {
+  for (const group of doc.exclusive ?? []) {
+    if (group.columns.includes(column)) {
+      return { others: group.columns.filter((c) => c !== column), required: group.required === true };
+    }
+  }
+  return null;
+}
+
+/**
+ * The named scopes the generated index applies (`controller.scopes`,
+ * docs/WIRE.md section 10.2), in declared order; none for a plain `auto` or a
+ * `custom` controller.
+ */
+export function indexScopes(doc: UdoDocument): string[] {
+  return typeof doc.controller === 'object' ? (doc.controller.scopes ?? []) : [];
+}
+
+/** A scope's name with its first letter upper-cased: `notArchived` gives `NotArchived`. */
+export function scopeTitle(name: string): string {
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}
+
+/** A scope's name in snake case, for Rust: `notArchived` gives `not_archived`. */
+export function scopeSnake(name: string): string {
+  return name.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
+}

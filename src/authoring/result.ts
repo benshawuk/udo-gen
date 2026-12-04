@@ -3,8 +3,8 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Ajv2020, { type ErrorObject } from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
-import type { UdoDocument } from '../types.js';
-import { modelRelations } from '../utils/doc.js';
+import type { UdoDocument, UdoField } from '../types.js';
+import { issuedReferenceColumn, modelRelations, ownedByColumn } from '../utils/doc.js';
 import { pivotProblems } from '../utils/pivot.js';
 
 /**
@@ -22,6 +22,11 @@ export interface ParseSuccess {
   ok: true;
   filePath: string;
   document: UdoDocument;
+  /**
+   * Explanations that never fail validation (documentNotes): what a pairing
+   * of knobs does that the UDO does not show. `udo validate` prints them.
+   */
+  notes?: string[];
 }
 
 /**
@@ -80,6 +85,9 @@ export function validateDocument(absolute: string, document: unknown): ParseResu
     // The type-only exclusions are an if/then/not, whose own messages ("must
     // NOT be valid") say nothing useful: name each property instead.
     const typeOnly = typeOnlyProblems(document);
+    // paginate: false with a pageSize fails the controller's oneOf through a
+    // not, which says nothing useful: say it plainly instead.
+    const paging = pagingProblems(document);
     return {
       ok: false,
       filePath: absolute,
@@ -90,8 +98,10 @@ export function validateDocument(absolute: string, document: unknown): ParseResu
           .filter((error) => error.keyword !== 'oneOf' || !all.some(
             (detail) => detail !== error && detail.instancePath.startsWith(error.instancePath),
           ))
+          .filter((error) => paging.length === 0 || error.instancePath !== '/controller')
           .map(formatAjvError),
         ...typeOnly,
+        ...paging,
       ],
     };
   }
@@ -100,19 +110,144 @@ export function validateDocument(absolute: string, document: unknown): ParseResu
     ...routeKeyProblems(document as UdoDocument),
     ...modelTypeProblems(document as UdoDocument),
     ...pivotProblems(document as UdoDocument),
+    ...searchProblems(document as UdoDocument),
+    ...exclusiveProblems(document as UdoDocument),
   ];
   if (semantic.length > 0) {
     return { ok: false, filePath: absolute, stage: 'schema', errors: semantic };
   }
 
+  const notes = documentNotes(document as UdoDocument);
   return {
     ok: true,
     filePath: absolute,
     document: document as UdoDocument,
+    ...(notes.length > 0 ? { notes } : {}),
   };
 }
 
+/**
+ * What the controller and writes knobs do together, where the UDO alone does
+ * not say (docs/specs/06-controller-and-writes-knobs.md): `controller`
+ * decides whether anything is routed or generated server side, `writes`
+ * shapes the TS and URPC surface and trims the generated base. Never an
+ * error.
+ */
+export function documentNotes(doc: UdoDocument): string[] {
+  const writes = doc.writes ?? 'open';
+  const custom = doc.controller === 'custom';
+  if (writes === 'custom' && !custom) {
+    return [
+      '/writes: index and show are generated and routed; writes live in the extension. Set controller: "custom" to route nothing.',
+    ];
+  }
+  if (writes === 'readonly' && custom) {
+    return ['/writes: nothing is routed (controller: "custom"); writes only trims the TS write schemas.'];
+  }
+  return [];
+}
+
 const ROUTE_KEY_TYPES = new Set(['string', 'text', 'mediumText', 'longText']);
+
+/** The field types `controller.search` may name: text, which every database lower-cases alike. */
+export const SEARCH_TYPES = ROUTE_KEY_TYPES;
+
+function pagingProblems(document: unknown): string[] {
+  if (typeof document !== 'object' || document === null) return [];
+  const controller = (document as Record<string, unknown>).controller;
+  if (typeof controller !== 'object' || controller === null) return [];
+  const knobs = controller as Record<string, unknown>;
+  return knobs.paginate === false && 'pageSize' in knobs
+    ? ['/controller: paginate: false returns the whole collection, so it takes no pageSize; remove one of them']
+    : [];
+}
+
+/**
+ * What the schema cannot say about `controller.search`: every column is a
+ * declared text field, named once.
+ */
+export function searchProblems(doc: UdoDocument): string[] {
+  const controller = doc.controller;
+  if (typeof controller !== 'object' || controller.search === undefined) return [];
+  const problems: string[] = [];
+  const seen = new Set<string>();
+  controller.search.forEach((column, i) => {
+    const field = doc.fields[column];
+    if (seen.has(column)) problems.push(`/controller/search/${i}: '${column}' is listed twice`);
+    seen.add(column);
+    if (field === undefined) {
+      problems.push(`/controller/search/${i}: '${column}' is not a declared field`);
+    } else if (!SEARCH_TYPES.has(field.type)) {
+      problems.push(
+        `/controller/search/${i}: '${column}' is of type ${field.type}; search reads text columns only (string, text, mediumText, longText)`,
+      );
+    } else {
+      const secret = searchSecret(field);
+      if (secret) problems.push(`/controller/search/${i}: '${column}' ${secret}`);
+    }
+  });
+  return problems;
+}
+
+/**
+ * Why a text column may not be searched, or null. A search term is matched as
+ * an exact substring, so any reader allowed to list the resource could grow a
+ * known prefix one character at a time and read back a value the API never
+ * sends (a hidden column, a password hash, a token); an encrypted column holds
+ * ciphertext, which a term never matches meaningfully.
+ */
+function searchSecret(field: UdoField): string | null {
+  const why = 'search would let any reader recover its value one character at a time from which terms match';
+  if (field.cast === 'hashed') return `is hashed (cast: hashed); ${why}`;
+  if (field.cast?.startsWith('encrypted')) return `is encrypted (cast: ${field.cast}); search would compare the term with ciphertext`;
+  if (field.hidden === true) return `is hidden; ${why}`;
+  if (field.inResource === false) return `is not sent by the resource (inResource: false); ${why}`;
+  return null;
+}
+
+/**
+ * What the schema cannot say about `exclusive`: every column is a declared,
+ * nullable field with no default other than null (a non-null column, or one
+ * the database fills, always holds a value, so it could never be the one left
+ * empty), and a column belongs to one group at most. A column the client
+ * never writes (the ownedBy column, an issued reference, a binary column) or
+ * whose stored value an update could not read back as the request sends it
+ * (a hashed or encrypted column) cannot be in a group: every backend checks a
+ * group on update against the stored row (docs/WIRE.md section 8.7). The
+ * tenant key, which the project config decides, is refused when generating.
+ */
+export function exclusiveProblems(doc: UdoDocument): string[] {
+  const problems: string[] = [];
+  const owner = new Map<string, number>();
+  const managed = new Set([ownedByColumn(doc), issuedReferenceColumn(doc)].filter((c): c is string => c !== null));
+  (doc.exclusive ?? []).forEach((group, g) => {
+    group.columns.forEach((column, i) => {
+      const where = `/exclusive/${g}/columns/${i}`;
+      const field = doc.fields[column];
+      if (field === undefined) problems.push(`${where}: '${column}' is not a declared field`);
+      else if (managed.has(column)) {
+        problems.push(`${where}: '${column}' is set by the server (ownedBy or an issued reference), never by the client, so it cannot be in an exclusive group`);
+      } else if (field.type === 'binary') {
+        problems.push(`${where}: '${column}' is binary, which no backend accepts in a request body, so it cannot be in an exclusive group`);
+      } else if (field.cast === 'hashed' || field.cast?.startsWith('encrypted')) {
+        problems.push(
+          `${where}: '${column}' is ${field.cast === 'hashed' ? 'hashed' : 'encrypted'} (cast: ${field.cast}); an exclusive group is checked on update against the stored value, which such a column does not hold as sent`,
+        );
+      } else if (field.nullable !== true) problems.push(`${where}: '${column}' must be nullable: true to be left empty`);
+      else if (field.default !== undefined && field.default !== null) {
+        problems.push(
+          `${where}: '${column}' may not declare a default: a row that fills another column of the group would hold two values`,
+        );
+      }
+      const previous = owner.get(column);
+      if (previous !== undefined && previous !== g) {
+        problems.push(`${where}: '${column}' is already in exclusive group ${previous}; a column belongs to one group at most`);
+      }
+      owner.set(column, g);
+    });
+  });
+  return problems;
+}
 
 /**
  * The least `max` an issued reference's field may declare: a tenant code (or
@@ -178,6 +313,7 @@ export const TYPE_ONLY_EXCLUDED = [
   'reference',
   'tenant',
   'indexes',
+  'exclusive',
   'views',
   'nav',
 ] as const;
@@ -270,6 +406,11 @@ export function modelTypeProblems(doc: UdoDocument): string[] {
       MANIFEST_NAMES.has(doc.resource)
         ? `/resource: '${doc.resource}' would share a file with a generated manifest in the udo directory; choose another name`
         : `/resource: '${doc.resource}' is a shared export of the combined model-types file; choose another name`,
+    );
+  }
+  if (doc.resource === 'Request' && doc.typeOnly !== true) {
+    problems.push(
+      "/resource: 'Request' would name the laravel controller's bound model $request, the same as its form request parameter; choose another name",
     );
   }
   for (const [name, field] of Object.entries(doc.fields)) {

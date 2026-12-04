@@ -22,6 +22,7 @@
         { "required": ["reference"] },
         { "required": ["tenant"] },
         { "required": ["indexes"] },
+        { "required": ["exclusive"] },
         { "required": ["views"] },
         { "required": ["nav"] }
       ]
@@ -79,6 +80,24 @@
         }
       }
     },
+    "exclusive": {
+      "type": "array",
+      "description": "Groups of nullable columns of which at most one holds a value (exactly one with required: true), such as starts_at or starts_on. The generated factories fill the first column of each group and leave the others null. Validation and the frontend schemas do not enforce it yet (docs/specs/07-factory-and-exclusive-columns.md).",
+      "items": {
+        "type": "object",
+        "required": ["columns"],
+        "additionalProperties": false,
+        "properties": {
+          "columns": {
+            "type": "array",
+            "minItems": 2,
+            "uniqueItems": true,
+            "items": { "type": "string" }
+          },
+          "required": { "type": "boolean", "default": false }
+        }
+      }
+    },
     "controller": {
       "description": "How the controller is generated. Default 'auto' produces a stock RESTful controller.",
       "oneOf": [
@@ -90,16 +109,35 @@
           "properties": {
             "mode": { "const": "auto" },
             "eagerLoad": { "type": "array", "items": { "type": "string" } },
-            "scopes": { "type": "array", "items": { "type": "string" } },
+            "scopes": {
+              "type": "array",
+              "items": { "type": "string", "pattern": "^[a-z][A-Za-z0-9]*$" },
+              "uniqueItems": true,
+              "description": "Named scopes the index always applies, each written by hand: a local scope (scopePublished) on laravel, a PublishedScope method on laravel-go, a published_scope function on laravel-rust. Its conditions are grouped and ANDed. One not written yet keeps every row and is logged once (docs/WIRE.md section 10.2)."
+            },
             "defaultSort": { "type": "string" },
-            "search": { "type": "array", "items": { "type": "string" } },
+            "search": {
+              "type": "array",
+              "minItems": 1,
+              "items": { "type": "string" },
+              "description": "Text columns (string, text, mediumText, longText) that index() searches with ?q=: a row matches when any of them contains the term, ignoring case (docs/WIRE.md section 10.1)."
+            },
             "pageSize": { "type": "integer", "minimum": 1, "maximum": 200 },
+            "paginate": {
+              "type": "boolean",
+              "default": true,
+              "description": "false returns the whole collection from index() as {\"data\": [...]} with no links or meta. For collections bounded by the product (a team's boards), never ones that grow with time (messages). Cannot be combined with pageSize."
+            },
             "ownedBy": {
               "type": "string",
               "description": "FK column tying each row to the authenticated user. Scopes index, forces the column on store, 404s non-owner access, and excludes the column from the FormRequest and TS write payloads."
             }
           },
-          "required": ["mode"]
+          "required": ["mode"],
+          "not": {
+            "required": ["paginate", "pageSize"],
+            "properties": { "paginate": { "const": false } }
+          }
         }
       ],
       "default": "auto"

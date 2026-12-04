@@ -3,6 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Eta } from 'eta';
 import type { ProjectConfig } from '../../config.js';
+import { exclusivePeers, indexScopes, scopeSnake } from '../../utils/doc.js';
 import { snakeToPascal } from '../../utils/naming.js';
 import { describe, NUMERIC_TYPES, STRING_TYPES, type RustColumn, type RustRelation, type RustResource } from './describe.js';
 import {
@@ -270,11 +271,23 @@ export function renderModelExtension(doc: RustResource['doc'], config?: ProjectC
       '    }',
     ].join('\n');
   });
+  // A stub per named index scope, which the generated index calls in place of its pass-through.
+  const scopes = indexScopes(doc).map((name) => {
+    const fn = `${scopeSnake(name)}_scope`;
+    return [
+      `    /// The \`${name}\` scope the generated index applies (the UDO's \`controller.scopes\`): keep only`,
+      '    /// the rows the list shows. Until it filters, the index lists every row.',
+      ...signature(`    pub fn ${fn}`, ['_request: &Request', 'query: Builder<Self>'], 'Builder<Self>').map((l, j) => (j === 0 ? l : `    ${l}`)),
+      '        query',
+      '    }',
+    ].join('\n');
+  });
+  if (scopes.length > 0) ['laravel::db::Builder', 'laravel::http::Request'].forEach((i) => imports.add(i));
   return render('model-extension', {
     resource: r.resource,
     snake: r.snake,
     uses: useBlock(imports).join('\n'),
-    accessors: accessors.join('\n\n'),
+    accessors: [...accessors, ...scopes].join('\n\n'),
   });
 }
 
@@ -320,6 +333,8 @@ function derivedRules(
   c: RustColumn,
   update: boolean,
   warnings: InputWarning[],
+  /** False for a pivot column, which is in none of the row's exclusive groups. */
+  own = true,
 ): string[] {
   const f = c.udo;
   const skip = new Set(f.validation?.skip?.backend ?? []);
@@ -398,7 +413,32 @@ function derivedRules(
     const column = `${r.resource}::${c.ident}`;
     rules.push(update ? `unique(${column}, ignore = route(${str(r.param)}))` : `unique(${column})`);
   }
+  // An exclusive group's rules come last (docs/WIRE.md section 8.7), naming the group's other
+  // input fields; on update judged against the stored row too (`KeptExclusive`). Every column of
+  // a group is writable: validation refuses the server's columns and binary ones.
+  const peers = own ? exclusivePeers(r.doc, c.name) : null;
+  if (peers && peers.others.length > 0) {
+    const prohibits = !skip.has('prohibits');
+    const required = peers.required && !skip.has('required_without_all');
+    if (update && (prohibits || required)) {
+      const names = peers.others.map((name) => str(name)).join(', ');
+      rules.push(`KeptExclusive { others: &[${names}], prohibits: ${prohibits}, required: ${required} }`);
+    } else {
+      const others = peers.others.map((name) => r.columns.find((x) => x.name === name)!.ident).join(', ');
+      if (prohibits) rules.push(`prohibits(${others})`);
+      if (required) rules.push(`required_without_all(${others})`);
+    }
+  }
   return rules;
+}
+
+/**
+ * Whether a create field is held bare (`Option<T>`) rather than in `Sometimes`: a column of a
+ * required exclusive group, whose `required_without_all` must run when it is left out (a missing
+ * `Sometimes` field skips every rule, `required` included).
+ */
+function inRequiredGroup(r: RustResource, c: RustColumn): boolean {
+  return exclusivePeers(r.doc, c.name)?.required === true;
 }
 
 function inputStruct(r: RustResource, update: boolean, warnings: InputWarning[]): string[] {
@@ -426,15 +466,16 @@ function inputStruct(r: RustResource, update: boolean, warnings: InputWarning[])
  * whose `required.message` makes a present null fail the type rule when the column is not
  * nullable (WIRE 8.2); then the derived rules and the type's `invalid` message.
  */
-function columnField(r: RustResource, c: RustColumn, update: boolean, warnings: InputWarning[]): string[] {
+function columnField(r: RustResource, c: RustColumn, update: boolean, warnings: InputWarning[], own = true): string[] {
   const lines: string[] = [];
   const required = c.udo.required === true;
-  const sometimes = update || !required;
+  // A pivot column (`own` false) is in none of the row's exclusive groups.
+  const sometimes = update || !(required || (own && inRequiredGroup(r, c)));
   const type = sometimes ? `Sometimes<${c.inputRust}>` : c.inputRust;
   const lead: string[] = [];
-  if (!sometimes) lead.push('required');
+  if (!sometimes && required) lead.push('required');
   else if (!c.nullable || (update && required)) lead.push(`required.message(${str(c.invalid)})`);
-  const args = [...lead, ...derivedRules(r, c, update, warnings), `invalid = ${str(c.invalid)}`];
+  const args = [...lead, ...derivedRules(r, c, update, warnings, own), `invalid = ${str(c.invalid)}`];
   if (c.ident !== c.name) lines.push(`    #[serde(rename = ${str(c.name)})]`);
   // The framework hashes a `String` into a `PasswordHash` column but has no fill from an
   // `Option<String>`, so the handlers hash a nullable `hashed` field themselves.
@@ -456,7 +497,7 @@ function inputParts(r: RustResource, relations = true): { imports: Set<string>; 
     c.inputImports.forEach((i) => imports.add(i));
     if (c.enumType) imports.add(`crate::models::${c.enumType.name}`);
   }
-  for (const rule of ['StrictBoolean', 'TimeOfDay', 'JsonArray']) {
+  for (const rule of ['StrictBoolean', 'TimeOfDay', 'JsonArray', 'KeptExclusive']) {
     if (body.includes(rule)) imports.add(`crate::udo::runtime::${rule}`);
   }
   const tenantRules = r.columns
@@ -484,7 +525,7 @@ function inputParts(r: RustResource, relations = true): { imports: Set<string>; 
   }
   const fields = r.columns.filter((c) => !c.serverManaged && c.udo.type !== 'binary');
   const positions = fields.map((c, i) => `        ${str(c.name)} => ${i},`);
-  const relationItems = relations ? relationInputItems(r, imports, (c, required) => columnField(r, c, !required, [])) : [];
+  const relationItems = relations ? relationInputItems(r, imports, (c, required) => columnField(r, c, !required, [], false)) : [];
   for (const rule of ['StrictBoolean', 'TimeOfDay', 'JsonArray']) {
     if (relationItems.join('\n').includes(rule)) imports.add(`crate::udo::runtime::${rule}`);
   }
@@ -547,7 +588,7 @@ export function renderInput(doc: RustResource['doc'], config?: ProjectConfig): {
  */
 function relationInputParts(r: RustResource): { imports: Set<string>; items: string; warnings: InputWarning[] } {
   const imports = new Set<string>(['crate::udo::runtime']);
-  const items = relationInputItems(r, imports, (c, required) => columnField(r, c, !required, []));
+  const items = relationInputItems(r, imports, (c, required) => columnField(r, c, !required, [], false));
   const text = items.join('\n');
   for (const rule of ['StrictBoolean', 'TimeOfDay', 'JsonArray']) {
     if (text.includes(rule)) imports.add(`crate::udo::runtime::${rule}`);
@@ -890,7 +931,7 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
    * model that is `ownedBy` (WIRE 5.4): the user the handler already holds, or read for it.
    * `required` is the store's `user`, a plain id under `ownedBy`.
    */
-  const validateAs = (lhs: string, required: boolean, models: string[], answers = false): string[] => {
+  const validateAs = (lhs: string, required: boolean, models: string[], answers = false, stored = false): string[] => {
     // Outside tenancy, a tenant-scoped related model's ids are read in the current tenant (WIRE 5.4).
     const related = !r.tenant && r.relatedTenantKey !== null;
     // A relation write's answer reads them in it too, parent validation or not.
@@ -901,18 +942,45 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
       ...assign(
         '    ',
         lhs,
-        `wire::validate_as(&request, ${related ? 'tenant' : validateTenant}, ${r.ownedBy && required ? 'Some(user)' : 'user'}).await?`,
+        // An update with exclusive groups validates against the stored row too (`stored`).
+        `wire::${stored ? 'validate_update_as' : 'validate_as'}(&request, ${related ? 'tenant' : validateTenant}, ${stored ? 'stored, ' : ''}${r.ownedBy && required ? 'Some(user)' : 'user'}).await?`,
       ),
     ];
   };
   const payloadModels = rustPayloadWrites(r).map((w) => w.rel.model);
 
+  const scopeNames = indexScopes(doc);
+  const scopes = scopeNames.map((name) => `${scopeSnake(name)}_scope`);
   const visible = [
     `/// The rows this API can see${r.softDeletes ? ': not soft-deleted' : ''}${r.tenant ? `${r.softDeletes ? ',' : ':'} in the current tenant` : ''}`,
     '/// (the model\'s `TenantScope`).',
     `fn visible(${r.tenant ? 'tenant: u64' : ''}) -> Builder<${R}> {`,
     ...call('    ', 'wire::scoped', [`${R}::query()`, r.tenant ? 'Some(tenant)' : 'None'], ''),
     '}',
+    // A named scope's function in an `impl` block of the model's own (inherent) wins over this
+    // trait's, so a scope not written yet keeps every row and one written is applied.
+    ...(scopes.length === 0
+      ? []
+      : [
+          '',
+          `/// Each named scope the index applies, as it stands until a function of the same name in an`,
+          `/// \`impl ${R}\` block in \`src/models/${r.snake}.rs\` takes its place: every row kept, and logged`,
+          '/// once (docs/WIRE.md section 10.2).',
+          '#[allow(dead_code)]',
+          'trait UnwrittenScopes {',
+          ...scopes.flatMap((fn, i) => [
+            ...(i > 0 ? [''] : []),
+            ...signature(`    fn ${fn}`, ['_request: &Request', `query: Builder<${R}>`], `Builder<${R}>`).map((l, j, all) =>
+              j === 0 ? l : j === all.length - 1 ? `    ${l}` : `    ${l}`,
+            ),
+            ...call('        ', 'wire::unwritten_scope', [str(R), str(scopeNames[i]!), str(fn)], ';'),
+            '        query',
+            '    }',
+          ]),
+          '}',
+          '',
+          `impl UnwrittenScopes for ${R} {}`,
+        ]),
   ];
 
   const index = [
@@ -922,13 +990,16 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
     ...userLine(true),
     ...viewerLine,
     ...eagerTenantLine,
-    '    let page = wire::page_number(&request);',
+    ...(r.paginate ? ['    let page = wire::page_number(&request);'] : []),
+    ...(r.search.length > 0 ? ['    let term = wire::search_term(&request);'] : []),
     `    let mut query = visible(${visibleArgs});`,
     ...(r.ownedBy ? assignCall('    ', 'query', 'query', `filter(${col(r.ownedBy)}.eq(user))`) : []),
-    '    let total = query.count().await?;',
+    ...scopes.map((fn) => `    query = ${R}::${fn}(&request, query);`),
+    ...(r.search.length > 0 ? ['    if let Some(term) = &term {', ...searchFilter(r.search), '    }'] : []),
+    ...(r.paginate ? ['    let total = query.count().await?;'] : []),
     ...(r.sort ? assignCall('    ', 'query', 'query', `order_by(${R}::${r.sort.column}${r.sort.descending ? '.desc()' : ''})`) : []),
     ...eagerLinesFor(r.ownedBy ? 'Some(user)' : 'user'),
-    '    query = query.limit(PER_PAGE).offset(wire::page_offset(page, PER_PAGE));',
+    ...(r.paginate ? ['    query = query.limit(PER_PAGE).offset(wire::page_offset(page, PER_PAGE));'] : []),
     '    let rows = query.get().await?;',
     ...(byHand.length > 0
       ? [
@@ -948,7 +1019,11 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
             '    }',
           ]
         : ['    let data = rows.iter().map(|row| Value::Object(resource(row))).collect();']),
-    '    Ok(wire::page_envelope(&request, data, total, PER_PAGE, page))',
+    !r.paginate
+      ? '    Ok(wire::collection(data))'
+      : r.search.length > 0
+        ? '    Ok(wire::searched_page(&request, data, total, PER_PAGE, page, term))'
+        : '    Ok(wire::page_envelope(&request, data, total, PER_PAGE, page))',
     '}',
   ];
   const show = [
@@ -1025,14 +1100,33 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
     `    Ok((StatusCode::CREATED, wire::wrap(${res('&record')})))`,
     '}',
   ];
+  // The columns of the exclusive groups, in field order, which an update reads off the stored row.
+  const grouped = r.columns.filter((c) => exclusivePeers(doc, c.name) !== null);
   const update = [
     `/// \`PUT\` and \`PATCH /api${r.path}/{${r.param}}\`: a partial update.`,
     'pub async fn update(request: Request) -> laravel::Result<Json<Value>> {',
     ...find,
     // With relations, each attempt updates a copy of the row.
     ...lookup(payload ? 'record' : 'mut record', false),
-    ...(payload
-      ? validateAs(`let mut input: Update${R}`, false, payloadModels)
+    ...(grouped.length > 0
+      ? [
+          // An exclusive group is judged against the row as stored (docs/WIRE.md section 8.7);
+          // another user's row is not read, and the update answers 404 below.
+          ...(r.ownedBy
+            ? [`    let readable = wire::ensure_owned(record.${column(r.ownedBy).ident}, user).is_ok();`]
+            : []),
+          ...letChain(
+            '    ',
+            'stored',
+            `wire::Stored::new(${r.ownedBy ? 'readable' : 'true'})`,
+            grouped.map((c) => `column(${str(c.name)}, &record.${c.ident})`),
+          ),
+          ...(payload
+            ? validateAs(`let mut input: Update${R}`, false, payloadModels, false, true)
+            : assign('    ', `let input: Update${R}`, `wire::validate_update(&request, ${validateTenant}, stored).await?`)),
+        ]
+      : payload
+        ? validateAs(`let mut input: Update${R}`, false, payloadModels)
       : assign('    ', `let input: Update${R}`, `wire::validate(&request, ${validateTenant}).await?`)),
     ...owned('record'),
     ...(payload ? ['    let relations = input.take_relations();'] : []),
@@ -1121,6 +1215,7 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
     writes: r.writes,
     uses: useBlock(imports).join('\n'),
     pageSize: r.pageSize,
+    paginate: r.paginate,
     param: r.param,
     visible: visible.join('\n'),
     actions: actions.join('\n\n'),
@@ -1327,7 +1422,7 @@ interface HandlerParts {
   find: string[];
   lookup: (binding: string, eager: boolean) => string[];
   owned: (binding: string) => string[];
-  validateAs: (lhs: string, required: boolean, models: string[], answers?: boolean) => string[];
+  validateAs: (lhs: string, required: boolean, models: string[], answers?: boolean, stored?: boolean) => string[];
   /** Outside tenancy in a project with tenancy: the answer reads a `tenant` the handler holds. */
   outside: boolean;
   hooks: { tenant: string; user: string };
@@ -1421,4 +1516,23 @@ function relationHandlers(r: RustResource, p: HandlerParts, imports: Set<string>
     ]);
   }
   return out;
+}
+
+/**
+ * The index's search condition (`wire::search`, which quotes each column for the connection's
+ * database), laid out as rustfmt lays it out: on one line when its arguments fit the call width,
+ * else one argument per line, and the column list one column per line when its items are wider
+ * than the array width (both 72 under max_width 120).
+ */
+function searchFilter(columns: string[]): string[] {
+  const items = columns.map((c) => str(c)).join(', ');
+  const args = `&[${items}], term`;
+  const line = `        query = query.filter(wire::search(${args})?);`;
+  if (args.length <= CALL_WIDTH && line.length <= MAX_WIDTH) return [line];
+  return [
+    '        query = query.filter(wire::search(',
+    ...(items.length <= CALL_WIDTH ? [`            &[${items}],`] : ['            &[', ...columns.map((c) => `                ${str(c)},`), '            ],']),
+    '            term,',
+    '        )?);',
+  ];
 }

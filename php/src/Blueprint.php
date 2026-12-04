@@ -15,6 +15,9 @@ class Blueprint
     /** @var list<array{columns: list<string>, unique?: bool, name?: string}> */
     private array $indexes = [];
 
+    /** @var list<array> */
+    private array $exclusive = [];
+
     private function add(string $name, string $type): Field
     {
         if (isset($this->fields[$name])) {
@@ -180,6 +183,27 @@ class Blueprint
         if ($unique) $entry['unique'] = true;
         if ($name !== null) $entry['name'] = $name;
         $this->indexes[] = $entry;
+    }
+
+    /**
+     * Nullable columns of which at most one holds a value (exactly one with
+     * required: true), such as a start instant or a start day. The factory
+     * fills the first and leaves the others null.
+     */
+    public function exclusive(array $columns, bool $required = false): void
+    {
+        if (count($columns) < 2) {
+            throw new \LogicException('An exclusive group needs at least 2 columns.');
+        }
+        $entry = ['columns' => array_values($columns)];
+        if ($required) $entry['required'] = true;
+        $this->exclusive[] = $entry;
+    }
+
+    /** @return list<array> */
+    public function exclusiveToArray(): array
+    {
+        return $this->exclusive;
     }
 
     /** @return array<string, array> */

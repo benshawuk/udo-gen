@@ -329,9 +329,11 @@ if ($mode === 'contract') {
     $loads = function (string $resource): array {
         global $appDir;
         $code = file_get_contents("$appDir/app/Http/Controllers/Generated/{$resource}ControllerBase.php");
-        preg_match('/->load\(\[(.*?)\]\)/', $code, $m);
+        // One entry a line once any loads through udoOwnRelated (`'tags' => fn ...`).
+        preg_match('/->load\(\[(.*?)\]\);/s', $code, $m);
+        preg_match_all("/'([^']+)'/", $m[1] ?? '', $names);
 
-        return array_map(fn ($s) => trim($s, " '"), array_filter(explode(',', $m[1] ?? '')));
+        return $names[1];
     };
     $emit = function (string $label, string $resource, string $form, mixed $json, array $loads = []): void {
         echo json_encode(['label' => $label, 'resource' => $resource, 'form' => $form, 'loads' => $loads, 'json' => $json],

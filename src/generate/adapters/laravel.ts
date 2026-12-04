@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Adapter, ArtifactContext, PlannedAction } from '../adapter.js';
+import { unwrittenHooksWarning, type Adapter, type ArtifactContext, type PlannedAction } from '../adapter.js';
 import { pivotClasses, renderDayCast, renderModelBase, renderPivotClass } from '../model-base.js';
 import { renderModelExtension } from '../model-extension.js';
 import { renderMigration } from '../migration.js';
@@ -13,6 +13,7 @@ import {
   renderResourceBase,
   renderResourceExtension,
   renderTransformer,
+  resourceFieldMethod,
 } from '../resource-transformer.js';
 import { renderFactory } from '../factory.js';
 import { renderControllerBase, renderControllerExtension } from '../controller-base.js';
@@ -258,7 +259,7 @@ export const laravelAdapter: Adapter = {
                 ? `It held the regenerated resource; ${r(ctx)} now declares resource fields, so it becomes the extension of ${r(ctx)}ResourceBase.`
                 : undefined,
               warning: changed
-                ? `${r(ctx)}: write the resource field hooks in ${hooks}; each throws until it returns its value.`
+                ? unwrittenHooksWarning(r(ctx), hooks, Object.keys(ctx.doc.resourceFields ?? {}).map((k) => `${resourceFieldMethod(k)}()`))
                 : undefined,
             },
           ];
@@ -277,6 +278,12 @@ export const laravelAdapter: Adapter = {
             `${r(ctx)}: ${hooks} defines ${gaps.surplus.map((m) => `${m}()`).join(', ')}, which no resource field calls any more.`,
           );
         }
+        // Hooks still as scaffolded throw until they return their value.
+        const stubs = Object.keys(ctx.doc.resourceFields ?? {})
+          .map(resourceFieldMethod)
+          .filter((m) => existing.includes(`${r(ctx)}Resource::${m}() is not written yet`));
+        const unwritten = unwrittenHooksWarning(r(ctx), hooks, stubs.map((m) => `${m}()`));
+        if (unwritten) warnings.push(unwritten);
         return [
           {
             artifact: 'transformer-extension',

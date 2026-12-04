@@ -126,8 +126,11 @@ export async function checkProject(paths: string[], options: CheckOptions): Prom
   const stale: StaleFile[] = [];
   const reported = new Set<string>();
   const warnings: string[] = [];
+  // What gen would say about the pivots, and resource-field hooks that are
+  // missing (the build fails) or still the scaffold's stubs (the API answers 500).
+  const HOOK_ARTIFACTS = new Set(['transformer-extension', 'go-fields', 'rust-fields']);
   for (const { artifact, actions } of planned) {
-    if (!/pivot/.test(artifact.name)) continue;
+    if (!/pivot/.test(artifact.name) && !HOOK_ARTIFACTS.has(artifact.name)) continue;
     for (const action of actions) {
       const said = action.warning ?? (action.kind === 'SKIP-PIVOT-PENDING' ? action.reason : undefined);
       if (said && !warnings.includes(said)) warnings.push(said);

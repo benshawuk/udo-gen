@@ -285,3 +285,18 @@ export function appliesToDoc(artifact: Artifact, doc: UdoDocument): boolean {
 export function checkedArtifact(artifact: Artifact): boolean {
   return artifact.check ?? artifact.mode === 'regenerate';
 }
+
+/**
+ * The warning for resource-field hooks still as udo gen scaffolded them:
+ * each stub fails the request until it returns a value, so every endpoint
+ * that sends the resource answers 500 meanwhile (it builds, so nothing else
+ * says so). `file` is the hooks file, relative to the project root.
+ */
+export function unwrittenHooksWarning(resource: string, file: string, hooks: string[]): string | undefined {
+  if (hooks.length === 0) return undefined;
+  const one = hooks.length === 1;
+  return (
+    `${resource}: ${file}: ${hooks.join(', ')} ${one ? 'is' : 'are'} not written yet, so every ${resource} endpoint ` +
+    `fails (500) until ${one ? 'it returns its value' : 'each returns its value'}. Write ${one ? 'it' : 'them'} before testing the API.`
+  );
+}

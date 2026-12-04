@@ -942,7 +942,10 @@ describe('laravel-go backend: model types (docs/specs/model-types.md 8.2)', () =
     const doc: UdoDocument = { udoVersion: 1, resource: 'Widget', fields: { name: { type: 'string' } }, resourceFields: { can_edit: { type: 'boolean' } } };
     const first = await gen(doc, root);
     expect(first.find((a) => a.artifact === 'go-fields')?.kind).toBe('WRITE');
-    expect(first.find((a) => a.artifact === 'go-fields')?.warning).toBeUndefined();
+    // Written as stubs, which fail the request until written: said on every run until then.
+    expect(first.find((a) => a.artifact === 'go-fields')?.warning).toBe(
+      'Widget: handlers/widgets/fields.go: fieldCanEdit() is not written yet, so every Widget endpoint fails (500) until it returns its value. Write it before testing the API.',
+    );
     const fields = read(root, 'handlers/widgets/fields.go');
 
     const grown = await gen({ ...doc, resourceFields: { ...doc.resourceFields, next_review_on: { type: 'date', nullable: true } } }, root);

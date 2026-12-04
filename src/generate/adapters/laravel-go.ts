@@ -1,5 +1,5 @@
 import { basename, join } from 'node:path';
-import type { Adapter, ArtifactContext, PlannedAction } from '../adapter.js';
+import { unwrittenHooksWarning, type Adapter, type ArtifactContext, type PlannedAction } from '../adapter.js';
 import { snapshotPath } from '../snapshot.js';
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { goModule, goString, handlerPackage, knownFactories, modelFile, scanModels, tableOf } from '../go/names.js';
@@ -96,6 +96,20 @@ function missingHooks(ctx: ArtifactContext): string | undefined {
 ` +
     missing.map((rf) => hookStub(r, rf).map((l) => `    ${l.replace(/\t/g, '    ')}`).join('\n')).join('\n')
   );
+}
+
+/**
+ * Resource-field hooks still as scaffolded (each returns its "is not written
+ * yet" error): every endpoint that sends the resource answers 500 until they
+ * are written. All of them when fields.go is about to be written.
+ */
+function unwrittenHooks(ctx: ArtifactContext): string | undefined {
+  const r = res(ctx);
+  if (r.resourceFields.length === 0) return undefined;
+  const path = join(pkgDir(ctx), 'fields.go');
+  const text = existsSync(path) ? readFileSync(path, 'utf8') : null;
+  const stubs = r.resourceFields.filter((rf) => text === null || text.includes(`udo: ${r.resource}.${rf.name} is not written yet`));
+  return unwrittenHooksWarning(r.resource, `handlers/${r.pkg}/fields.go`, stubs.map((rf) => `${rf.hook}()`));
 }
 
 /** Hooks the package still declares for resource fields the UDO no longer has. */
@@ -320,7 +334,7 @@ export const laravelGoAdapter: Adapter = {
       enabled: (ctx) => Object.keys(ctx.doc.resourceFields ?? {}).length > 0,
       optOut: (ctx) =>
         (ctx.doc.transformer ?? 'auto') === 'custom' ? 'transformer: "custom" in UDO' : null,
-      warning: missingHooks,
+      warning: (ctx) => [missingHooks(ctx), unwrittenHooks(ctx)].filter(Boolean).join('\n') || undefined,
     },
     {
       name: 'go-factory',

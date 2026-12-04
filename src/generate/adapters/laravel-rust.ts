@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ProjectConfig } from '../../config.js';
-import type { Adapter, ArtifactContext, EmitHelpers, PlannedAction } from '../adapter.js';
+import { unwrittenHooksWarning, type Adapter, type ArtifactContext, type EmitHelpers, type PlannedAction } from '../adapter.js';
 import { snapshotPath } from '../snapshot.js';
 import { planPivotMigrations } from '../pivot-migration.js';
 import { pivotDocument } from '../../utils/pivot.js';
@@ -277,14 +277,24 @@ export const laravelRustAdapter: Adapter = {
             ? 'no resourceFields in UDO'
             : null,
       warning(ctx) {
-        const path = join(ctx.root, 'src/http/handlers', `${r(ctx).module}_fields.rs`);
-        if (r(ctx).resourceFields.length === 0 || !existsSync(path)) return undefined;
-        const missing = missingFieldHooks(ctx.doc, readFileSync(path, 'utf8'), ctx.config);
-        if (missing.length === 0) return undefined;
-        return (
-          `src/http/handlers/${r(ctx).module}_fields.rs lacks ${missing.length === 1 ? 'a hook' : 'hooks'} the resource calls, ` +
-          `so the build fails until you add ${missing.length === 1 ? 'it' : 'them'}: ${missing.join('; ')}`
+        const file = `src/http/handlers/${r(ctx).module}_fields.rs`;
+        const path = join(ctx.root, file);
+        const fields = r(ctx).resourceFields;
+        if (fields.length === 0) return undefined;
+        const text = existsSync(path) ? readFileSync(path, 'utf8') : null;
+        // Hooks still as scaffolded answer wire::not_written (a 500) until written.
+        const stubs = fields.filter(
+          (f) => text === null || new RegExp(`not_written\\(\\s*"${ctx.doc.resource}"\\s*,\\s*"${f.name}"\\s*\\)`).test(text),
         );
+        const unwritten = unwrittenHooksWarning(ctx.doc.resource, file, stubs.map((f) => `${f.hook}()`));
+        if (text === null) return unwritten;
+        const missing = missingFieldHooks(ctx.doc, text, ctx.config);
+        const lacking =
+          missing.length === 0
+            ? undefined
+            : `${file} lacks ${missing.length === 1 ? 'a hook' : 'hooks'} the resource calls, ` +
+              `so the build fails until you add ${missing.length === 1 ? 'it' : 'them'}: ${missing.join('; ')}`;
+        return [lacking, unwritten].filter(Boolean).join('\n') || undefined;
       },
     },
     {

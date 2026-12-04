@@ -217,10 +217,20 @@ a list of ids, or, when the pivot declares columns, `labels`, a list of
 `writes: "open"`. `"endpoint"` adds sync (`PUT`), attach (`POST`) and detach
 (`DELETE`) on `{member}/{relation}`, each answering the relation, and a
 `sync`, `attach` and `detach` method per relation on the resource's URPC
-client; it needs the generated controller. Every backend gives the same
-answers (docs/WIRE.md section 5.4, WIRE-37 to WIRE-42); the frontend types
-the payload keys in the write schemas. A json or binary pivot column is
-refused on a written relation.
+client; it needs the generated controller, and it is offered whatever
+`writes` says: `writes: "readonly"` or `"custom"` withholds the row's own
+store, update and destroy, but a relation that says `"endpoint"` has opted
+into its own writes. A related id must name a row the caller may see: in
+the current tenant and not soft-deleted when the resource is tenant-scoped
+with parent validation on, and, whenever the related resource declares
+`controller.ownedBy`, a row the caller owns (the related model carries its
+owner column, so this holds whichever UDO is generated first). Every
+backend gives the same answers (docs/WIRE.md section 5.4, WIRE-37 to
+WIRE-45); the frontend types the payload keys in the write schemas. A json
+or binary pivot column is refused on a written relation, and so are
+`unique` and a `validation.backend` rule that reads a table (`unique:...`,
+`exists:...`) on its columns: those would check the owner's table rather
+than the pivot.
 
 **The pivot migration.** Every backend writes the pivot table's create
 migration once (the `pivot-migration`, `go-pivot-migration` and
@@ -301,6 +311,10 @@ factory, TS module and URPC client, and the controller and routes are yours.
 | `open` | full `apiResource` | `createSchema`, `updateSchema`, `Create`, `Update` |
 | `readonly` | `->only(['index', 'show'])` | none; URPC client exposes reads only |
 | `custom` | `->only(['index', 'show'])`; the extension controller registers its own writes | none from the generated stack |
+
+A relation with `pivot.sync: ["endpoint"]` keeps its sync, attach and
+detach routes under every policy (section 3.3): they write the relation,
+never the row.
 
 ### 3.6 Views
 
@@ -837,13 +851,20 @@ Other backends write their framework's forward-only migration and patch its
 registry. `--dry-run` prints the diff and the files that would be written,
 and writes nothing.
 
-Each inline pivot the UDO declares is diffed too, against the same relation
-in the snapshot, once its create migration exists: an added, dropped or
-renamed (`renamedFrom`) pivot column, or the pivot's `timestamps` turned on
-or off (an add or a drop of `created_at` and `updated_at`), gives the same
-backend's alter migration for the pivot table. A pivot whose create
-migration has not been written yet is left to `udo gen`; a changed pivot
-table name or key name is reported, for a migration of your own.
+Each inline pivot the UDO declares is diffed too, against the same table in
+the snapshot (whatever the relation is now called; a renamed table falls
+back to the relation's name), once its create migration exists: an added,
+dropped or renamed (`renamedFrom`) pivot column, or the pivot's `timestamps`
+turned on or off (an add or a drop of `created_at` and `updated_at`), gives
+the same backend's alter migration for the pivot table. A pivot whose create
+migration has not been written yet is left to `udo gen`. A changed pivot
+table name or key name is reported for a migration of your own, naming any
+column changes made in the same edit, and so is a relation dropped from the
+UDO (its table stays). When both sides of a relation declare the pivot's
+columns, the alter is written once: by `udo migrate` on the side first by
+name, among the sides that declare columns (the other side's as its
+snapshot holds it), while the other side says it is altered through that
+one.
 
 ## 9. CLI
 

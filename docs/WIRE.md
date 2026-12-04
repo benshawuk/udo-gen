@@ -267,7 +267,10 @@ the route key like every member path:
 Each answers `200 {"data": [...]}`: the relation as it then is, every
 related row in its related form with its `pivot` object (section 5.3), in
 ascending related id. A member the API cannot see answers 404 (section 9),
-before the body is validated. Each write runs in one transaction.
+before the body is validated. Each write runs in one transaction. The three
+routes exist whatever the resource's `writes` says: `readonly` and `custom`
+withhold the row's own store, update and destroy, but `sync: ["endpoint"]`
+opts the relation into its own writes.
 
 Validation (section 8, the 422 body of 8.5):
 
@@ -281,7 +284,13 @@ Validation (section 8, the 422 body of 8.5):
 - Existence: when the resource is tenant-scoped with parent validation on
   (section 9.1), the related row must exist in the current tenant and not be
   soft-deleted, read through the related model; otherwise a row with that id
-  exists in the related table, read directly. Either way the message is
+  exists in the related table, read directly (a soft-deleted row counts, as
+  `exists` counts it, section 8.1, though the answer leaves it out as every
+  relation load does). Either way, when the related resource declares
+  `controller.ownedBy` (section 9.2), the row must be the authenticated
+  user's (a guest's write finds none), so a write never links, and never
+  answers, another user's row. The related model carries its owner column,
+  so this holds whichever UDO is generated first. The message is always
   `The selected {attribute} is invalid.`
 - `bail` stops an id at its first failure, so a non-integer id has one
   message and is never looked up.
@@ -769,9 +778,14 @@ resource:
 
 - `pivot/`: the relation writes (section 5.4). `Board` (tenant-scoped,
   issued references) writes its `labels` (pivot columns, timestamps, a
-  tenant-scoped related model) through its bodies and endpoints and its
-  `authors` (bare ids) through its bodies; `Author` follows other authors
-  through `author_follows`, whose keys are `follower_id` and `followed_id`.
+  tenant-scoped related model) through its bodies and endpoints, its
+  `authors` (bare ids) through its bodies, and its `notes` (bare ids) through
+  both; `Author` follows other authors through `author_follows`, whose keys
+  are `follower_id` and `followed_id`, and writes its `notes` outside
+  tenancy through its endpoints. `Note` is private to its user
+  (`controller.ownedBy`, user 7 signed in) and soft-deleted; `scenario.json`'s
+  `checks` add a constraint the rules cannot see (author 4 on no board), for
+  a relation write that fails after its row is written.
   Its `scenario.json` seeds every table in order (`tables`), and its
   `exchanges.json` has the shape above plus `then`, a second request sent
   without reseeding to read back what a write did, and `relationOrder:
@@ -931,20 +945,44 @@ corpus, checked by each live suite's model-types contract step)
   it names`, `pivot: detach removes the labels whose ids are sent`, `pivot:
   detach can empty a relation`).
 - [ ] WIRE-39 A related id in another tenant, an unknown id, a non-integer id
-  and a list that is not one answer 422 with the section 8.5 body, list items
-  named by their path (`pivot: another tenant's label is invalid`, `pivot: an
-  unknown author and a non-integer id are invalid`, `pivot: a relation that is
-  not a list is invalid`, `pivot: a write without its list is invalid`,
-  `pivot: an unknown related id is invalid`).
+  (a bare one or an item's), a soft-deleted related row under tenancy and a
+  list that is not one answer 422 with the section 8.5 body, list items named
+  by their path (`pivot: another tenant's label is invalid`, `pivot: an
+  unknown author and a non-integer id are invalid`, `pivot: an item's id that
+  is not an integer is invalid`, `pivot: under tenancy a soft-deleted note is
+  invalid`, `pivot: a relation that is not a list is invalid`, `pivot: a
+  write without its list is invalid`, `pivot: an unknown related id is
+  invalid`); outside tenancy a soft-deleted related row is read from its
+  table (`pivot: outside tenancy a soft-deleted note is read from its table,
+  so it is linked but not answered`).
 - [ ] WIRE-40 Pivot columns are validated by their rules, messages in rule
   then item order (`pivot: pivot columns are validated by their rules, in
   rule order`).
 - [ ] WIRE-41 A member the API cannot see, or addressed by a numeric id on a
-  `routeKey` resource, answers 404 (`pivot: another tenant's board answers
-  404`, `pivot: a numeric id in the path answers 404`).
+  `routeKey` resource, answers 404 before its body is validated (`pivot:
+  another tenant's board answers 404, before its body is validated`, `pivot:
+  a numeric id in the path answers 404, before the body is validated`).
 - [ ] WIRE-42 A model related to itself reads and writes through its own
   pivot keys (`pivot: a model related to itself syncs through its own pivot
   keys`, `pivot: show loads a self relation through its own pivot keys`).
+- [ ] WIRE-43 A related row of an `ownedBy` resource that another user owns
+  answers 422 and is neither linked nor answered, through an endpoint and
+  through an update body, under tenancy and outside it, while the user's own
+  rows link (`pivot: another user's note is invalid, and is neither linked
+  nor answered`, `pivot: an update body cannot link another user's note`,
+  `pivot: an update body links the user's own notes`, `pivot: outside
+  tenancy another user's note is invalid`).
+- [ ] WIRE-44 A repeated id counts once, in a list of ids and in a list of
+  items (whose last values are kept); `PUT` and `POST` take the bare
+  `{"ids": [...]}` body of a relation without pivot columns; keys an item
+  carries beyond its pivot columns are dropped (`pivot: attach with bare ids
+  adds each id once, a repeated one too`, `pivot: sync with bare ids makes
+  the notes exactly the ones sent`, `pivot: a repeated item counts once, its
+  last values kept`, `pivot: keys an item carries beyond its pivot columns
+  are dropped`).
+- [ ] WIRE-45 A store whose relation write fails after the row is inserted
+  leaves neither: the row is not there afterwards (`pivot: a relation write
+  that fails after its row is written leaves neither`).
 
 **Frontends**
 

@@ -295,9 +295,19 @@ or timestamps change. Writing pivot rows is opt-in per relation with
 (`author_ids: [2, 3]`, or `labels: [{ "id": 3, "position": 1 }]` with pivot
 columns), synced in the row's transaction; `["endpoint"]` adds `PUT`, `POST`
 and `DELETE` on `/api/boards/{board}/labels` (sync, attach, detach) and the
-matching URPC methods. Name the pivot keys with `foreignPivotKey` and
-`relatedPivotKey` when they are not the conventional `{model}_id` (a model
-related to itself must). The wire contract is docs/WIRE.md section 5.4.
+matching URPC methods, even on a `writes: "readonly"` resource. A related
+id must name a row the caller may see: when the related resource declares
+`controller.ownedBy`, only one the caller owns. Name the pivot keys with
+`foreignPivotKey` and `relatedPivotKey` when they are not the conventional
+`{model}_id` (a model related to itself must); when both sides declare the
+relation, the other side names the same two keys swapped. The wire contract
+is docs/WIRE.md section 5.4.
+
+Upgrading: a model related to itself through a pivot whose keys are not
+named (`"pivot": "friendships"`, both keys `user_id`) used to validate but
+never worked at runtime; it is now refused. Name both keys
+(`"foreignPivotKey": "user_id", "relatedPivotKey": "friend_id"`, PUDO
+`->pivotKeys('user_id', 'friend_id')`) to match the table you have.
 
 ### Dates on the wire
 

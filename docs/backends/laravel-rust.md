@@ -111,8 +111,10 @@ model module that is only right when the developer's `src/models/{snake}.rs` re-
 `super::generated::{snake}`; otherwise generation stops before writing anything. That is the case
 of a `User` UDO against the skeleton: the skeleton's `src/models/user.rs` is the auth model
 (`#[derive(Authenticatable)]`, a `PasswordHash` password, the remember token), which a generated
-struct cannot carry. Keep it hand-written and give the UDO another resource name over the same
-table (`"resource": "Member", "table": "users"`), or replace `user.rs` with
+struct cannot carry. Keep it hand-written and describe the UDO `"typeOnly": true`; or give the
+UDO another resource name over the same table (`"resource": "Member", "table": "users"`) and run
+`udo gen --force`, since the skeleton's users migration is not udo-gen's (plain `udo gen` refuses
+it, `--force` leaves it as it is); or replace `user.rs` with
 `pub use super::generated::user::*;` once the UDO carries every column the auth model needs and
 you derive `Authenticatable` elsewhere. The scaffolded `src/udo/hooks.rs` implements
 `TenantScope` for the skeleton's `User`; delete that impl if `User` becomes a generated model.

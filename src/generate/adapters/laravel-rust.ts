@@ -122,8 +122,8 @@ function preflight(ctx: ArtifactContext): void {
         `(it does not re-export super::generated::${generated}), so generating it would declare a second ` +
         `${what === 'model' ? `\`${res.resource}\` type` : 'module'}. ` +
         (res.snake === 'user' && what === 'model'
-          ? 'The skeleton\'s auth User stays hand-written: give the UDO another resource name with "table": "users" ' +
-            '(e.g. "Member"), or replace src/models/user.rs with `pub use super::generated::user::*;` once the UDO carries every column the auth model needs. '
+          ? 'The skeleton\'s auth User stays hand-written: describe the UDO "typeOnly": true (frontend types only); or give it another resource name with "table": "users" ' +
+            '(e.g. "Member") and run udo gen with --force, which leaves the skeleton\'s users migration as it is; or replace src/models/user.rs with `pub use super::generated::user::*;` once the UDO carries every column the auth model needs. '
           : `Rename the resource, or make ${ownFile} re-export super::generated::${generated}. `) +
         'See node_modules/udo-gen/docs/backends/laravel-rust.md.',
     );

@@ -53,7 +53,7 @@ among them) into a 500 on regeneration, and an existing model extension never
 receives a scaffold-once stub, so a plain call would fail with an undefined
 method. Passing through is exactly what `scopes` did before it was generated.
 
-- `laravel`: `index()` calls `$this->applyScopes($query, [...])` after the
+- `laravel`: `index()` calls `$this->udoApplyScopes($query, [...])` after the
   ownership scope. It applies each scope the model has (`hasNamedScope` sees
   a `scope{Name}` method or a `#[Scope]` one) and that takes the builder
   alone, through `$query->scopes([$scope])`, which reaches the model's scope
@@ -86,7 +86,7 @@ method through `query.Scope`; the Rust builder has no top-level OR.
 
 A scope that passes through is never silent (the second review's I1). Each
 backend logs a warning once per process naming the scope and what to write
-(`Log::warning` in `applyScopes`, `udogen.UnwrittenScope` with `slog.Warn`,
+(`Log::warning` in `udoApplyScopes`, `udogen.UnwrittenScope` with `slog.Warn`,
 `wire::unwritten_scope` with `tracing::warn!` in the trait's bodies). That
 covers an unwritten scope, a misspelt one, a Go method of another signature
 (the interface assertion fails) and a PHP scope that needs arguments the index

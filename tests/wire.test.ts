@@ -281,8 +281,11 @@ describe('read wire fixtures: search and unpaginated', () => {
   });
 
   it("keeps other tenants' and soft-deleted rows out of a scope written with an OR, which an ungrouped OR would let in", () => {
-    // The listed scope: name <> '' or email is not null. Ungrouped, its OR
-    // would pass any row with an email, whatever the tenant or deletion.
+    // The listed scope: name <> '' or email is not null. Ungrouped, AND binds
+    // tighter than OR, so the query reads (deleted_at is null and tenant and
+    // name <> '') or (email is not null and the search): the first branch
+    // has no search and lets in every live row of the tenant, the second any
+    // row with an email that matches, whatever its tenant or deletion.
     const term = 'moorings';
     const matches = (r: Row) => ['name', 'email'].some((c) => typeof r[c] === 'string' && (r[c] as string).toLowerCase().includes(term));
     const grouped = seeded.suppliers.filter((r) => r.organisation_id === scenario.tenantId && r.deleted_at === null && matches(r));
@@ -292,7 +295,11 @@ describe('read wire fixtures: search and unpaginated', () => {
     const exchange = byName("scopes: a scope written with an OR keeps other tenants' and soft-deleted rows out");
     expect(exchange.response.body).toEqual(page(term, 1));
     expect((exchange.response.body as { data: unknown[] }).data).toEqual(grouped);
-    expect(ungrouped.filter(matches).map((r) => r.id)).toEqual([12, 13]);
+    // Ungrouped, the answer would differ: the tenant's live rows, unsearched,
+    // and the other tenant's and the soft-deleted row that match.
+    expect(grouped).toEqual([]);
+    expect(ungrouped.length).toBeGreaterThan(2);
+    expect(ungrouped.map((r) => r.id)).toEqual(expect.arrayContaining([12, 13]));
   });
 
   it('keeps a scoped-out row addressable by show', () => {

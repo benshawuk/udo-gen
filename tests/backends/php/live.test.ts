@@ -196,8 +196,8 @@ describe.skipIf(!LIVE)('laravel (PHP) route keys live (UDO_LIVE_PHP=1)', () => {
       };
       expect(out.rows).toEqual([2, 2]);
       expect(out.logged.map((l) => [l.level, l.message, l.context.resource, l.context.scope])).toEqual([
-        ['warning', 'udo: a named scope is not written, so the index keeps every row', 'Mooring', 'visible'],
-        ['warning', 'udo: a named scope is not written, so the index keeps every row', 'Mooring', 'since'],
+        ['warning', 'udo: a named scope is not written, or needs arguments, so the index keeps every row', 'Mooring', 'visible'],
+        ['warning', 'udo: a named scope is not written, or needs arguments, so the index keeps every row', 'Mooring', 'since'],
       ]);
     }, 120_000);
 

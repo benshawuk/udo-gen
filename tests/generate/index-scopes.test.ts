@@ -29,9 +29,9 @@ const doc: UdoDocument = {
 describe('named scopes on laravel', () => {
   it('applies each scope the model has, and skips one it does not have yet, on index only', async () => {
     const php = await renderControllerBase(doc);
-    const index = php.slice(php.indexOf('public function index'), php.indexOf('protected function applyScopes'));
-    expect(index).toContain("$this->applyScopes($query, ['published', 'notArchived']);");
-    const apply = php.slice(php.indexOf('protected function applyScopes'), php.indexOf('public function store'));
+    const index = php.slice(php.indexOf('public function index'), php.indexOf('protected function udoApplyScopes'));
+    expect(index).toContain("$this->udoApplyScopes($query, ['published', 'notArchived']);");
+    const apply = php.slice(php.indexOf('protected function udoApplyScopes'), php.indexOf('public function store'));
     // Applied through scopes(), which goes straight to the model's scope (never a builder method)
     // and groups its conditions; one not written, misspelt or needing arguments is logged once.
     expect(apply).toContain(
@@ -40,12 +40,12 @@ describe('named scopes on laravel', () => {
     expect(apply).toContain('$query->scopes([$scope]);');
     expect(apply).toContain("} elseif (! isset($logged[$model::class][$scope])) {");
     expect(apply).toContain(
-      "\\Illuminate\\Support\\Facades\\Log::warning('udo: a named scope is not written, so the index keeps every row', [",
+      "\\Illuminate\\Support\\Facades\\Log::warning('udo: a named scope is not written, or needs arguments, so the index keeps every row', [",
     );
     // Written in full, so a resource named Log or Builder still compiles.
     expect(php).not.toContain('use Illuminate\\Support\\Facades\\Log;');
     expect(php).not.toContain('use Illuminate\\Database\\Eloquent\\Builder;');
-    expect(php.slice(php.indexOf('public function show'))).not.toContain('applyScopes');
+    expect(php.slice(php.indexOf('public function show'))).not.toContain('udoApplyScopes');
     expect(await renderControllerBase({ ...doc, controller: { mode: 'auto' } })).not.toContain('Log');
   });
 
@@ -179,6 +179,11 @@ describe('udo check and named scopes', () => {
     write('models/article.go', 'package models\n\nfunc (a *Article) PublishedScope(_ *web.Request, query *model.Builder[Article]) (*model.Builder[Article], error) {\n\treturn query, nil\n}\n');
     write('models/article_scopes.go', 'package models\n\nfunc (Article) NotArchivedScope(\n\tr *web.Request,\n\tquery *model.Builder[Article],\n) (*model.Builder[Article], error) {\n\treturn query, nil\n}\n');
     expect(scopeProblems(doc, 'laravel-go', root)).toEqual([]);
+    // Unnamed parameters, an aliased import and named results are the same signature to Go.
+    write('models/article.go', 'package models\n\nfunc (Article) PublishedScope(*web.Request, *model.Builder[Article]) (*model.Builder[Article], error) {\n\treturn nil, nil\n}\n');
+    write('models/article_scopes.go', 'package models\n\nfunc (Article) NotArchivedScope(r *lweb.Request, query *m.Builder[Article]) (q *m.Builder[Article], err error) {\n\treturn query, nil\n}\n');
+    expect(scopeProblems(doc, 'laravel-go', root)).toEqual([]);
+    rmSync(join(root, 'models/article_scopes.go'));
   });
 
   it('reports a Rust function missing from the model extension', () => {

@@ -30,8 +30,14 @@ export function scopeProblems(doc: UdoDocument, backend: string, root: string): 
     return scopes.flatMap((scope) => {
       const name = `${scopeTitle(scope)}Scope`;
       const head = new RegExp(`func\\s*\\(\\s*(?:\\w+\\s+)?\\*?${R}\\s*\\)\\s*${name}\\s*\\(`);
+      // Parameters and results named or not, and the web and model
+      // packages under any import name: Go accepts each, so the index does.
+      const named = (type: string) => `(?:\\w+\\s+)?${type}`;
+      const builder = `\\*(?:\\w+\\.)?Builder\\s*\\[\\s*${R}\\s*\\]`;
       const exact = new RegExp(
-        `func\\s*\\(\\s*(?:\\w+\\s+)?\\*?${R}\\s*\\)\\s*${name}\\s*\\(\\s*\\w+\\s+\\*web\\.Request\\s*,\\s*\\w+\\s+\\*model\\.Builder\\[${R}\\]\\s*,?\\s*\\)\\s*\\(\\s*\\*model\\.Builder\\[${R}\\]\\s*,\\s*error\\s*\\)`,
+        `func\\s*\\(\\s*(?:\\w+\\s+)?\\*?${R}\\s*\\)\\s*${name}\\s*` +
+          `\\(\\s*${named('\\*(?:\\w+\\.)?Request')}\\s*,\\s*${named(builder)}\\s*,?\\s*\\)\\s*` +
+          `\\(\\s*${named(builder)}\\s*,\\s*${named('error')}\\s*,?\\s*\\)`,
       );
       const signature = `func (${R}) ${name}(r *web.Request, query *model.Builder[${R}]) (*model.Builder[${R}], error)`;
       if (sources.some((source) => exact.test(source))) return [];

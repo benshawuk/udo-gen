@@ -563,7 +563,7 @@ abstract class ArticleControllerBase extends \App\Http\Controllers\Controller
     public function index(): \Illuminate\Http\Resources\Json\AnonymousResourceCollection
     {
         $query = Article::query();
-        $this->applyScopes($query, ['published']);
+        $this->udoApplyScopes($query, ['published']);
         $query->with(['author', 'tags']);
         $query->orderBy('published_at', 'desc');
         $search = request()->query('q');
@@ -606,7 +606,7 @@ abstract class ArticleControllerBase extends \App\Http\Controllers\Controller
      * @param  \Illuminate\Database\Eloquent\Builder<Article>  $query
      * @param  list<string>  $scopes
      */
-    protected function applyScopes(\Illuminate\Database\Eloquent\Builder $query, array $scopes): void
+    protected function udoApplyScopes(\Illuminate\Database\Eloquent\Builder $query, array $scopes): void
     {
         static $logged = [];
         $model = $query->getModel();
@@ -616,7 +616,7 @@ abstract class ArticleControllerBase extends \App\Http\Controllers\Controller
                 $query->scopes([$scope]);
             } elseif (! isset($logged[$model::class][$scope])) {
                 $logged[$model::class][$scope] = true;
-                \Illuminate\Support\Facades\Log::warning('udo: a named scope is not written, so the index keeps every row', [
+                \Illuminate\Support\Facades\Log::warning('udo: a named scope is not written, or needs arguments, so the index keeps every row', [
                     'resource' => class_basename($model),
                     'scope' => $scope,
                     'write' => 'public function scope'.ucfirst($scope).'(Builder $query): void',

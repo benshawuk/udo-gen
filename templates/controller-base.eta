@@ -28,7 +28,7 @@ abstract class <%= it.resource %>ControllerBase extends \App\Http\Controllers\Co
     {
         $query = <%= it.resource %>::query();
 <% if (it.ownedBy) { %>        $query->where('<%= it.ownedBy %>', auth()->id());
-<% } %><% if ((it.scopes || []).length > 0) { %>        $this->applyScopes($query, [<%= it.scopes.map(function (s) { return "'" + s + "'"; }).join(', ') %>]);
+<% } %><% if ((it.scopes || []).length > 0) { %>        $this->udoApplyScopes($query, [<%= it.scopes.map(function (s) { return "'" + s + "'"; }).join(', ') %>]);
 <% } %><% if (it.eagerLoad.length > 0) { %>        $query->with([<%= it.eagerLoad.map(function (r) { return "'" + r + "'"; }).join(', ') %>]);
 <% } %><% if (it.defaultSortColumn) { %>        $query->orderBy('<%= it.defaultSortColumn %>', '<%= it.defaultSortDirection %>');
 <% } %><% if ((it.search || []).length > 0) { %>        $search = request()->query('q');
@@ -72,7 +72,7 @@ abstract class <%= it.resource %>ControllerBase extends \App\Http\Controllers\Co
      * @param  \Illuminate\Database\Eloquent\Builder<<%= it.resource %>>  $query
      * @param  list<string>  $scopes
      */
-    protected function applyScopes(\Illuminate\Database\Eloquent\Builder $query, array $scopes): void
+    protected function udoApplyScopes(\Illuminate\Database\Eloquent\Builder $query, array $scopes): void
     {
         static $logged = [];
         $model = $query->getModel();
@@ -82,7 +82,7 @@ abstract class <%= it.resource %>ControllerBase extends \App\Http\Controllers\Co
                 $query->scopes([$scope]);
             } elseif (! isset($logged[$model::class][$scope])) {
                 $logged[$model::class][$scope] = true;
-                \Illuminate\Support\Facades\Log::warning('udo: a named scope is not written, so the index keeps every row', [
+                \Illuminate\Support\Facades\Log::warning('udo: a named scope is not written, or needs arguments, so the index keeps every row', [
                     'resource' => class_basename($model),
                     'scope' => $scope,
                     'write' => 'public function scope'.ucfirst($scope).'(Builder $query): void',

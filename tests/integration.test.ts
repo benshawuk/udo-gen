@@ -144,8 +144,10 @@ describe('integration: planAndGenerate', () => {
     const scaffold = join(out, 'app/Models/Product.php');
     const marker = '/* user-edit marker */';
 
-    // Mangle a generated file and a scaffold, and drop the snapshot.
-    writeFileSync(migrationPath, '<?php // hand-mangled\n', 'utf8');
+    // Mangle a generated file (its udo-gen header kept: --force rewrites only
+    // udo-gen's own create migration) and a scaffold, and drop the snapshot.
+    writeFileSync(migrationPath, readFileSync(migrationPath, 'utf8').replace(/\n    public function up\(\): void\n/, '\n    // hand-mangled\n    public function up(): void\n'), 'utf8');
+    expect(readFileSync(migrationPath, 'utf8')).toContain('hand-mangled');
     writeFileSync(scaffold, readFileSync(scaffold, 'utf8') + '\n' + marker, 'utf8');
 
     const plan = await planAndGenerate(parsed.document, {

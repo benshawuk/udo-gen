@@ -79,6 +79,13 @@ export interface ArtifactContext {
    * every table of the cycle exists.
    */
   migrationDoc?: UdoDocument;
+  /**
+   * Plan without refusing over a create migration udo gen leaves alone (the
+   * framework's or hand-written): it is reported as a skip. A batch's
+   * settling pass (the migrations are settled by then) and `udo check`
+   * (which warns about it) plan this way.
+   */
+  reportOnly?: boolean;
   config: ProjectConfig;
   /** Project root. */
   root: string;
@@ -113,6 +120,8 @@ export interface EmitHelpers {
   remove(path: string): boolean;
   /** Whether this run wrote (or, under --dry-run and `udo check`, would have written) the file. */
   wrote?(path: string): boolean;
+  /** Whether this run made the file new (or would have): wrote it where there was none, a re-dated name included, never a rewrite in place. */
+  created?(path: string): boolean;
 }
 
 interface ArtifactBase {

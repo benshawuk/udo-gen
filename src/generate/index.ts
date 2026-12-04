@@ -47,6 +47,8 @@ export interface GenOptions {
    * deliberately separate from --force.
    */
   forceScaffold?: boolean;
+  /** Report, never refuse, a create migration udo gen leaves alone (`udo check`; ArtifactContext.reportOnly). */
+  reportOnly?: boolean;
   /** When true, do not write - just return the plan. */
   dryRun?: boolean;
   /** Used to make migration filenames deterministic in tests. */
@@ -84,6 +86,7 @@ export interface GenOptions {
 export function createEmitHelpers(dryRun: boolean): EmitHelpers & { planned: ReadonlyMap<string, string> } {
   const planned = new Map<string, string>();
   const removed = new Set<string>();
+  const made = new Set<string>();
   const read = (path: string): string | null => {
     const mine = planned.get(path);
     if (mine !== undefined) return mine;
@@ -94,7 +97,9 @@ export function createEmitHelpers(dryRun: boolean): EmitHelpers & { planned: Rea
     planned,
     read,
     writeIfNeeded(path, contents) {
-      if (read(path) === contents) return false;
+      const before = read(path);
+      if (before === contents) return false;
+      if (before === null) made.add(path);
       planned.set(path, contents);
       removed.delete(path);
       if (dryRun) return true;
@@ -111,9 +116,13 @@ export function createEmitHelpers(dryRun: boolean): EmitHelpers & { planned: Rea
     wrote(path) {
       return planned.has(path);
     },
+    created(path) {
+      return made.has(path);
+    },
     remove(path) {
       if (read(path) === null) return false;
       planned.delete(path);
+      made.delete(path);
       removed.add(path);
       if (!dryRun) rmSync(path, { force: true });
       return true;
@@ -165,6 +174,7 @@ export function resolveRun(doc: UdoDocument, options: GenOptions): RunSetup {
     now: (options.now ?? (() => new Date()))(),
     force: options.force ?? false,
     forceScaffold: options.forceScaffold ?? false,
+    ...(options.reportOnly ? { reportOnly: true } : {}),
     dryRun: options.dryRun ?? false,
     options: { reactPage: settings.reactPage, resourcePageRuntime: settings.resourcePageRuntime },
   };

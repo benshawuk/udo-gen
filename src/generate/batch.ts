@@ -544,7 +544,7 @@ async function runBatch(items: (LoadedUdo | UdoDocument)[], options: GenOptions)
   if (backendWarned && !(options.dryRun ?? false)) {
     for (let i = 0; i < setups.length; i++) {
       const setup = setups[i]!;
-      const settle = { ...setup, ctx: { ...setup.ctx, force: false, migrationDoc: undefined } };
+      const settle = { ...setup, ctx: { ...setup.ctx, force: false, reportOnly: true, migrationDoc: undefined } };
       const planned = await planStages(settle, helpers, { frontendArtifacts: false, frontendFinalize: false });
       const again = planned.flatMap((p) => p.actions).filter((a) => a.kind !== 'SKIP-MIGRATION-PRESENT');
       const changed = new Map(

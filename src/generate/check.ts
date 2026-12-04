@@ -14,6 +14,8 @@ import {
   checkGoRegistry,
   describeOrderProblem,
   migrationExtension,
+  notOwnCreate,
+  notOwnHint,
   MIGRATIONS_DIR,
   orderProblemHint,
   orderProblems,
@@ -126,7 +128,7 @@ export async function checkProject(paths: string[], options: CheckOptions): Prom
   }
   if (inputDiagnostics.length > 0) throw new CheckInputError(inputDiagnostics.map(diagnosticText), inputDiagnostics, 1);
 
-  const genOptions: GenOptions = { ...options, config, dryRun: true, now: CHECK_CLOCK };
+  const genOptions: GenOptions = { ...options, config, dryRun: true, reportOnly: true, now: CHECK_CLOCK };
   const helpers = createEmitHelpers(true);
   const planned: ArtifactActions[] = [];
   try {
@@ -291,7 +293,18 @@ export async function checkProject(paths: string[], options: CheckOptions): Prom
       for (const { path, doc } of docs) {
         if (doc.typeOnly === true) continue;
         const table = tableOf(doc);
-        if (created.has(table)) continue;
+        const creator = created.get(table);
+        if (creator) {
+          // Made by a migration udo gen did not write for this UDO (the
+          // framework's, a hand-written one): gen leaves it as it is.
+          const why = notOwnCreate(creator, doc.resource, table);
+          const file = `${relDir(creator)}/${creator.name}`;
+          const said =
+            `${doc.resource}: its table ${table} is created by ${file}, which is not its create migration from udo gen (${why}), ` +
+            `so udo gen leaves that migration as it is and the table has the columns it makes, which need not be the UDO's. ${notOwnHint(table, file, backend)}`;
+          if (why !== null && !warnings.includes(said)) warnings.push(said);
+          continue;
+        }
         fail(
           `${doc.resource}: no migration in ${MIGRATIONS_DIR} creates its table ${table}, so a fresh migrate leaves the API without it.`,
           path,

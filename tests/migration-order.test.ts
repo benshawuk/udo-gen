@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import type { UdoDocument } from '../src/types.js';
 import { createEmitHelpers, planAndGenerate } from '../src/generate/index.js';
 import { pendingSchemaChange, planAndGenerateMany } from '../src/generate/batch.js';
-import { describeMigration, laterChanges, MigrationOrderError, moveMigrations, orderProblems, readMigrations } from '../src/generate/migration-order.js';
+import { describeMigration, laterChanges, MigrationOrderError, moveMigrations, orderProblems, readMigrations, redateCaveat, redateGoFunctions } from '../src/generate/migration-order.js';
 import { patchRegistry } from '../src/generate/go/migration.js';
 import { formatStamp, stampTime } from '../src/generate/migration-stamp.js';
 import { readSnapshot } from '../src/generate/snapshot.js';
@@ -669,4 +669,135 @@ describe('udo check sees the migrations folder as the framework runs it (review 
     const errors = JSON.parse(cli(['check', 'udo/', '--json'], root).stdout).errors as { message: string }[];
     expect(errors.map((e) => e.message)).toContainEqual(expect.stringMatching(/2099_01_01_000000_make_customers\.php creates customers, which .*create_customers_table\.php already creates/));
   }, 60_000);
+});
+
+describe('what a re-dating says, by kind and by database (review 4, I1)', () => {
+  const order_ = doc('Order', { customer_id: fk('customers') });
+  const region = doc('Region');
+  const customer = doc('Customer', { region_id: fk('regions') });
+  const alter = {
+    php: "        Schema::table('products', function (Blueprint $table) {\n            $table->foreignId('category_id')->nullable()->constrained('categories')->nullOnDelete();\n        });",
+    go: '\treturn schema.Alter(ctx, "products", func(table *schema.Blueprint) {\n\t\ttable.ForeignID("category_id").Nullable().Constrained("categories").NullOnDelete()\n\t})',
+    rs: '    tx.schema()\n        .alter("products", |table| {\n            table.foreign_id("category_id").nullable().constrained("categories").null_on_delete();\n        })\n        .await',
+  };
+
+  it.each(BACKENDS)('%s: a re-dated alter is told to drop the columns it added, never the table', (backend, ext) => {
+    const name = `2026_04_01_090000_add_category_id_to_products_table${ext}`;
+    const source = handWritten(ext, alter);
+    const said = redateCaveat(describeMigration(name, source), source, backend);
+    expect(said).toMatch(/can have left the column it adds \(products\.category_id\) behind: drop that column before migrating again, never the table products itself/);
+    expect(said).not.toMatch(/half made|drop that table|half-made/);
+    const create = handWritten(ext, {
+      php: "        Schema::create('orders', fn (Blueprint $table) => $table->foreignId('customer_id')->constrained());",
+      go: '\treturn schema.Create(ctx, "orders", func(table *schema.Blueprint) {\n\t\ttable.ForeignID("customer_id").Constrained()\n\t})',
+      rs: '    tx.schema().create("orders", |table| { table.foreign_id("customer_id").constrained(); }).await',
+    });
+    expect(redateCaveat(describeMigration(`2026_04_01_090000_create_orders_table${ext}`, create), create, backend)).toMatch(/can have left orders behind, half made and empty: drop that table/);
+  });
+
+  it.each(BACKENDS)('%s: a `udo migrate` alter re-dated after a new parent carries the alter caveat, and check passes', (backend, ext) => {
+    const root = project(backend);
+    const product = doc('Product');
+    writeUdos(root, [product]);
+    expect(cli(['gen', 'udo/'], root).status).toBe(0);
+    writeUdos(root, [doc('Product', { category_id: fk('categories', true) })]);
+    const migrate = cli(['migrate', 'udo/Product.udo.json'], root);
+    expect(migrate.status, migrate.stdout + migrate.stderr).toBe(0);
+    writeUdos(root, [doc('Group')]);
+    expect(cli(['gen', 'udo/Group.udo.json'], root).status).toBe(0);
+    writeUdos(root, [doc('Category', { group_id: fk('groups') })]);
+    const gen = cli(['gen', 'udo/Category.udo.json'], root);
+    expect(gen.status, gen.stdout + gen.stderr).toBe(0);
+    // Its name differs by backend (PHP and Rust: alter_products_table).
+    const alterName = { '.php': 'alter_products_table', '.go': 'add_category_id_to_products_table', '.rs': 'add_category_id_to_products' }[ext];
+    expect(gen.stdout).toMatch(new RegExp(`re-dated from \\S+_${alterName}\\${ext}( \\(its function renamed with the new stamp\\))? to run after the create migration of categories`));
+    expect(gen.stdout).toMatch(/products\.category_id/);
+    expect(gen.stdout).not.toMatch(/half made|half-made/);
+    expect(order(root, ext).slice(-2)).toEqual(['create_categories_table', alterName]);
+    // Go: the alter's function took its new stamp, in the file and in migrations.All (M4).
+    if (ext === '.go') {
+      const file = readdirSync(dir(root)).find((f) => f.includes(`_${alterName}`))!;
+      const fn = /func (\w+)\(/.exec(readFileSync(join(dir(root), file), 'utf8'))![1]!;
+      expect(fn.endsWith(file.slice(0, 17).replace(/_/g, ''))).toBe(true);
+      expect(readFileSync(join(dir(root), 'migrations.go'), 'utf8')).toContain(`{Name: "${file.slice(0, -3)}", Run: ${fn}}`);
+    }
+    const check = cli(['check', 'udo/', '--json'], root);
+    expect(JSON.parse(check.stdout).errors).toEqual([]);
+  }, 120_000);
+
+  const sqliteRefusal = /It will not: the app's database is SQLite \((.*)\), which accepts a foreign key to a table that does not exist yet/;
+
+  it.each([
+    ['laravel', '.env', 'DB_CONNECTION=sqlite\n', 'DB_CONNECTION=sqlite in .env'],
+    ['laravel', 'artisan', '#!/usr/bin/env php\n', "Laravel's default connection"],
+    ['laravel', 'config/database.php', "<?php\nreturn ['default' => env('DB_CONNECTION', 'sqlite')];\n", "config/database.php's default connection (sqlite)"],
+    ['laravel-go', '.env', 'DATABASE_URL=sqlite://storage/app.sqlite\n', 'DATABASE_URL=sqlite:'],
+    ['laravel-rust', '.env', 'DB_CONNECTION=sqlite\n', 'DB_CONNECTION=sqlite in .env'],
+  ])('%s: on SQLite (%s) a child that may have run is not re-dated', async (backend, file, contents, said) => {
+    const root = project(backend);
+    mkdirSync(join(root, dirname(file)), { recursive: true });
+    writeFileSync(join(root, file), contents);
+    const ext = BACKENDS.find(([b]) => b === backend)![1];
+    await planAndGenerateMany([order_, region], { out: root, now: at(0), backend });
+    const before = filesOf(root, ext);
+    const message = await planAndGenerate(customer, { out: root, now: at(0), backend }).catch((e: Error) => e.message);
+    expect(message).toMatch(sqliteRefusal);
+    expect(message).toContain(said);
+    expect(message).toMatch(/Give \S+create_orders_table\S* a stamp after \S+create_regions_table\S* by hand .* then run udo gen again: it dates the customers create migration between them/);
+    expect(filesOf(root, ext)).toEqual(before);
+  });
+
+  it('a Postgres app is re-dated without the SQLite note; an app whose database is unknown gets it', async () => {
+    const pg = project('laravel-go');
+    writeFileSync(join(pg, '.env'), 'DATABASE_URL=postgres://postgres@127.0.0.1/app\n');
+    await planAndGenerateMany([order_, region], { out: pg, now: at(0), backend: 'laravel-go' });
+    const plan = await planAndGenerate(customer, { out: pg, now: at(0), backend: 'laravel-go' });
+    const moved = plan.find((a) => a.kind === 'WRITE' && /re-dated/.test(a.reason ?? ''))!;
+    expect(moved.reason).toMatch(/so on PostgreSQL, MySQL and MariaDB it cannot have run/);
+    expect(moved.reason).not.toMatch(/SQLite/);
+    const unknown = project('laravel');
+    await planAndGenerateMany([order_, region], { out: unknown, now: at(0), backend: 'laravel' });
+    const said = (await planAndGenerate(customer, { out: unknown, now: at(0), backend: 'laravel' })).find((a) => a.kind === 'WRITE' && /re-dated/.test(a.reason ?? ''))!.reason;
+    expect(said).toMatch(/On SQLite, which accepts a foreign key to a table that does not exist yet, it can have run: .*`php artisan migrate:fresh`/);
+  });
+});
+
+describe('review 4 minors', () => {
+  const php = (body: string, extra = '') =>
+    describeMigration('2026_01_01_000000_x.php', handWritten('.php', { php: body, go: '', rs: '' }).replace(/\n};\n$/, `\n${extra}\n};\n`));
+
+  it('M1: the cannot-read refusal asks for what can be done: the waiting migrations after the parents', async () => {
+    const root = project('laravel');
+    await planAndGenerateMany([doc('Order', { customer_id: fk('customers') }), doc('Region')], { out: root, now: at(0), backend: 'laravel' });
+    writeFileSync(join(dir(root), '2026_04_01_090002_create_invoices.php'), handWritten('.php', { php: "        Schema::create(self::TABLE, fn (Blueprint $table) => $table->id());", go: '', rs: '' }));
+    const message = await planAndGenerate(doc('Customer', { region_id: fk('regions') }), { out: root, now: at(0), backend: 'laravel' }).catch((e: Error) => e.message);
+    expect(message).not.toMatch(/after the new customers create migration/);
+    expect(message).toMatch(/give database\/migrations\/\S+_create_orders_table\.php a stamp after database\/migrations\/\S+_create_regions_table\.php by hand .*then run udo gen again: it dates the customers create migration between them/);
+  });
+
+  it('M2: a PHP up() that calls its own methods is read through them; one it cannot see is unreadable', () => {
+    const through = php('        $this->createTables();', "    private function createTables(): void\n    {\n        Schema::create('invoices', fn (Blueprint $table) => $table->foreignId('order_id')->constrained());\n        self::more();\n    }\n\n    private static function more(): void\n    {\n        Schema::table('orders', fn (Blueprint $table) => $table->string('x'));\n    }\n\n    public function down(): void\n    {\n        Schema::dropIfExists('invoices');\n    }");
+    expect(through).toMatchObject({ creates: ['invoices'], references: ['orders'], alters: ['orders'], drops: [], unreadable: [] });
+    expect(php('        $this->inherited();').unreadable).toEqual(['$this->inherited();']);
+    expect(php("        $this->getConnection();\n        Schema::create('x', fn ($t) => $t->id());").unreadable).toEqual([]);
+  });
+
+  it('M3: a string outside a raw-SQL call is not SQL', () => {
+    const m = php("        Schema::create('notes', function (Blueprint $table) {\n            $table->string('kind')->comment('references orders');\n        });\n        Log::info('create table foo, drop table bar');");
+    expect(m).toMatchObject({ creates: ['notes'], references: [], drops: [], unreadable: [] });
+    expect(describeMigration('2026_01_01_000000_x.go', handWritten('.go', { php: '', go: '\tlog.Println("alter table orders")\n\t_, err := db.Exec(ctx, "ALTER TABLE lines ADD FOREIGN KEY (tag_id) REFERENCES tags (id)")\n\treturn err', rs: '' }))).toMatchObject({ alters: ['lines'], references: ['tags'] });
+    expect(describeMigration('2026_01_01_000000_x.rs', handWritten('.rs', { php: '', go: '', rs: '    tracing::info!("create table ghosts");\n    Ok(())' })).creates).toEqual([]);
+  });
+
+  it('M4: redateGoFunctions and the registry rename a stamped function with its file', () => {
+    const from = '2026_04_01_090000_add_category_id_to_products_table.go';
+    const to = '2026_04_01_090105_add_category_id_to_products_table.go';
+    const source = 'package migrations\n\nfunc addProductsCategoryID20260401090000(ctx context.Context) error {\n\treturn nil\n}\n\nfunc helper20260401090000x() {}\n';
+    expect(redateGoFunctions(source, from, to)).toContain('func addProductsCategoryID20260401090105(ctx');
+    expect(redateGoFunctions(source, from, to)).toContain('func helper20260401090000x()');
+    const registry = 'package migrations\n\nimport "go.laravel.com/db"\n\nvar All = []db.Migration{\n\t{Name: "2026_04_01_090000_add_category_id_to_products_table", Run: addProductsCategoryID20260401090000},\n\t{Name: "2026_04_01_080000_create_products_table", Run: createProductsTable},\n}\n';
+    const { contents } = patchRegistry(registry, [], [{ from: from.slice(0, -3), to: to.slice(0, -3) }]);
+    expect(contents).toContain('{Name: "2026_04_01_090105_add_category_id_to_products_table", Run: addProductsCategoryID20260401090105}');
+    expect(contents).toContain('Run: createProductsTable}');
+  });
 });

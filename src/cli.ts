@@ -72,7 +72,10 @@ interface FileReport {
   action: string;
   artifact?: string;
   resource?: string;
+  /** Why the action is what it is: why a file was skipped, re-emitted or is stale. */
   reason?: string;
+  /** init only: what the file is for. */
+  what?: string;
   diff?: string;
 }
 
@@ -769,10 +772,22 @@ program
   .option('--backend <name>', `Backend: ${INIT_BACKENDS.join(', ')} (default: detected from the project)`)
   .option('--frontend-root <dir>', "Frontend root written to udo/config.json (default 'resources/js')")
   .option('--database <kind>', 'Database driver to wire up: postgres, mysql or mariadb (default: read from .env)')
+  .option(
+    '--react-page',
+    'Turn the React page scaffold and the ResourcePage runtime on in udo/config.json (an admin-style app; off by default)',
+  )
   .option('--dry-run', 'Print the plan without writing files', false)
   .option('--json', 'Print one JSON report on stdout instead of text', false)
   .action(
-    (options: { out: string; backend?: string; frontendRoot?: string; database?: string; dryRun: boolean; json: boolean }) => {
+    (options: {
+      out: string;
+      backend?: string;
+      frontendRoot?: string;
+      database?: string;
+      reactPage?: boolean;
+      dryRun: boolean;
+      json: boolean;
+    }) => {
       const out: Output = new Output(options.json, 'init');
       out.report.dryRun = options.dryRun;
       const root = resolve(options.out);
@@ -787,6 +802,7 @@ program
           backend: options.backend,
           frontendRoot: options.frontendRoot,
           database: options.database as InitDatabase | undefined,
+          reactPage: options.reactPage === true,
           dryRun: options.dryRun,
         });
       } catch (e) {
@@ -801,7 +817,7 @@ program
           : `${kleur.green('●')} ${kleur.bold('Initialised')} - ${result.backend}${result.detected ? ' (detected)' : ''}, out=${kleur.dim(options.out)}`,
       );
       for (const f of result.files) {
-        out.report.files.push({ path: f.path, action: f.action, reason: f.what });
+        out.report.files.push({ path: f.path, action: f.action, what: f.what });
         const label =
           f.action === 'CREATE'
             ? kleur.green('CREATE   ')

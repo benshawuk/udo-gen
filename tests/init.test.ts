@@ -15,6 +15,7 @@ import {
   packageJsonWithZod,
   runInit,
   SKILL_MARKER,
+  upsertSection,
 } from '../src/init.js';
 import { loadProjectConfig } from '../src/config.js';
 
@@ -133,7 +134,7 @@ describe('udo init on each backend', () => {
       expect(skill.startsWith('---\nname: udo-author\n')).toBe(true);
       expect(skill).toContain(SKILL_MARKER);
     }
-    expect(JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).dependencies.zod).toBe('^3.23.0');
+    expect(JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).dependencies.zod).toBe('^4.0.0');
 
     const second = runInit({ root });
     expect(second.files.filter((f) => f.action !== 'UNCHANGED')).toEqual([]);
@@ -211,6 +212,39 @@ describe('udo init on each backend', () => {
     expect(loadProjectConfig(root)).toEqual({ routes: { middleware: ['auth'] }, backend: 'laravel-go' });
   });
 
+  it('leaves AGENTS.md alone, with a warning, when its markers are broken', () => {
+    const root = skeletons.laravel();
+    const broken = '# Mine\n\n<!-- BEGIN udo-gen: old -->\nold section\n\n## My important rules\n\nKeep these.\n';
+    writeFileSync(join(root, 'AGENTS.md'), broken);
+    const result = runInit({ root });
+    expect(readFileSync(join(root, 'AGENTS.md'), 'utf8')).toBe(broken);
+    expect(result.files.find((f) => f.path === 'AGENTS.md')?.action).toBe('SKIP');
+    expect(result.warnings.join('\n')).toContain('AGENTS.md has a udo-gen BEGIN or END marker without its partner');
+  });
+
+  it('follows the config backend, and refuses a --backend that disagrees with it', () => {
+    const root = tree({ 'package.json': PACKAGE_JSON, 'udo/config.json': '{ "backend": "laravel-rust" }\n', 'src/routes/api.rs': '' });
+    expect(() => runInit({ root, backend: 'laravel-go' })).toThrow(/udo\/config\.json says "backend": "laravel-rust", but --backend is laravel-go/);
+    expect(existsSync(join(root, 'AGENTS.md'))).toBe(false);
+    const result = runInit({ root, database: 'mysql' });
+    expect(result.backend).toBe('laravel-rust');
+    expect(result.warnings.join('\n')).toContain('database-mysql');
+  });
+
+  it('--react-page turns the pages on, in a new config and in an existing one', () => {
+    const fresh = skeletons.laravel();
+    runInit({ root: fresh, reactPage: true });
+    expect(loadProjectConfig(fresh).frontend).toMatchObject({ reactPage: true, resourcePageRuntime: true });
+
+    const existing = skeletons['laravel-rust']();
+    runInit({ root: existing });
+    expect(loadProjectConfig(existing).frontend).toMatchObject({ reactPage: false, resourcePageRuntime: false });
+    const on = runInit({ root: existing, reactPage: true });
+    expect(on.files.find((f) => f.path === 'udo/config.json')).toMatchObject({ action: 'UPDATE', what: 'project config: turns the React pages on' });
+    expect(loadProjectConfig(existing).frontend).toMatchObject({ reactPage: true, resourcePageRuntime: true });
+    expect(runInit({ root: existing, reactPage: true }).files.find((f) => f.path === 'udo/config.json')?.action).toBe('UNCHANGED');
+  });
+
   it('--dry-run writes nothing and plans what a real run writes', () => {
     const root = skeletons['laravel-rust']();
     const plan = runInit({ root, dryRun: true });
@@ -240,9 +274,42 @@ describe('the pieces', () => {
 
   it('packageJsonWithZod keeps the indent and sorted order, and leaves a project with zod alone', () => {
     const out = packageJsonWithZod('{\n    "dependencies": {\n        "react": "1",\n        "vite": "2"\n    }\n}\n')!;
-    expect(out).toBe('{\n    "dependencies": {\n        "react": "1",\n        "vite": "2",\n        "zod": "^3.23.0"\n    }\n}\n');
+    expect(out).toBe('{\n    "dependencies": {\n        "react": "1",\n        "vite": "2",\n        "zod": "^4.0.0"\n    }\n}\n');
     const has = '{ "devDependencies": { "zod": "^3.24.0" } }';
     expect(packageJsonWithZod(has)).toBe(has);
+    expect(packageJsonWithZod('{\n  "dependencies": {\n    "a": "1",\n    "zz": "2"\n  }\n}\n')).toBe(
+      '{\n  "dependencies": {\n    "a": "1",\n    "zod": "^4.0.0",\n    "zz": "2"\n  }\n}\n',
+    );
+  });
+
+  it('packageJsonWithZod edits one key: inline arrays stay inline, and a devDependencies-only project gets it there', () => {
+    const source = '{\n  "name": "x",\n  "files": ["a", "b"],\n  "devDependencies": {\n    "vite": "2"\n  }\n}\n';
+    expect(packageJsonWithZod(source)).toBe(
+      '{\n  "name": "x",\n  "files": ["a", "b"],\n  "devDependencies": {\n    "vite": "2",\n    "zod": "^4.0.0"\n  }\n}\n',
+    );
+    expect(packageJsonWithZod('{\n  "name": "x"\n}\n')).toBe('{\n  "name": "x",\n  "dependencies": {\n    "zod": "^4.0.0"\n  }\n}\n');
+  });
+
+  it('upsertSection replaces one section in place, takes $ patterns literally, and leaves broken markers alone', () => {
+    const section = '<!-- BEGIN udo-gen: x -->\nuse --frontend-root $& and $1\n<!-- END udo-gen -->';
+    const old = '# Mine\n\n<!-- BEGIN udo-gen: x -->\nold\n<!-- END udo-gen -->\n\n## After\n';
+    expect(upsertSection(old, section)).toBe(`# Mine\n\n${section}\n\n## After\n`);
+    // The END line deleted: never replace from the orphaned BEGIN to some later END.
+    const orphan = '# Mine\n\n<!-- BEGIN udo-gen: x -->\nold\n\n## My important rules\n\nKeep these.\n';
+    expect(upsertSection(orphan, section)).toBeNull();
+    expect(upsertSection(`${orphan}\n${section}\n`, section)).toBeNull();
+    expect(upsertSection(`${old}\n${section}\n`, section)).toBeNull();
+  });
+
+  it('laravelAppWithApiRoutes does not count a commented-out api: line', () => {
+    const commented = LARAVEL_APP.replace(
+      "        web: __DIR__.'/../routes/web.php',\n",
+      "        web: __DIR__.'/../routes/web.php',\n        // api: __DIR__.'/../routes/api.php',\n",
+    );
+    const patched = laravelAppWithApiRoutes(commented)!;
+    expect(patched).not.toBe(commented);
+    expect(patched).toMatch(/\n {8}api: __DIR__\.'\/\.\.\/routes\/api\.php',\n/);
+    expect(laravelAppWithApiRoutes(patched)).toBe(patched);
   });
 
   it('the AGENTS section names the scaffold-once files of the backend it is for', () => {
@@ -268,6 +335,9 @@ describe('udo init (CLI)', () => {
     expect(text.stdout).toContain('CREATE     udo/config.json');
     const again = JSON.parse(cli(['init', '--json'], root).stdout);
     expect(again.files.every((f: { action: string }) => f.action === 'UNCHANGED')).toBe(true);
+    // What each file is for is `what`; `reason` is kept for why gen skipped a file.
+    expect(again.files[0]).toHaveProperty('what');
+    expect(again.files[0]).not.toHaveProperty('reason');
   }, 60_000);
 
   it('refuses an unknown backend with exit 2', () => {

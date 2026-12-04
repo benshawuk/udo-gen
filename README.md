@@ -180,7 +180,7 @@ existing `CLAUDE.md` that does not already import it), and installs the
 so a coding agent knows the loop without reading udo-gen's source. The same
 three-model set (`Customer`, an `Order` that belongs to it, and a `Tag` with a
 `belongsToMany` to `Order`) is used below; each sequence was run end to end on
-PostgreSQL.
+PostgreSQL and MariaDB.
 
 The generated API has no auth until `routes.middleware` in `udo/config.json`
 names some; `udo gen` and `udo check` warn on every run while it is open, and

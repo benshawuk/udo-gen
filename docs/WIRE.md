@@ -264,13 +264,33 @@ the route key like every member path:
 | `POST` | attach: the rows sent are added; rows already linked are kept, their pivot columns set to the values sent | as `PUT` |
 | `DELETE` | detach: the rows whose ids are sent are removed; an id not linked is ignored | `{"ids": [...]}` |
 
-Each answers `200 {"data": [...]}`: the relation as it then is, every
-related row in its related form with its `pivot` object (section 5.3), in
-ascending related id. A member the API cannot see answers 404 (section 9),
-before the body is validated. Each write runs in one transaction. The three
-routes exist whatever the resource's `writes` says: `readonly` and `custom`
-withhold the row's own store, update and destroy, but `sync: ["endpoint"]`
-opts the relation into its own writes.
+Each answers `200 {"data": [...]}`: the relation as the caller then sees
+it (below, for an owned related model), every related row in its related
+form with its `pivot` object (section 5.3), in ascending related id. A
+member the API cannot see answers 404 (section 9), before the body is
+validated. Each write runs in one transaction, which first locks the
+member's row (`select ... for update`), so the relation writes of one member
+run one at a time: concurrent attaches of the same new id each answer 200
+and link it once. The three routes exist whatever the resource's `writes`
+says: `readonly` and `custom` withhold the row's own store, update and
+destroy, but `sync: ["endpoint"]` opts the relation into its own writes.
+
+**An owned related model.** When the related resource declares
+`controller.ownedBy` (section 9.2), a caller only ever sees and touches
+their own related rows through the relation, whatever the member's own
+visibility (a tenant-shared `Board` whose `Note`s are private to each user):
+
+- the endpoint answers, and the relation's show and index eager loads, carry
+  only the authenticated user's related rows, and none for a guest;
+- a sync (`PUT`, or a payload key) replaces only the user's own links: the
+  user's linked rows it does not list are detached and the rows it lists
+  attached, while a link another user made stays, unseen; a guest's sync
+  removes none;
+- an attach links only the user's own rows, and a detach removes only them,
+  through the existence rule below (another user's id answers 422).
+
+Another user's link is as invisible to the caller as that user's row is to
+show (section 9.2): it is never answered, eager-loaded or removed.
 
 Validation (section 8, the 422 body of 8.5):
 
@@ -288,10 +308,12 @@ Validation (section 8, the 422 body of 8.5):
   `exists` counts it, section 8.1, though the answer leaves it out as every
   relation load does). Either way, when the related resource declares
   `controller.ownedBy` (section 9.2), the row must be the authenticated
-  user's (a guest's write finds none), so a write never links, and never
-  answers, another user's row. The related model carries its owner column,
-  so this holds whichever UDO is generated first. The message is always
-  `The selected {attribute} is invalid.`
+  user's (a guest's write finds none, not even a row whose owner column is
+  null), so a write never links another user's row. The related model's
+  generated code names its owner column, so this holds whichever UDO is
+  generated first; `udo gen` refuses a UDO whose owned related model was
+  generated before that marker existed, naming the UDO to regenerate first.
+  The message is always `The selected {attribute} is invalid.`
 - `bail` stops an id at its first failure, so a non-integer id has one
   message and is never looked up.
 - A list item's attribute is its path as it is, never turned into words
@@ -783,13 +805,16 @@ resource:
   both; `Author` follows other authors through `author_follows`, whose keys
   are `follower_id` and `followed_id`, and writes its `notes` outside
   tenancy through its endpoints. `Note` is private to its user
-  (`controller.ownedBy`, user 7 signed in) and soft-deleted; `scenario.json`'s
-  `checks` add a constraint the rules cannot see (author 4 on no board), for
-  a relation write that fails after its row is written.
+  (`controller.ownedBy`, user 7 signed in) and soft-deleted; the seed links
+  user 8's note to the shared board, which user 7 must never see or remove;
+  `scenario.json`'s `checks` add a constraint the rules cannot see (author 4
+  on no board), for a relation write that fails after its row is written.
   Its `scenario.json` seeds every table in order (`tables`), and its
-  `exchanges.json` has the shape above plus `then`, a second request sent
-  without reseeding to read back what a write did, and `relationOrder:
-  "any"`, which compares a loaded relation's rows as a set. Keys inside a
+  `exchanges.json` has the shape above plus `then`, a request or a list of
+  requests sent without reseeding to read back what a write did, `as`, the
+  user a request is sent as (another user's id, or `null` for a guest; every
+  request names its user in `X-Udo-User`), and `relationOrder: "any"`, which
+  compares a loaded relation's rows as a set. Keys inside a
   related object compare in any order (section 11). The PHP, Go and Rust
   live suites all replay it over HTTP (`tests/support/pivot-replay.ts`).
 
@@ -968,21 +993,40 @@ corpus, checked by each live suite's model-types contract step)
 - [ ] WIRE-43 A related row of an `ownedBy` resource that another user owns
   answers 422 and is neither linked nor answered, through an endpoint and
   through an update body, under tenancy and outside it, while the user's own
-  rows link (`pivot: another user's note is invalid, and is neither linked
-  nor answered`, `pivot: an update body cannot link another user's note`,
-  `pivot: an update body links the user's own notes`, `pivot: outside
-  tenancy another user's note is invalid`).
+  rows link; the seed links another user's note to the shared board, so an
+  answer that is not filtered by owner fails (`pivot: another user's note is
+  invalid, and is neither linked nor answered`, `pivot: an update body
+  cannot link another user's note`, `pivot: an update body links the user's
+  own notes, and keeps another user's`, `pivot: outside tenancy another
+  user's note is invalid`).
 - [ ] WIRE-44 A repeated id counts once, in a list of ids and in a list of
   items (whose last values are kept); `PUT` and `POST` take the bare
   `{"ids": [...]}` body of a relation without pivot columns; keys an item
   carries beyond its pivot columns are dropped (`pivot: attach with bare ids
   adds each id once, a repeated one too`, `pivot: sync with bare ids makes
-  the notes exactly the ones sent`, `pivot: a repeated item counts once, its
-  last values kept`, `pivot: keys an item carries beyond its pivot columns
-  are dropped`).
+  the user's notes exactly the ones sent, and keeps another user's`, `pivot:
+  a repeated item counts once, its last values kept`, `pivot: keys an item
+  carries beyond its pivot columns are dropped`).
 - [ ] WIRE-45 A store whose relation write fails after the row is inserted
   leaves neither: the row is not there afterwards (`pivot: a relation write
   that fails after its row is written leaves neither`).
+- [ ] WIRE-46 Through a relation to an `ownedBy` resource a caller sees and
+  touches only their own rows: show and index eager-load only the user's
+  rows, another user sees theirs, a guest none; a sync, an empty one too,
+  replaces only the user's links and keeps another user's; a detach of
+  another user's row answers 422 and removes nothing; a guest links none and
+  removes none (`pivot: show loads each label's pivot values, each author's
+  keys and only the user's own notes`, `pivot: index loads only the user's
+  own notes`, `pivot: another user sees only their own notes on the shared
+  board`, `pivot: a guest sees none of the notes`, `pivot: a guest links no
+  note, and its empty sync removes none`, `pivot: a detach cannot remove
+  another user's note`, `pivot: an empty sync removes only the user's own
+  notes`, `pivot: sync with bare ids makes the user's notes exactly the ones
+  sent, and keeps another user's`).
+- [ ] WIRE-47 Concurrent attaches of the same new id to one member each
+  answer 200 and link it once, for a bare id and for an item
+  (`concurrentAttach` in `tests/support/pivot-replay.ts`, run by every live
+  suite).
 
 **Frontends**
 

@@ -159,8 +159,9 @@ export interface UdoPivot {
    * (`/api/team-members/{key}/project-roles`), sync, attach and detach; they
    * are offered even under `writes: "readonly"`, since `sync` opts into them
    * explicitly. Every related id must be a row the caller may see: under the
-   * related resource's `ownedBy`, one the caller owns. Default `[]`: no write
-   * path, since writing a relation is an authorisation decision.
+   * related resource's `ownedBy`, one the caller owns, and the caller then
+   * sees and syncs only their own rows through the relation. Default `[]`:
+   * no write path, since writing a relation is an authorisation decision.
    */
   sync?: PivotSync[];
 }

@@ -15,7 +15,11 @@ import { diffUdo, type UdoDiff } from './migration-alter.js';
  * name is reported, with any column changes made in the same edit, for a
  * migration of your own, and so is a relation dropped from the UDO. When
  * both sides of the relation declare the pivot's columns, one side writes
- * the alter (the first by name) and the other says so.
+ * the alter (the first by name) and the other says so, once that side's
+ * snapshot holds the same change. A change the side that writes the alters
+ * has not made (yet) is held: no alter is written, it is reported with the
+ * columns it changes, and the snapshot keeps the pivot as it was, so the
+ * change is planned again on the next run rather than forgotten.
  */
 
 export interface PivotChange {
@@ -30,6 +34,13 @@ export interface PivotMigrationPlan {
   changes: PivotChange[];
   /** Changes udo migrate leaves to a migration of your own. */
   warnings: string[];
+  /**
+   * Pivot changes neither migrated here nor by the other side yet: each
+   * relation's key in the current UDO and in the snapshot. The snapshot
+   * written after this run keeps them as the old snapshot has them (see
+   * `snapshotAfter`).
+   */
+  held: { relation: string; previous: string }[];
 }
 
 const TIMESTAMP: UdoField = { type: 'timestamp', nullable: true };
@@ -78,6 +89,15 @@ function describeDiff(diff: UdoDiff): string {
 
 const diffSize = (d: UdoDiff) => d.added.length + d.removed.length + d.renamed.length + d.changed.length;
 
+/** Whether two views of a pivot declare the same columns (a rename marker the other has not made counts as a difference). */
+function sameColumns(a: UdoDocument, b: UdoDocument): boolean {
+  try {
+    return diffSize(diffUdo(a, b)) === 0;
+  } catch {
+    return false;
+  }
+}
+
 /** Every other UDO's snapshot in udo/.snapshots: what the other side of a pivot last declared. */
 function otherSnapshots(root: string, resource: string): UdoDocument[] {
   const dir = join(root, 'udo', '.snapshots');
@@ -111,6 +131,7 @@ function alterOwner(spec: PivotSpec, others: UdoDocument[]): string {
 export function planPivotChanges(snapshot: UdoDocument, current: UdoDocument, root: string): PivotMigrationPlan {
   const changes: PivotChange[] = [];
   const warnings: string[] = [];
+  const held: PivotMigrationPlan['held'] = [];
   const olds = pivotSpecs(snapshot);
   const matched = new Set<PivotSpec>();
   // A pivot is the same table across snapshots, whatever its relation is now
@@ -146,9 +167,24 @@ export function planPivotChanges(snapshot: UdoDocument, current: UdoDocument, ro
     if (diffSize(diff) === 0) continue;
     const owner = alterOwner(spec, others);
     if (owner !== current.resource) {
-      warnings.push(
-        `${where}${renamed}: pivot ${spec.table} ${describeDiff(diff)}; ${owner} declares the table too, so its alter is written by \`udo migrate\` on ${owner} (altered through ${owner}), not here.`,
-      );
+      // Deferred only when the owning side has made the same change (its
+      // snapshot holds the pivot as this UDO now declares it): it writes, or
+      // has written, the one alter. Otherwise nothing would ever migrate it.
+      const ownerSide = others.find((doc) => doc.resource === owner);
+      const theirs = ownerSide ? pivotSpecs(ownerSide).find((o) => o.table === spec.table) : undefined;
+      const agreed = theirs !== undefined && sameColumns(pivotMigrationView(theirs), views.after);
+      if (agreed) {
+        warnings.push(
+          `${where}${renamed}: pivot ${spec.table} ${describeDiff(diff)}; ${owner} declares the table too, so its alter is written by \`udo migrate\` on ${owner} (altered through ${owner}), not here.`,
+        );
+      } else {
+        held.push({ relation: spec.relation, previous: old.relation });
+        warnings.push(
+          `${where}${renamed}: pivot ${spec.table} ${describeDiff(diff)}, but this is not migrated: ${owner} declares the table too and writes its alters, and ${owner}'s snapshot does not have this change. ` +
+            `If ${owner}'s UDO makes the same change, run \`udo migrate\` on ${owner} first and then on ${current.resource} again; if not, make both sides declare the same pivot columns (\`udo gen\` names where they differ). ` +
+            `${current.resource}'s snapshot keeps the pivot as it was until then.`,
+        );
+      }
       continue;
     }
     changes.push({ spec, ...views, diff });
@@ -162,5 +198,21 @@ export function planPivotChanges(snapshot: UdoDocument, current: UdoDocument, ro
         (kept ? ' (another UDO still declares it).' : '; drop it with a migration of your own once nothing uses it.'),
     );
   }
-  return { changes, warnings };
+  return { changes, warnings, held };
+}
+
+/**
+ * The snapshot to write after `udo migrate`: the UDO as it now is, except
+ * that each held pivot (see `PivotMigrationPlan.held`) keeps the relation the
+ * previous snapshot had, so its change is not lost.
+ */
+export function snapshotAfter(current: UdoDocument, previous: UdoDocument, plan: PivotMigrationPlan): UdoDocument {
+  if (plan.held.length === 0) return current;
+  const relationships = { ...(current.relationships ?? {}) };
+  for (const { relation, previous: before } of plan.held) {
+    delete relationships[relation];
+    const kept = previous.relationships?.[before];
+    if (kept) relationships[before] = kept;
+  }
+  return { ...current, relationships };
 }

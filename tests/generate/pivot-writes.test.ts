@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync
 import { homedir, tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { planAndGenerate, planPivotMigrations, type PlannedAction } from '../../src/generate/index.js';
-import { planPivotChanges } from '../../src/generate/pivot-migrate.js';
+import { planPivotChanges, snapshotAfter } from '../../src/generate/pivot-migrate.js';
 import { readSnapshot, writeSnapshot } from '../../src/generate/snapshot.js';
 import { renderControllerBase } from '../../src/generate/controller-base.js';
 import { renderFormRequest } from '../../src/generate/form-request.js';
@@ -654,11 +654,41 @@ describe('udo migrate for pivots', () => {
     const board = planPivotChanges(readSnapshot(root, 'Board')!, withColour(load('Board'), 'labels'), root);
     expect(board.changes.map((c) => c.spec.table)).toEqual(['board_label']);
     expect(board.warnings).toEqual([]);
+    expect(board.held).toEqual([]);
+    // udo migrate on Board writes its snapshot with the change; Label's then defers to it.
+    writeSnapshot(root, withColour(load('Board'), 'labels'));
     const other = planPivotChanges(label, withColour(label, 'boards'), root);
     expect(other.changes).toEqual([]);
+    expect(other.held).toEqual([]);
     expect(other.warnings).toEqual([
       'Label.boards: pivot board_label adds colour; Board declares the table too, so its alter is written by `udo migrate` on Board (altered through Board), not here.',
     ]);
+  });
+
+  it('holds a pivot change the side that writes its alters has not made, and keeps it out of the snapshot', async () => {
+    // Only Label adds colour; Board, which writes board_label's alters, does not.
+    const { root, label } = await twoSided();
+    const next = withColour(label, 'boards');
+    const plan = planPivotChanges(label, next, root);
+    expect(plan.changes).toEqual([]);
+    expect(plan.held).toEqual([{ relation: 'boards', previous: 'boards' }]);
+    expect(plan.warnings).toEqual([
+      'Label.boards: pivot board_label adds colour, but this is not migrated: Board declares the table too and writes its alters, and Board\'s snapshot does not have this change. ' +
+        'If Board\'s UDO makes the same change, run `udo migrate` on Board first and then on Label again; if not, make both sides declare the same pivot columns (`udo gen` names where they differ). ' +
+        "Label's snapshot keeps the pivot as it was until then.",
+    ]);
+    // The snapshot written after the run keeps the pivot as it was, so the change is planned again.
+    const after = snapshotAfter({ ...next, softDeletes: true }, label, plan);
+    expect(after.relationships).toEqual(label.relationships);
+    expect(after.softDeletes).toBe(true);
+    expect(planPivotChanges(after, next, root).held).toHaveLength(1);
+    // Board's run, which does not have the change, writes nothing for it either.
+    expect(planPivotChanges(readSnapshot(root, 'Board')!, load('Board'), root).changes).toEqual([]);
+    // Once Board makes and migrates the same change, Label's run defers to it.
+    writeSnapshot(root, withColour(load('Board'), 'labels'));
+    const agreed = planPivotChanges(after, next, root);
+    expect(agreed.held).toEqual([]);
+    expect(agreed.warnings[0]).toContain('(altered through Board)');
   });
 
   it('matches a pivot by its table, so a renamed relation keeps its column changes, and reports a dropped one', async () => {

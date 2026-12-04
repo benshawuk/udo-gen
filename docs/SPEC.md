@@ -864,7 +864,11 @@ UDO (its table stays). When both sides of a relation declare the pivot's
 columns, the alter is written once: by `udo migrate` on the side first by
 name, among the sides that declare columns (the other side's as its
 snapshot holds it), while the other side says it is altered through that
-one.
+one once that side's snapshot holds the same change. A change the side that
+writes the alters has not made (a pivot column added on one side only, or
+the other side not migrated yet) is held: no alter is written, the warning
+names the columns, and the snapshot keeps the pivot as it was, so the next
+`udo migrate` plans it again.
 
 ## 9. CLI
 

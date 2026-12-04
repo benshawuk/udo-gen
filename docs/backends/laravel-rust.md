@@ -8,6 +8,15 @@ The generated API answers the HTTP contract in [`docs/WIRE.md`](../WIRE.md), so 
 the URPC client and the `react` and `autoform` frontends work against it unchanged. It was
 checked live on PostgreSQL 17 and MariaDB 11.8 (see [Verification](#verification)).
 
+## Project setup
+
+`udo init` sets an app up (`udo/config.json`, the agent instructions and skill).
+PostgreSQL needs nothing more; MySQL and MariaDB need laravel-rust's
+`database-mysql` feature in `Cargo.toml`, which `udo init --database mariadb`
+(or a `mysql://`/`mariadb://` `DATABASE_URL` in `.env`) adds. RUDO files need
+nothing in the app: the evaluator builds them on its own (see
+[`docs/authoring/rudo.md`](../authoring/rudo.md)).
+
 ## What it writes
 
 Machine-owned files are rewritten on every `udo gen`; the developer owns the scaffold-once files,
@@ -111,8 +120,10 @@ model module that is only right when the developer's `src/models/{snake}.rs` re-
 `super::generated::{snake}`; otherwise generation stops before writing anything. That is the case
 of a `User` UDO against the skeleton: the skeleton's `src/models/user.rs` is the auth model
 (`#[derive(Authenticatable)]`, a `PasswordHash` password, the remember token), which a generated
-struct cannot carry. Keep it hand-written and give the UDO another resource name over the same
-table (`"resource": "Member", "table": "users"`), or replace `user.rs` with
+struct cannot carry. Keep it hand-written and describe the UDO `"typeOnly": true`; or give the
+UDO another resource name over the same table (`"resource": "Member", "table": "users"`) and run
+`udo gen --force`, since the skeleton's users migration is not udo-gen's (plain `udo gen` refuses
+it, `--force` leaves it as it is); or replace `user.rs` with
 `pub use super::generated::user::*;` once the UDO carries every column the auth model needs and
 you derive `Authenticatable` elsewhere. The scaffolded `src/udo/hooks.rs` implements
 `TenantScope` for the skeleton's `User`; delete that impl if `User` becomes a generated model.

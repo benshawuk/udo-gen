@@ -25,7 +25,7 @@ const next: UdoDocument = {
 };
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'udo-backend-'));
-const NOW = () => new Date(2026, 4, 6, 7, 8, 9);
+const NOW = () => new Date(Date.UTC(2026, 4, 6, 7, 8, 9));
 
 describe('backend selection', () => {
   it('registers laravel, laravel-go and laravel-rust', () => {

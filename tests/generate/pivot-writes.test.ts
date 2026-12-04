@@ -496,7 +496,7 @@ describe('relation writes: an owned related model generated before its marker', 
       await expect(refused).rejects.toThrow(
         `Board.notes writes Note, whose resource is private to each user (controller.ownedBy: user_id), but ${file} has no `,
       );
-      await expect(refused).rejects.toThrow("Run `udo gen` on Note's UDO first, then on Board's.");
+      await expect(refused).rejects.toThrow("Run `udo gen` on Note's UDO first, then on Board's");
       // Nothing of Board's was written.
       expect(existsSync(join(root, 'udo/.snapshots/Board.snapshot.json'))).toBe(false);
       // Regenerating Note puts the marker back, and Board generates.
@@ -525,7 +525,7 @@ describe('relation writes: a related model whose markers its generated code lack
       // ...or in the project's udo/ directory.
       mkdirSync(join(root, 'udo'), { recursive: true });
       writeFileSync(join(root, 'udo/Note.udo.json'), readFileSync(join(pivotDir, 'Note.udo.json'), 'utf8'));
-      await expect(planAndGenerate(load('Board'), { out: root, backend, now: NOW, reactPage: false })).rejects.toThrow("Run `udo gen` on Note's UDO first, then on Board's.");
+      await expect(planAndGenerate(load('Board'), { out: root, backend, now: NOW, reactPage: false })).rejects.toThrow("Run `udo gen` on Note's UDO first, then on Board's");
       // A belongsToMany that is only eager-loaded needs the marker too: its rows are answered.
       await expect(planAndGenerate(load('Shelf'), { out: root, backend, now: NOW, reactPage: false })).rejects.toThrow(
         'Shelf.notes loads Note, whose resource is private to each user',

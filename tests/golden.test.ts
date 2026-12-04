@@ -71,7 +71,7 @@ function dumpTree(root: string): string {
     .join('\n');
 }
 
-const FIXED_NOW = () => new Date(2026, 0, 2, 3, 4, 5);
+const FIXED_NOW = () => new Date(Date.UTC(2026, 0, 2, 3, 4, 5));
 
 async function generateAll(
   target: 'react' | 'autoform',

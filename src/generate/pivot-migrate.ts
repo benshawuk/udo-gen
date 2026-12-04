@@ -87,9 +87,13 @@ function migrationSources(root: string): string[] {
  * counts as there. This is how a change the other side declared from its first generation, and
  * so never migrated, is told apart from one it has migrated.
  */
-function migrationsHave(root: string, table: string, diff: UdoDiff): boolean {
+function migrationsHave(root: string, table: string, diff: UdoDiff, planned: PivotChange[] = []): boolean {
   const added = [...diff.added.map((a) => a.name), ...diff.renamed.map((r) => r.to)];
   if (added.length === 0) return true;
+  // An alter the same run plans (the owning side's, earlier in a batch) gives the table its columns too.
+  const alters = planned.filter((c) => c.spec.table === table);
+  const inRun = new Set(alters.flatMap((c) => [...c.diff.added.map((a) => a.name), ...c.diff.renamed.map((r) => r.to)]));
+  if (added.every((column) => inRun.has(column))) return true;
   const quoted = (name: string) => new RegExp(`['"\`]${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}['"\`]`);
   const sources = migrationSources(root).filter((source) => quoted(table).test(source));
   return added.every((column) => sources.some((source) => quoted(column).test(source)));
@@ -161,7 +165,17 @@ function alterOwner(spec: PivotSpec, others: UdoDocument[]): string {
   return [...new Set(declaring.length > 0 ? declaring : [spec.owner])].sort()[0]!;
 }
 
-export function planPivotChanges(snapshot: UdoDocument, current: UdoDocument, root: string): PivotMigrationPlan {
+export interface PivotPlanOptions {
+  /**
+   * Other UDOs as this run leaves their snapshots (the batch's resources
+   * planned before this one), in place of the ones in udo/.snapshots.
+   */
+  others?: UdoDocument[];
+  /** The pivot alters this run already plans: a change one of them makes counts as migrated. */
+  planned?: PivotChange[];
+}
+
+export function planPivotChanges(snapshot: UdoDocument, current: UdoDocument, root: string, options: PivotPlanOptions = {}): PivotMigrationPlan {
   const changes: PivotChange[] = [];
   const warnings: string[] = [];
   const held: PivotMigrationPlan['held'] = [];
@@ -175,7 +189,11 @@ export function planPivotChanges(snapshot: UdoDocument, current: UdoDocument, ro
     if (found) matched.add(found);
     return found;
   };
-  const others = otherSnapshots(root, current.resource);
+  const given = (options.others ?? []).filter((doc) => doc.resource !== current.resource);
+  const others = [
+    ...otherSnapshots(root, current.resource).filter((doc) => !given.some((g) => g.resource === doc.resource)),
+    ...given,
+  ].sort((a, b) => (a.resource < b.resource ? -1 : a.resource > b.resource ? 1 : 0));
   for (const spec of pivotSpecs(current)) {
     const old = previous(spec);
     // A new relation's pivot is created by `udo gen`; one owned elsewhere is the app's to change.
@@ -209,7 +227,7 @@ export function planPivotChanges(snapshot: UdoDocument, current: UdoDocument, ro
       // The owner's snapshot can hold a column it declared from its first generation, on a table
       // this side created without it: its udo migrate then never alters, so nothing is deferred
       // until a migration gives the table the change.
-      if (agreed && !migrationsHave(root, spec.table, diff)) {
+      if (agreed && !migrationsHave(root, spec.table, diff, options.planned)) {
         held.push({ relation: spec.relation, previous: old.relation });
         warnings.push(
           `${where}${renamed}: pivot ${spec.table} ${describeDiff(diff)}, but this is not migrated: ${owner} declares the table too and writes its alters, ` +
@@ -268,4 +286,47 @@ export function snapshotAfter(current: UdoDocument, previous: UdoDocument, plan:
  */
 export function snapshotWithoutMigration(current: UdoDocument, previous: UdoDocument, plan: PivotMigrationPlan): UdoDocument | null {
   return plan.warnings.length > 0 ? snapshotAfter(current, previous, plan) : null;
+}
+
+/** One resource of a `udo migrate` run: its UDO, its snapshot and the diff of its own columns. */
+export interface PivotBatchItem {
+  doc: UdoDocument;
+  snapshot: UdoDocument;
+  diff: UdoDiff;
+}
+
+/**
+ * The pivot changes of every resource of a `udo migrate` run, keyed by
+ * resource. They are planned in resource-name order, so the side that writes
+ * a shared pivot's alters (the first by name) is planned before the other,
+ * and each later one sees the earlier ones as the run leaves their snapshots
+ * and their planned alters as made: a batch that changes both sides of a
+ * pivot writes one alter, and the other side defers to it in the same run.
+ * A resource whose pivots cannot be diffed (a bad rename) is returned in
+ * `errors`, and nothing should then be written.
+ */
+export function planPivotBatch(
+  items: PivotBatchItem[],
+  root: string,
+): { plans: Map<string, PivotMigrationPlan>; errors: { resource: string; message: string }[] } {
+  const plans = new Map<string, PivotMigrationPlan>();
+  const errors: { resource: string; message: string }[] = [];
+  const after: UdoDocument[] = [];
+  const planned: PivotChange[] = [];
+  const byName = [...items].sort((a, b) => (a.doc.resource < b.doc.resource ? -1 : a.doc.resource > b.doc.resource ? 1 : 0));
+  for (const { doc, snapshot, diff } of byName) {
+    let plan: PivotMigrationPlan;
+    try {
+      plan = planPivotChanges(snapshot, doc, root, { others: after, planned });
+    } catch (e) {
+      errors.push({ resource: doc.resource, message: e instanceof Error ? e.message : String(e) });
+      continue;
+    }
+    plans.set(doc.resource, plan);
+    planned.push(...plan.changes);
+    // The snapshot the run writes for it (see the migrate command).
+    const migrates = diffSize(diff) > 0 || plan.changes.length > 0;
+    after.push(migrates ? snapshotAfter(doc, snapshot, plan) : (snapshotWithoutMigration(doc, snapshot, plan) ?? snapshot));
+  }
+  return { plans, errors };
 }

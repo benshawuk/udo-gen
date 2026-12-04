@@ -21,7 +21,7 @@ import { pivotDocument, pivotSpec, pivotUniqueName } from '../../src/utils/pivot
  * PostgreSQL and MariaDB.
  */
 
-const NOW = () => new Date(2026, 0, 2, 3, 4, 5);
+const NOW = () => new Date(Date.UTC(2026, 0, 2, 3, 4, 5));
 
 const tags: UdoRelationship = {
   type: 'belongsToMany',
@@ -208,7 +208,7 @@ describe('pivot migrations: written once both tables exist, in any order', () =>
         /^pivot project_tag: no create migration for tags yet; the first udo gen run that finds both writes it \(generate Tag\)\. .*"migration": false/,
       );
       // Tag declares the relation bare; the pivot's columns come from Project's declaration.
-      const second = await gen(tag({ type: 'belongsToMany', model: 'Project', pivot: 'project_tag' }), root, backend, () => new Date(2026, 0, 2, 3, 9, 0));
+      const second = await gen(tag({ type: 'belongsToMany', model: 'Project', pivot: 'project_tag' }), root, backend, () => new Date(Date.UTC(2026, 0, 2, 3, 9, 0)));
       const written = pivotActions(second).find((a) => a.kind === 'WRITE')!;
       expect(written.path.endsWith(`2026_01_02_030901_create_project_tag_table${ext}`)).toBe(true);
       expect(written.contents).toMatch(/role/);
@@ -217,7 +217,7 @@ describe('pivot migrations: written once both tables exist, in any order', () =>
       expect(written.contents).not.toMatch(/table\.id\(\)|table->id\(\)|table\.ID\(\)/);
       expect(written.contents).not.toMatch(/[\u2013\u2014]/);
       // A third run finds it there.
-      const again = await gen(project(), root, backend, () => new Date(2026, 0, 2, 3, 10, 0));
+      const again = await gen(project(), root, backend, () => new Date(Date.UTC(2026, 0, 2, 3, 10, 0)));
       expect(pivotActions(again).map((a) => a.kind)).toEqual(['SKIP-MIGRATION-PRESENT']);
       expect(migrations(root).filter((f) => f.includes('project_tag'))).toHaveLength(1);
     });
@@ -225,7 +225,7 @@ describe('pivot migrations: written once both tables exist, in any order', () =>
     it(`${backend}: gives the same file whichever endpoint is generated first`, async () => {
       const root = skeleton(backend);
       await gen(tag(), root, backend);
-      const plan = await gen(project(), root, backend, () => new Date(2026, 0, 2, 3, 9, 0));
+      const plan = await gen(project(), root, backend, () => new Date(Date.UTC(2026, 0, 2, 3, 9, 0)));
       const written = pivotActions(plan).find((a) => a.kind === 'WRITE')!;
       expect(written.path.endsWith(`2026_01_02_030901_create_project_tag_table${ext}`)).toBe(true);
     });
@@ -234,7 +234,7 @@ describe('pivot migrations: written once both tables exist, in any order', () =>
   it('laravel-go: registers the pivot in migrations.All', async () => {
     const root = skeleton('laravel-go');
     await gen(tag(), root, 'laravel-go');
-    await gen(project(), root, 'laravel-go', () => new Date(2026, 0, 2, 3, 9, 0));
+    await gen(project(), root, 'laravel-go', () => new Date(Date.UTC(2026, 0, 2, 3, 9, 0)));
     const registry = readFileSync(join(root, 'database/migrations/migrations.go'), 'utf8');
     expect(registry).toContain('{Name: "2026_01_02_030901_create_project_tag_table", Run: createProjectTagTable},');
     const model = readFileSync(join(root, 'models/project_udo.go'), 'utf8');
@@ -255,14 +255,16 @@ describe('pivot migrations: written once both tables exist, in any order', () =>
   it('moves past a migration already at that second', async () => {
     const root = skeleton('laravel');
     await gen(tag(), root, 'laravel');
-    await gen(project({ type: 'belongsToMany', model: 'Tag', pivot: 'project_tag' }), root, 'laravel', () => new Date(2026, 0, 2, 3, 9, 0));
+    await gen(project({ type: 'belongsToMany', model: 'Tag', pivot: 'project_tag' }), root, 'laravel', () => new Date(Date.UTC(2026, 0, 2, 3, 9, 0)));
     expect(migrations(root)).toContain('2026_01_02_030901_create_project_tag_table.php');
 
     const other = skeleton('laravel');
     await gen(tag(), other, 'laravel');
     writeFileSync(join(other, 'database/migrations/2026_01_02_030901_add_colour_to_tags_table.php'), '<?php\n');
-    await gen(project(), other, 'laravel', () => new Date(2026, 0, 2, 3, 9, 0));
-    expect(migrations(other)).toContain('2026_01_02_030902_create_project_tag_table.php');
+    await gen(project(), other, 'laravel', () => new Date(Date.UTC(2026, 0, 2, 3, 9, 0)));
+    // The create migration goes after the newest migration there, and the pivot after it.
+    expect(migrations(other)).toContain('2026_01_02_030902_create_projects_table.php');
+    expect(migrations(other)).toContain('2026_01_02_030903_create_project_tag_table.php');
   });
 
   it('writes nothing for a table made by hand, inside another migration, owned by a resource, or opted out', async () => {
@@ -287,7 +289,7 @@ describe('pivot migrations: written once both tables exist, in any order', () =>
       mkdirSync(join(root, 'udo/.snapshots'), { recursive: true });
       await gen(tag(), root, 'laravel');
       arrange(root);
-      const plan = await gen(project(rel), root, 'laravel', () => new Date(2026, 0, 2, 3, 9, 0));
+      const plan = await gen(project(rel), root, 'laravel', () => new Date(Date.UTC(2026, 0, 2, 3, 9, 0)));
       const actions = pivotActions(plan);
       expect(actions.map((a) => a.kind), what).not.toContain('WRITE');
       expect(actions[0]?.reason, what).toMatch(reason);
@@ -297,14 +299,14 @@ describe('pivot migrations: written once both tables exist, in any order', () =>
   it('--force re-emits its own pivot migration in place, never a hand-written one', async () => {
     const root = skeleton('laravel');
     await gen(tag(), root, 'laravel');
-    await gen(project(), root, 'laravel', () => new Date(2026, 0, 2, 3, 9, 0));
-    const forced = await gen(project(), root, 'laravel', () => new Date(2026, 0, 2, 3, 20, 0), true);
+    await gen(project(), root, 'laravel', () => new Date(Date.UTC(2026, 0, 2, 3, 9, 0)));
+    const forced = await gen(project(), root, 'laravel', () => new Date(Date.UTC(2026, 0, 2, 3, 20, 0)), true);
     expect(pivotActions(forced)[0]?.reason).toMatch(/Re-emitted in place/);
 
     const hand = skeleton('laravel');
     await gen(tag(), hand, 'laravel');
     writeFileSync(join(hand, 'database/migrations/2020_01_01_000000_create_project_tag_table.php'), '<?php // mine\n');
-    const plan = await gen(project(), hand, 'laravel', () => new Date(2026, 0, 2, 3, 9, 0), true);
+    const plan = await gen(project(), hand, 'laravel', () => new Date(Date.UTC(2026, 0, 2, 3, 9, 0)), true);
     expect(pivotActions(plan).map((a) => a.kind)).toEqual(['SKIP-MIGRATION-PRESENT']);
     expect(readFileSync(join(hand, 'database/migrations/2020_01_01_000000_create_project_tag_table.php'), 'utf8')).toBe('<?php // mine\n');
   });
@@ -316,14 +318,14 @@ describe('pivot migrations: written once both tables exist, in any order', () =>
     expect(pivotDocument(spec).indexes![0]!.name).toBe(pivotUniqueName(spec));
     const root = skeleton('laravel');
     await gen(tag(), root, 'laravel');
-    const plan = await gen(long, root, 'laravel', () => new Date(2026, 0, 2, 3, 9, 0));
+    const plan = await gen(long, root, 'laravel', () => new Date(Date.UTC(2026, 0, 2, 3, 9, 0)));
     const php = pivotActions(plan).find((a) => a.kind === 'WRITE')!.contents!;
     for (const name of php.matchAll(/'([a-z0-9_]+_(?:unique|foreign|[0-9a-f]{8}))'/g)) expect(name[1]!.length).toBeLessThanOrEqual(63);
     expect(php).toMatch(/\$table->foreign\('project_id', '[a-z0-9_]+'\)->references\('id'\)->on\('projects'\)->onDelete\('cascade'\);/);
   });
 });
 
-const LATER = () => new Date(2026, 0, 2, 3, 9, 0);
+const LATER = () => new Date(Date.UTC(2026, 0, 2, 3, 9, 0));
 /** What udo gen would have written for the pivot, had nothing stopped it. */
 const OURS = '2026_01_02_030901_create_project_tag_table';
 
@@ -491,7 +493,7 @@ describe('pivot migrations: never a second create table in an existing app', () 
       await gen(tag(), root, backend);
       await gen({ ...project(), relationships: {} }, root, backend, LATER);
       put(root, `database/migrations/2026_03_01_000000_add_colour_to_tags_table${ext}`, ext === '.php' ? '<?php\n' : ext === '.go' ? 'package migrations\n' : '');
-      const at = () => new Date(2026, 3, 1, 9, 0, 0);
+      const at = () => new Date(Date.UTC(2026, 3, 1, 9, 0, 0));
       const guarded = pivotActions(await gen(project(), root, backend, at));
       expect(guarded.map((a) => a.kind)).toEqual(['SKIP-PIVOT-UNCONFIRMED']);
       expect(guarded[0]!.warning).toMatch(/the project_tag pivot migration would be dated 2026_01_02_030901, after its two tables but before migrations this app has already run \(the newest is database\/migrations\/2026_03_01_000000_add_colour_to_tags_table/);
@@ -506,6 +508,23 @@ describe('pivot migrations: never a second create table in an existing app', () 
       const written = pivotActions(await gen(project(confirmed()), root, backend, at));
       expect(written.find((a) => a.kind === 'WRITE')?.path.endsWith(`${OURS}${ext}`)).toBe(true);
     });
+
+    it(`${backend}: --force re-emitting an old table's create migration in place does not make the table new (review 4, M5)`, async () => {
+      const ext = { laravel: '.php', 'laravel-go': '.go', 'laravel-rust': '.rs' }[backend]!;
+      const root = skeleton(backend);
+      await gen(tag(), root, backend);
+      await gen({ ...project(), relationships: {} }, root, backend, LATER);
+      put(root, `database/migrations/2026_03_01_000000_add_colour_to_tags_table${ext}`, ext === '.php' ? '<?php\n' : ext === '.go' ? 'package migrations\n' : '');
+      // The projects create migration differs from what udo gen renders now (an older template), so --force rewrites it in place.
+      const dir = join(root, 'database/migrations');
+      const projects = readdirSync(dir).find((f) => f.includes('_create_projects_table'))!;
+      writeFileSync(join(dir, projects), `${readFileSync(join(dir, projects), 'utf8')}\n`);
+      const at = () => new Date(Date.UTC(2026, 3, 1, 9, 0, 0));
+      const plan = await gen(project(), root, backend, at, true);
+      expect(plan.find((a) => a.path.endsWith(projects))!.kind).toBe('WRITE');
+      expect(pivotActions(plan).map((a) => a.kind)).toEqual(['SKIP-PIVOT-UNCONFIRMED']);
+      expect(migrations(root).some((f) => f.includes('project_tag'))).toBe(false);
+    });
   }
 
   it('a fresh project still gets its pivot: written in the same run as its later table, or by the run that adds the relation', async () => {
@@ -518,20 +537,24 @@ describe('pivot migrations: never a second create table in an existing app', () 
     const later = skeleton('laravel');
     await gen(tag(), later, 'laravel');
     await gen({ ...project(), relationships: {} }, later, 'laravel', LATER);
-    const added = await gen(project(), later, 'laravel', () => new Date(2026, 5, 1, 0, 0, 0));
+    const added = await gen(project(), later, 'laravel', () => new Date(Date.UTC(2026, 5, 1, 0, 0, 0)));
     expect(pivotActions(added).map((a) => a.kind)).toEqual(['WRITE']);
     expect(migrations(later)).toContain(`${OURS}.php`);
   });
 
   it('reads each form of a create, a rename and raw SQL, and nothing that merely names a longer table', () => {
     expect(createsTable("Schema::connection('pgsql')->create('project_tag', fn () => null);", 'project_tag')).toBe(true);
-    expect(createsTable('schema.Create(ctx, "project_tag", f)', 'project_tag')).toBe(true);
-    expect(createsTable('.create(\n  "project_tag",', 'project_tag')).toBe(true);
+    expect(createsTable('schema.Create(ctx, "project_tag", f)', 'project_tag', '.go')).toBe(true);
+    expect(createsTable('tx.schema().create(\n  "project_tag",', 'project_tag', '.rs')).toBe(true);
     expect(createsTable("Schema::rename('old', 'project_tag');", 'project_tag')).toBe(true);
-    expect(createsTable('RENAME TABLE old TO project_tag', 'project_tag')).toBe(true);
-    expect(createsTable('ALTER TABLE old RENAME TO "project_tag"', 'project_tag')).toBe(true);
+    // Raw SQL counts inside a string, as a migration runs it.
+    expect(createsTable("DB::statement('RENAME TABLE old TO project_tag');", 'project_tag')).toBe(true);
+    expect(createsTable(`DB::statement('ALTER TABLE old RENAME TO "project_tag"');`, 'project_tag')).toBe(true);
+    expect(createsTable('_, err := db.Exec(ctx, `CREATE TABLE "project_tag" (id int)`)', 'project_tag', '.go')).toBe(true);
     expect(createsTable("Schema::create('project_tags', fn () => null);", 'project_tag')).toBe(false);
-    expect(createsTable('CREATE TABLE project_tags (id int)', 'project_tag')).toBe(false);
+    expect(createsTable("DB::statement('CREATE TABLE project_tags (id int)');", 'project_tag')).toBe(false);
+    // ... and never in a comment.
+    expect(createsTable("// Schema::create('project_tag', fn () => null);\n/* CREATE TABLE project_tag */", 'project_tag')).toBe(false);
     expect(createsTable("Schema::rename('project_tag', 'project_tags');", 'project_tag')).toBe(false);
     expect(mentionsTable("const TABLE = 'project_tag';", 'project_tag')).toBe(true);
     expect(mentionsTable("$table->foreignId('project_tag_id');", 'project_tag')).toBe(false);
@@ -659,7 +682,7 @@ describe('pivot migrations: udo check', () => {
     await gen(tag(), old, 'laravel');
     await gen({ ...project(), relationships: {} }, old, 'laravel', LATER);
     put(old, 'database/migrations/2026_03_01_000000_add_colour_to_tags_table.php', '<?php\n');
-    await gen(project(), old, 'laravel', () => new Date(2026, 3, 1));
+    await gen(project(), old, 'laravel', () => new Date(Date.UTC(2026, 3, 1)));
     save(old, tag());
     save(old, project());
     const guarded = await check(old);

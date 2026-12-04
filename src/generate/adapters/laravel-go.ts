@@ -1,8 +1,7 @@
 import { basename, join } from 'node:path';
-import type { Adapter, ArtifactContext, PlannedAction } from '../adapter.js';
-import { snapshotPath } from '../snapshot.js';
+import { unwrittenHooksWarning, type Adapter, type ArtifactContext, type EmitHelpers, type PlannedAction } from '../adapter.js';
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
-import { goModule, goString, handlerPackage, knownFactories, modelFile, scanModels, tableOf } from '../go/names.js';
+import { goModule, handlerPackage, knownFactories, modelFile, scanModels, tableOf } from '../go/names.js';
 import { buildGoResource, type GoResource } from '../go/resource.js';
 import {
   renderFactory,
@@ -17,17 +16,11 @@ import {
   renderResource,
   renderRuntime,
 } from '../go/render.js';
-import {
-  createFunc,
-  existingCreateMigration,
-  MIGRATIONS_DIR,
-  createMigrationStamp,
-  patchRegistry,
-  planChangeMigrations,
-  readIfExists,
-  renderCreateMigration,
-  stampClock,
-} from '../go/migration.js';
+import { createFunc, MIGRATIONS_DIR, patchRegistry, planChangeMigrations, renderCreateMigration } from '../go/migration.js';
+import { emitCreateMigration } from '../create-migration.js';
+import type { MigrationMove } from '../migration-order.js';
+import { nextStampTime } from '../migration-stamp.js';
+import { lex } from '../migration-source.js';
 import { DEFAULT_API_ROUTES, patchRoutes } from '../go/routes.js';
 import { planPivotMigrations } from '../pivot-migration.js';
 import { pivotDocument } from '../../utils/pivot.js';
@@ -99,6 +92,20 @@ function missingHooks(ctx: ArtifactContext): string | undefined {
   );
 }
 
+/**
+ * Resource-field hooks still as scaffolded (each returns its "is not written
+ * yet" error): every endpoint that sends the resource answers 500 until they
+ * are written. All of them when fields.go is about to be written.
+ */
+function unwrittenHooks(ctx: ArtifactContext): string | undefined {
+  const r = res(ctx);
+  if (r.resourceFields.length === 0) return undefined;
+  const path = join(pkgDir(ctx), 'fields.go');
+  const text = existsSync(path) ? readFileSync(path, 'utf8') : null;
+  const stubs = r.resourceFields.filter((rf) => text === null || text.includes(`udo: ${r.resource}.${rf.name} is not written yet`));
+  return unwrittenHooksWarning(r.resource, `handlers/${r.pkg}/fields.go`, stubs.map((rf) => `${rf.hook}()`));
+}
+
 /** Hooks the package still declares for resource fields the UDO no longer has. */
 function surplusHooks(ctx: ArtifactContext): string | undefined {
   const r = res(ctx);
@@ -168,23 +175,60 @@ function registryPath(root: string): string {
 function registryAction(
   ctx: ArtifactContext,
   entries: { name: string; func: string }[],
-  writeIfNeeded: (path: string, contents: string) => boolean,
+  helpers: Pick<EmitHelpers, 'read' | 'writeIfNeeded'>,
   artifact: string,
+  renames: MigrationMove[] = [],
 ): PlannedAction {
   const path = registryPath(ctx.root);
-  const existing = readIfExists(path);
-  const patch = patchRegistry(existing, entries);
+  const existing = helpers.read(path);
+  const patch = patchRegistry(
+    existing,
+    entries,
+    renames.map((m) => ({ from: basename(m.from, '.go'), to: basename(m.to, '.go') })),
+  );
   if (!patch.changed) {
     return { artifact, kind: 'SKIP-PATCH-PRESENT', path, reason: 'Migration already registered in migrations.All' };
   }
-  writeIfNeeded(path, patch.contents);
+  helpers.writeIfNeeded(path, patch.contents);
   return { artifact, kind: 'PATCH', path, contents: patch.contents };
+}
+
+/**
+ * A model type the app already declares in a file of its own (the skeleton's
+ * auth `User` in models/user.go): generating the resource would declare it a
+ * second time in models/{name}_udo.go, and the app would not build.
+ */
+function preflight(ctx: ArtifactContext): void {
+  const dir = join(ctx.root, 'models');
+  if (!existsSync(dir)) return;
+  const ours = `${modelFile(ctx.doc)}_udo.go`;
+  const declares = new RegExp(`^type\\s+${ctx.doc.resource}\\s+(?:struct\\b|=)`, 'm');
+  for (const name of readdirSync(dir).sort()) {
+    if (!name.endsWith('.go') || name === ours) continue;
+    if (!declares.test(lex(readFileSync(join(dir, name), 'utf8'), '.go').mask)) continue;
+    throw new Error(
+      `${ctx.doc.resource}: models/${name} already declares the ${ctx.doc.resource} type, and udo gen would declare it again in models/${ours}, so the app would not build. ` +
+        (ctx.doc.resource === 'User'
+          ? 'The skeleton\'s auth User stays hand-written: describe the UDO "typeOnly": true (frontend types only), or give it another resource name. '
+          : `Rename the resource, or move the ${ctx.doc.resource} type out of models/${name}. `) +
+        'See node_modules/udo-gen/docs/backends/laravel-go.md.',
+    );
+  }
 }
 
 export const laravelGoAdapter: Adapter = {
   name: 'laravel-go',
   description: 'Laravel Go (go.laravel.com): Go models, migrations, validation, resources, handlers, routes',
   artifacts: [
+    {
+      // Checks only: throws before any file is written when the model would be declared twice.
+      name: 'go-preflight',
+      mode: 'custom',
+      emit(ctx): PlannedAction[] {
+        preflight(ctx);
+        return [];
+      },
+    },
     {
       name: 'go-runtime',
       mode: 'regenerate',
@@ -229,47 +273,27 @@ export const laravelGoAdapter: Adapter = {
       render: (ctx) => renderModelExtension(res(ctx)),
     },
     {
-      // Create-once, as the Laravel adapter's: only when no create migration
-      // exists for the table, or --force, which re-emits in place. The
-      // migration is registered in migrations.All, and the UDO snapshot for
-      // `udo migrate` rides along.
+      // Create-once, placed by the order rule, registered in migrations.All,
+      // with the UDO snapshot for `udo migrate` riding along (create-migration.ts).
       name: 'go-migration',
       mode: 'custom',
       render: (ctx) => renderCreateMigration(ctx.doc, goModule(ctx.root)).contents,
-      emit(ctx, { writeIfNeeded }): PlannedAction[] {
-        const table = tableOf(ctx.doc);
-        const existing = existingCreateMigration(ctx.root, table);
-        if (existing && !ctx.force) {
-          return [
-            {
-              artifact: 'go-migration',
-              kind: 'SKIP-MIGRATION-PRESENT',
-              path: existing,
-              reason: 'Existing create migration found; use `udo migrate` for changes.',
-            },
-          ];
-        }
-        const path =
-          existing ?? join(ctx.root, MIGRATIONS_DIR, `${createMigrationStamp(ctx.root, table, ctx.now)}_create_${table}_table.go`);
-        const rendered = renderCreateMigration(ctx.doc, goModule(ctx.root));
-        const changed = writeIfNeeded(path, rendered.contents);
-        const snapPath = snapshotPath(ctx.root, ctx.doc.resource);
-        const snapshotChanged = writeIfNeeded(snapPath, JSON.stringify(ctx.doc, null, 2) + '\n');
-        return [
+      emit: (ctx, helpers) =>
+        emitCreateMigration(
+          ctx,
+          helpers,
           {
             artifact: 'go-migration',
-            kind: changed ? 'WRITE' : 'SKIP-UNCHANGED',
-            path,
-            contents: rendered.contents,
-            reason: existing
-              ? 'Re-emitted in place (--force). Re-run it only if it has not been applied yet.'
-              : undefined,
-            warning: rendered.warnings.length > 0 ? rendered.warnings.join(' ') : undefined,
+            ext: '.go',
+            render: (doc) => {
+              const rendered = renderCreateMigration(doc, goModule(ctx.root));
+              return { contents: rendered.contents, warning: rendered.warnings.length > 0 ? rendered.warnings.join(' ') : undefined };
+            },
+            register: (file, moves, h) =>
+              registryAction(ctx, [{ name: basename(file, '.go'), func: createFunc(tableOf(ctx.doc)) }], h, 'go-migration', moves),
           },
-          registryAction(ctx, [{ name: basename(path, '.go'), func: createFunc(table) }], writeIfNeeded, 'go-migration'),
-          { artifact: 'snapshot', kind: snapshotChanged ? 'WRITE' : 'SKIP-UNCHANGED', path: snapPath },
-        ];
-      },
+          'laravel-go',
+        ),
     },
     {
       // Create-once, after the create migration: the pivot table of each
@@ -291,7 +315,7 @@ export const laravelGoAdapter: Adapter = {
             return { contents: rendered.contents, warning: rendered.warnings.join(' ') || undefined };
           },
           register: (c, h, file, spec) =>
-            registryAction(c, [{ name: basename(file, '.go'), func: createFunc(spec.table) }], h.writeIfNeeded, 'go-pivot-migration'),
+            registryAction(c, [{ name: basename(file, '.go'), func: createFunc(spec.table) }], h, 'go-pivot-migration'),
         }),
     },
     {
@@ -323,7 +347,7 @@ export const laravelGoAdapter: Adapter = {
       enabled: (ctx) => Object.keys(ctx.doc.resourceFields ?? {}).length > 0,
       optOut: (ctx) =>
         (ctx.doc.transformer ?? 'auto') === 'custom' ? 'transformer: "custom" in UDO' : null,
-      warning: missingHooks,
+      warning: (ctx) => [missingHooks(ctx), unwrittenHooks(ctx)].filter(Boolean).join('\n') || undefined,
     },
     {
       name: 'go-factory',
@@ -381,9 +405,11 @@ export const laravelGoAdapter: Adapter = {
   ],
   // `udo migrate`: forward-only Go migrations, one table change per file,
   // each registered in migrations.All.
-  migrate(ctx, _snapshot, diff, { writeIfNeeded }): PlannedAction[] {
+  migrate(ctx, _snapshot, diff, helpers): PlannedAction[] {
+    const { writeIfNeeded } = helpers;
     const module = goModule(ctx.root);
-    const planned = planChangeMigrations(ctx.doc, diff, stampClock(ctx.root, ctx.now), module);
+    const base = nextStampTime(helpers.list(join(ctx.root, MIGRATIONS_DIR)), ctx.now);
+    const planned = planChangeMigrations(ctx.doc, diff, base, module);
     const actions: PlannedAction[] = planned.map((m) => {
       const path = join(ctx.root, MIGRATIONS_DIR, `${m.name}.go`);
       const changed = writeIfNeeded(path, m.contents);
@@ -400,7 +426,7 @@ export const laravelGoAdapter: Adapter = {
         registryAction(
           ctx,
           planned.map((m) => ({ name: m.name, func: m.func })),
-          writeIfNeeded,
+          helpers,
           'go-migration-change',
         ),
       );

@@ -4,6 +4,8 @@ import type { UdoDocument } from '../types.js';
 import { defaultTable } from '../utils/naming.js';
 import { pivotSpecs, type PivotSpec } from '../utils/pivot.js';
 import type { ArtifactContext, EmitHelpers, PlannedAction } from './adapter.js';
+import { describeMigration } from './migration-order.js';
+import { formatStamp, nextStampTime, stampTime } from './migration-stamp.js';
 
 /**
  * The create-once pivot migration every backend writes for a belongsToMany
@@ -16,7 +18,12 @@ import type { ArtifactContext, EmitHelpers, PlannedAction } from './adapter.js';
  * its migration is written by the first `udo gen` run that finds a create
  * migration for both, stamped one second after the later of the two (and on
  * past any migration already at that second): the stamp follows from the
- * endpoints, never from the order the UDOs were generated in. Every run
+ * endpoints, never from the order the UDOs were generated in. When either
+ * table's create migration is new in the run (written, or re-dated, by it),
+ * the pivot is dated after every migration instead, as any new migration: a
+ * new table's create can be dated before migrations that already exist (a
+ * parent placed before its child), and a pivot has no dependents, so last
+ * is always safe. Every run
  * considers its own UDO's relations and those of every UDO snapshot in
  * udo/.snapshots, so generating the second endpoint writes the pivot even
  * when only the first declares the relation. When both sides declare it, the
@@ -37,7 +44,8 @@ import type { ArtifactContext, EmitHelpers, PlannedAction } from './adapter.js';
  *   table at all (a name held in a variable or constant), or the pivot would
  *   be dated before the newest migration the app already has, which only
  *   happens when both tables are old and the app has moved on since (a fresh
- *   project writes the pivot in the same run as its later table). Either way
+ *   project writes the pivot in the same run as its later table, and a table
+ *   new in the run dates the pivot last). Either way
  *   the plan says so and names both choices.
  */
 export interface PivotMigrationFormat {
@@ -55,44 +63,22 @@ export interface PivotMigrationFormat {
   register?(ctx: ArtifactContext, helpers: EmitHelpers, file: string, spec: PivotSpec): PlannedAction | null;
 }
 
-const STAMP = /^(\d{4})_(\d{2})_(\d{2})_(\d{2})(\d{2})(\d{2})_/;
-
-function stampTime(file: string): number | null {
-  const m = STAMP.exec(file);
-  if (!m) return null;
-  const d = new Date(2000, 0, 1, 0, 0, 0, 0);
-  d.setFullYear(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-  d.setHours(Number(m[4]), Number(m[5]), Number(m[6]), 0);
-  return d.getTime();
-}
-
-function stampOf(time: number): string {
-  const t = new Date(time);
-  const p = (n: number, w = 2) => String(n).padStart(w, '0');
-  return `${p(t.getFullYear(), 4)}_${p(t.getMonth() + 1)}_${p(t.getDate())}_${p(t.getHours())}${p(t.getMinutes())}${p(t.getSeconds())}`;
-}
+const stampOf = formatStamp;
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const QUOTE = '[\'"`]';
 
 /**
  * Whether a migration's source creates `table`, on any of the three
- * backends: a `create(` call whose first argument, after an optional context
- * (Go's `ctx`), is the quoted table, whatever its receiver and spacing
+ * backends, read as the order rule reads it (migration-order.ts): a
+ * `create(` call whose first argument, after an optional context (Go's
+ * `ctx`), is the quoted table, whatever its receiver and spacing
  * (`Schema::connection('x')->create( 't'`, `schema.Create(ctx, "t"`,
- * `.create("t"`); a rename into the table; or raw SQL that creates or renames
- * into it.
+ * `.create("t"`); a rename into the table; or raw SQL in a string that
+ * creates or renames into it.
  */
-export function createsTable(source: string, table: string): boolean {
-  const t = escape(table);
-  const name = `${QUOTE}?${t}${QUOTE}?(?![\\w$])`;
-  return [
-    new RegExp(`\\bcreate\\s*\\(\\s*(?:[A-Za-z_$][\\w$.]*\\s*,\\s*)?${QUOTE}${t}${QUOTE}`, 'i'),
-    new RegExp(`\\brename\\s*\\([^;{}]*?,\\s*${QUOTE}${t}${QUOTE}\\s*\\)`, 'i'),
-    new RegExp(`\\bcreate\\s+(?:temporary\\s+)?table\\s+(?:if\\s+not\\s+exists\\s+)?${name}`, 'i'),
-    new RegExp(`\\brename\\s+table\\s+\\S+\\s+to\\s+${name}`, 'i'),
-    new RegExp(`\\brename\\s+to\\s+${name}`, 'i'),
-  ].some((pattern) => pattern.test(source));
+export function createsTable(source: string, table: string, ext: string = '.php'): boolean {
+  return describeMigration(`x${ext}`, source).creates.includes(table);
 }
 
 /** Whether a migration's source mentions the quoted table at all: a name it may create through a variable. */
@@ -260,7 +246,7 @@ export async function planPivotMigrations(
     const spec: PivotSpec = { ...declared, relatedTable: tables.get(declared.model) ?? declared.relatedTable };
     const files = migrationFiles(dirs, format.ext, helpers);
     const named = (table: string) => files.find((f) => f.name.endsWith(`_create_${table}_table${format.ext}`)) ?? null;
-    const creator = (table: string) => named(table) ?? files.find((f) => createsTable(source(f), table)) ?? null;
+    const creator = (table: string) => named(table) ?? files.find((f) => createsTable(source(f), table, format.ext)) ?? null;
     const both =
       [
         differs
@@ -312,7 +298,7 @@ export async function planPivotMigrations(
       skip('SKIP-MIGRATION-PRESENT', existing.path, `pivot ${spec.table}: existing create migration found`, lacking(existing));
       continue;
     }
-    const inside = existing ? null : files.find((f) => createsTable(source(f), spec.table));
+    const inside = existing ? null : files.find((f) => createsTable(source(f), spec.table, format.ext));
     if (inside) {
       skip('SKIP-MIGRATION-PRESENT', inside.path, `pivot ${spec.table}: created by ${rel(inside.path)}`, lacking(inside));
       continue;
@@ -338,9 +324,20 @@ export async function planPivotMigrations(
 
     let file = existing?.name ?? null;
     let time = 0;
+    // A table whose create migration this run made new (or re-dated): not one
+    // --force re-emitted in place, whose table may long exist.
+    const isNew = (path: string) => (helpers.created ? helpers.created(path) : helpers.wrote?.(path) === true);
+    const fresh = isNew(ownerFile.path) || isNew(relatedFile.path);
     if (!file) {
-      time = Math.max(stampTime(ownerFile.name) ?? 0, stampTime(relatedFile.name) ?? 0) + 1000;
-      while (files.some((f) => f.name.startsWith(`${stampOf(time)}_`))) time += 1000;
+      if (fresh) {
+        time = nextStampTime(
+          files.map((f) => f.name),
+          ctx.now,
+        );
+      } else {
+        time = Math.max(stampTime(ownerFile.name) ?? 0, stampTime(relatedFile.name) ?? 0) + 1000;
+        while (files.some((f) => f.name.startsWith(`${stampOf(time)}_`))) time += 1000;
+      }
       file = `${stampOf(time)}_create_${spec.table}_table${format.ext}`;
     }
     if (!existing && !spec.migrationDeclared) {
@@ -363,7 +360,7 @@ export async function planPivotMigrations(
         return t !== null && t > (best ? (stampTime(best.name) ?? 0) : 0) ? f : best;
       }, null);
       const onDisk = existsSync(ownerFile.path) && existsSync(relatedFile.path);
-      if (newest && (stampTime(newest.name) ?? 0) > time && onDisk) {
+      if (!fresh && newest && (stampTime(newest.name) ?? 0) > time && onDisk) {
         skip(
           'SKIP-PIVOT-UNCONFIRMED',
           dir,
@@ -401,21 +398,35 @@ export async function planPivotMigrations(
  * `database_path()`, `base_path()` or `__DIR__`.
  */
 export function laravelMigrationDirs(ctx: ArtifactContext, helpers: EmitHelpers): string[] {
-  const sources: [string, string][] = [];
-  const providers = join(ctx.root, 'app/Providers');
+  return laravelMigrationPaths(ctx.root, helpers).dirs;
+}
+
+/**
+ * laravelMigrationDirs, and every `loadMigrationsFrom(...)` call whose path
+ * cannot be read that way (a variable, a config value, a path outside the
+ * project), each as `file: call`, so `udo check` can say what it did not see.
+ */
+export function laravelMigrationPaths(root: string, helpers: Pick<EmitHelpers, 'list' | 'read'>): { dirs: string[]; undetermined: string[] } {
+  const sources: [string, string, string][] = [];
+  const providers = join(root, 'app/Providers');
   for (const name of helpers.list(providers)) {
-    if (name.endsWith('.php')) sources.push([providers, helpers.read(join(providers, name)) ?? '']);
+    if (name.endsWith('.php')) sources.push([providers, `app/Providers/${name}`, helpers.read(join(providers, name)) ?? '']);
   }
-  sources.push([join(ctx.root, 'bootstrap'), helpers.read(join(ctx.root, 'bootstrap/app.php')) ?? '']);
+  sources.push([join(root, 'bootstrap'), 'bootstrap/app.php', helpers.read(join(root, 'bootstrap/app.php')) ?? '']);
   const dirs: string[] = [];
-  for (const [here, source] of sources) {
+  const undetermined: string[] = [];
+  for (const [here, file, source] of sources) {
     for (const call of source.matchAll(/loadMigrationsFrom\s*\(([\s\S]*?)\)\s*;/g)) {
       const args = call[1] ?? '';
+      const found: string[] = [];
       for (const m of args.matchAll(/\b(database_path|base_path)\s*\(\s*['"]([^'"]*)['"]\s*\)/g)) {
-        dirs.push(join(ctx.root, m[1] === 'database_path' ? 'database' : '', m[2] ?? ''));
+        found.push(join(root, m[1] === 'database_path' ? 'database' : '', m[2] ?? ''));
       }
-      for (const m of args.matchAll(/__DIR__\s*\.\s*['"]([^'"]*)['"]/g)) dirs.push(join(here, m[1] ?? ''));
+      for (const m of args.matchAll(/__DIR__\s*\.\s*['"]([^'"]*)['"]/g)) found.push(join(here, m[1] ?? ''));
+      const inside = found.filter((d) => d.startsWith(root));
+      dirs.push(...inside);
+      if (inside.length === 0) undetermined.push(`${file}: ${call[0].replace(/\s+/g, ' ').trim()}`);
     }
   }
-  return dirs.filter((d) => d.startsWith(ctx.root));
+  return { dirs, undetermined };
 }

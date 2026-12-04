@@ -86,50 +86,90 @@ function relatedModels(doc: UdoDocument, config?: ProjectConfig): { model: strin
   return out;
 }
 
+/** One related model whose generated code predates its ownership (or tenancy) marker. */
+export interface StaleMarker {
+  /** The UDO being generated. */
+  resource: string;
+  /** Its relation that writes or loads the model. */
+  relation: string;
+  model: string;
+  /** What is wrong, ending in what to do (`message` is the problem and the hint together). */
+  message: string;
+  /** What to do: regenerate the related model first. */
+  hint: string;
+}
+
+/**
+ * `udo gen` refused: a related model's generated code predates its marker
+ * (see staleOwnershipMarkers). Thrown before anything is written; the CLI
+ * reports each problem against the UDO's relation.
+ */
+export class StaleOwnershipError extends Error {
+  constructor(readonly problems: StaleMarker[]) {
+    super(problems.map((p) => p.message).join('\n'));
+    this.name = 'StaleOwnershipError';
+  }
+}
+
 /**
  * The related models of `doc`'s relation writes and belongsToMany eager
  * loads whose ownership (or, on Rust, tenancy) marker is missing from their
- * generated file, each as a message saying what to do; empty when every one
- * is in order (or is not owned, or not generated yet). `read` reads a file as
- * the run sees it (null when absent); `source` is the path of `doc`'s UDO.
+ * generated file, each saying what to do; empty when every one is in order
+ * (or is not owned, or not generated yet). `read` reads a file as the run
+ * sees it (null when absent); `source` is the path of `doc`'s UDO. In a
+ * batch, `batch` holds the documents of the run: a related model among them
+ * is read from it as it stands, and is regenerated, markers and all, by the
+ * same run, so it is never stale.
  */
 export function staleOwnershipMarkers(
   doc: UdoDocument,
   root: string,
   backend: string,
   read: (path: string) => string | null = (path) => (existsSync(path) ? readFileSync(path, 'utf8') : null),
-  options: { config?: ProjectConfig; source?: string } = {},
-): string[] {
+  options: { config?: ProjectConfig; source?: string; batch?: UdoDocument[] } = {},
+): StaleMarker[] {
   const marker = MARKERS[backend];
   if (!marker) return [];
-  const problems: string[] = [];
+  const problems: StaleMarker[] = [];
   const seen = new Set<string>();
   const outsideTenancy = relatedTenantKey(doc, options.config) !== null;
+  const inRun = new Set((options.batch ?? []).map((d) => d.resource));
   for (const { model, relation, writes } of relatedModels(doc, options.config)) {
-    // A model related to itself is regenerated, markers and all, by this very run.
-    if (seen.has(model) || model === doc.resource) continue;
+    // A model related to itself, or generated in the same batch, is regenerated, markers and all, by this very run.
+    if (seen.has(model) || model === doc.resource || inRun.has(model)) continue;
     seen.add(model);
     const related = relatedDocument(model, root, options.source);
     if (!related) continue;
     const file = marker.path(model);
     const contents = read(join(root, file));
     if (contents === null) continue;
+    const hint = `Run \`udo gen\` on ${model}'s UDO first, then on ${doc.resource}'s (or on both together, as a directory).`;
     const owner = ownedByColumn(related);
     if (owner && !marker.owned.marker.test(contents)) {
-      problems.push(
-        `${doc.resource}.${relation} ${writes ? 'writes' : 'loads'} ${model}, whose resource is private to each user (controller.ownedBy: ${owner}), ` +
+      problems.push({
+        resource: doc.resource,
+        relation,
+        model,
+        hint,
+        message:
+          `${doc.resource}.${relation} ${writes ? 'writes' : 'loads'} ${model}, whose resource is private to each user (controller.ownedBy: ${owner}), ` +
           `but ${file} has no ${marker.owned.name}: it was generated before relation writes checked ownership, so another user's ` +
-          `${model} rows would be ${writes ? 'linked and answered' : 'answered'}. Run \`udo gen\` on ${model}'s UDO first, then on ${doc.resource}'s.`,
-      );
+          `${model} rows would be ${writes ? 'linked and answered' : 'answered'}. ${hint}`,
+      });
       continue;
     }
     const tenant = tenantColumn(related, options.config);
     if (writes && outsideTenancy && tenant && marker.tenanted && !marker.tenanted.marker.test(contents)) {
-      problems.push(
-        `${doc.resource}.${relation} writes ${model}, which is tenant-scoped (${tenant}), from outside tenancy, ` +
+      problems.push({
+        resource: doc.resource,
+        relation,
+        model,
+        hint,
+        message:
+          `${doc.resource}.${relation} writes ${model}, which is tenant-scoped (${tenant}), from outside tenancy, ` +
           `but ${file} has no ${marker.tenanted.name}: it was generated before relation writes checked its tenancy, so another tenant's ` +
-          `${model} rows would be linked. Run \`udo gen\` on ${model}'s UDO first, then on ${doc.resource}'s.`,
-      );
+          `${model} rows would be linked. ${hint}`,
+      });
     }
   }
   return problems;

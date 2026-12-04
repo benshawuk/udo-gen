@@ -20,6 +20,27 @@
       "description": "Frontend settings every target shares.",
       "additionalProperties": false,
       "properties": {
+        "target": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*$",
+          "default": "react",
+          "description": "Default frontend target for udo gen and udo check: 'react' (default) or 'autoform'. Checked against the registered targets when udo-gen runs. The --target flag overrides it."
+        },
+        "root": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.@-]+(/[A-Za-z0-9_.@-]+)*$",
+          "default": "resources/js",
+          "description": "Default frontend root, relative to the project root (e.g. 'resources/js', 'frontend', 'src'). The --frontend-root flag overrides it."
+        },
+        "reactPage": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether the react target writes the scaffold-once ResourcePage per resource (features/{table}/{resource}-page.tsx). The --react-page and --no-react-page flags override it."
+        },
+        "resourcePageRuntime": {
+          "type": "boolean",
+          "description": "Whether the react target writes the scaffold-once ResourcePage runtime (lib/udo-ui/resource-page.tsx). Defaults to the value of reactPage; set true to keep the runtime (for an admin table) while the pages are off. The --resource-page-runtime and --no-resource-page-runtime flags override it."
+        },
         "modelTypes": {
           "description": "The combined model-types file: one `export type` line per module in the udo directory ({R}, {R}Related, {R}Relations) plus the shared wire types. Written by default at udo/model-types.ts; false writes none.",
           "oneOf": [

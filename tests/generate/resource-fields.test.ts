@@ -334,9 +334,14 @@ describe('the laravel adapter: the resource pair and the takeover rule', () => {
     expect(action(actions, 'transformer-base')?.kind).toBe('WRITE');
     const ext = action(actions, 'transformer-extension');
     expect(ext?.kind).toBe('WRITE');
-    expect(ext?.warning).toContain('write the resource field hooks');
+    expect(ext?.warning).toMatch(/^Project: app\/Http\/Resources\/ProjectResource\.php: field\w+\(\).* not written yet, so every Project endpoint fails \(500\)/);
     expect(readFileSync(resourceFile(out), 'utf8')).toContain('extends ProjectResourceBase');
     expect(readFileSync(baseFile(out), 'utf8')).toContain('abstract class ProjectResourceBase');
+    // Still the scaffold's stubs on the next run: still said; written: no longer.
+    expect(action(await gen(out, project), 'transformer-extension')?.warning).toContain('not written yet');
+    const written = readFileSync(resourceFile(out), 'utf8').replace(/throw new \\LogicException\('[^']*not written yet[^']*'\);/g, 'return null;');
+    writeFileSync(resourceFile(out), written);
+    expect(action(await gen(out, project), 'transformer-extension')?.warning ?? '').not.toContain('not written yet');
   });
 
   it('takes over a regenerated resource when the UDO first gains resource fields', async () => {

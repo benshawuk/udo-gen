@@ -152,9 +152,13 @@ export function buildAlterContext(
   );
 
   const addColumns = diff.added.map(({ name, field }) => buildColumnLine(name, field));
-  const dropColumns = diff.removed.map(({ name }) => `$table->dropColumn('${name}');`);
+  // MySQL and MariaDB refuse to drop a column a foreign key still uses: a
+  // constrained key goes with its constraint.
+  const drop = (name: string, field: UdoField) =>
+    field.type === 'foreignId' && field.references ? `$table->dropConstrainedForeignId('${name}');` : `$table->dropColumn('${name}');`;
+  const dropColumns = diff.removed.map(({ name, field }) => drop(name, field));
 
-  const reverseAddDrops = diff.added.map(({ name }) => `$table->dropColumn('${name}');`);
+  const reverseAddDrops = diff.added.map(({ name, field }) => drop(name, field));
   const reverseDropAdds = diff.removed.map(({ name, field }) => buildColumnLine(name, field));
 
   const warnings: string[] = [];

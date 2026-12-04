@@ -25,7 +25,8 @@ replace github.com/benshawuk/udo-gen/go/gudo => ./node_modules/udo-gen/go
 -replace=github.com/benshawuk/udo-gen/go/gudo=./node_modules/udo-gen/go` writes
 them.) `udo gen --backend laravel-go` prints a one-line hint while the app
 holds `.gudo.go` files and `go.mod` lacks the `replace` (or an `ignore ./udo`).
-See [`docs/authoring/gudo.md`](../authoring/gudo.md).
+See [`docs/authoring/gudo.md`](../authoring/gudo.md). `udo init` makes both
+changes, and adds the MySQL driver below when the app's database is MySQL or MariaDB.
 
 ## Generate, then own
 
@@ -102,7 +103,10 @@ A type-only description (`typeOnly: true`) writes no Go at all: the app owns
 that model, its table and its endpoints. A relation to it is declared once
 `models/` holds a struct of that name, as for any model udo gen did not
 write, and its related form is whatever that model encodes (give it a
-`MarshalJSON` that writes the columns, then the appended values).
+`MarshalJSON` that writes the columns, then the appended values). The
+skeleton's auth `User` (models/user.go, its table made by the skeleton's
+users migration) is such a model: a `User` UDO that is not type-only is
+refused, since udo gen would declare the struct a second time.
 
 ### Resource fields
 
@@ -440,7 +444,7 @@ the model, forms and resource.
 
 The app needs the MySQL driver for MariaDB/MySQL: add `mysql.Driver`
 (`go.laravel.com/db/mysql`) to `Drivers` in `bootstrap/app.go` and run
-`go mod tidy`. Then `laravel migrate` (or `go run . migrate`) and `go run .
+`go mod tidy` (`udo init --database mariadb` adds the driver). Then `laravel migrate` (or `go run . migrate`) and `go run .
 serve`.
 
 Point `DATABASE_URL` at MariaDB with the `mariadb://` scheme

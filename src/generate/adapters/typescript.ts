@@ -157,7 +157,11 @@ export const reactAdapter: FrontendAdapter = {
       // One-time install per project.
       name: 'resource-page-runtime',
       mode: 'scaffold-once',
-      enabled: (ctx) => ctx.options.reactPage !== false,
+      // Spec 09: its own setting, which defaults to reactPage's.
+      enabled: (ctx) =>
+        typeof ctx.options.resourcePageRuntime === 'boolean'
+          ? ctx.options.resourcePageRuntime
+          : ctx.options.reactPage !== false,
       path: (ctx) => join(ctx.frontendDir, 'lib/udo-ui/resource-page.tsx'),
       render: () => renderResourcePageRuntime(),
     },

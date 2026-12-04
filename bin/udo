@@ -1,12 +1,16 @@
 #!/usr/bin/env node
 import('../dist/cli.js').catch(async () => {
-  // Dev fallback: run TS directly if dist isn't built yet.
+  // Dev fallback: run TS directly if dist isn't built yet, with udo-gen's own
+  // tsx (a project that links a checkout of udo-gen has none of its own).
   const { spawnSync } = await import('node:child_process');
+  const { existsSync } = await import('node:fs');
   const path = await import('node:path');
   const url = await import('node:url');
   const here = path.dirname(url.fileURLToPath(import.meta.url));
   const entry = path.resolve(here, '..', 'src', 'cli.ts');
-  const result = spawnSync('npx', ['tsx', entry, ...process.argv.slice(2)], {
+  const tsx = path.resolve(here, '..', 'node_modules', '.bin', 'tsx');
+  const [cmd, args] = existsSync(tsx) ? [tsx, [entry]] : ['npx', ['tsx', entry]];
+  const result = spawnSync(cmd, [...args, ...process.argv.slice(2)], {
     stdio: 'inherit',
   });
   process.exit(result.status ?? 1);

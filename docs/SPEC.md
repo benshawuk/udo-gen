@@ -708,7 +708,7 @@ is chosen.
 | --- | --- |
 | regenerated | Rewritten every run. Identical content is reported `UNCHANGED` and the file is not touched. Never edit by hand |
 | scaffold-once | Written only when absent (`SKIP-EXISTS` otherwise). Yours from then on. `--force-scaffold` overwrites it and destroys hand-written code |
-| create-once | The create migration and the snapshot: written only when no `*_create_{table}_table.php` exists. `--force` re-emits them in place, keeping the original timestamp |
+| create-once | The create migration and the snapshot: written only when no `*_create_{table}_table.php` exists (a migration under another name that creates the table refuses the run). `--force` re-emits them in place, keeping the original timestamp |
 | patched | `routes/api.php`: one line (or block entry) is inserted idempotently |
 | opted out | Reported `SKIP-OPTED-OUT` when the UDO says `custom` or `false` |
 

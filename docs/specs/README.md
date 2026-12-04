@@ -24,8 +24,8 @@ the recommended default unless Ben has ruled otherwise.
 | 05 | Input readers as registered adapters; PHP only for PUDO | (Ben) | specced, needs ruling R5.1 | [05-input-readers.md](05-input-readers.md) |
 | 06 | `controller: custom` versus `writes: custom` | small thing 2 | built on R6.1 (knobs kept independent, the pair documented): PUDO `$controller` property, `udo validate` notes, the matrix in SPEC 3.5 | [06-controller-and-writes-knobs.md](06-controller-and-writes-knobs.md) |
 | 07 | Factories: nullable `date`/`time`, exclusive column groups | friction 5 (residual) | built on R7.1 (no `CHECK`) and R7.2 (`exclusive` added): nullable temporal columns null and exclusive groups in the PHP, Go and Rust factories, the `exclusive` key in all four formats with its validation, store and update validation on every backend (WIRE 8.7, WIRE-41) and the Zod refine. Not built: the autoform mirror | [07-factory-and-exclusive-columns.md](07-factory-and-exclusive-columns.md) |
-| 08 | `udo gen <dir>` in foreign-key order | "went well" workaround | specced, needs ruling R8.1 | [08-batch-gen.md](08-batch-gen.md) |
-| 09 | Frontend defaults in `udo/config.json` | friction 6 (residual) | specced | [09-frontend-config-defaults.md](09-frontend-config-defaults.md) |
+| 08 | `udo gen <dir>` in foreign-key order | "went well" workaround | built on R8.1's recommended default (top level only): `gen`, `validate`, `migrate` and `check` take a directory, a glob or several paths; `gen` and `migrate` run in foreign-key order with one clock second per new migration, manifests once | [08-batch-gen.md](08-batch-gen.md) |
+| 09 | Frontend defaults in `udo/config.json` | friction 6 (residual) | built: `frontend.target`, `root`, `reactPage`, `resourcePageRuntime`, flag over config over default, on every backend | [09-frontend-config-defaults.md](09-frontend-config-defaults.md) |
 | 10 | `created_at`/`updated_at` typed `InstantString` | friction 4 (residual) | absorbed by model-types; done in its chunk 1 | [10-timestamp-shape-types.md](10-timestamp-shape-types.md) |
 | 11 | Named scopes on the index | (noticed) | built on R11.1 (always applied, bodies written by hand), an unwritten scope keeping every row: every backend, all four formats, WIRE 10.2, WIRE-42 | [11-index-scopes.md](11-index-scopes.md) |
 | - | Model types: relations, related form, resource fields, type-only descriptions, `udo check` | (Ben) | built: all five chunks (schema, authoring, TS generator, `udo check`, golden; PHP, Go and Rust resources with live contracts; acceptance) on the recommended defaults of R-MT.1 to R-MT.6, and pivot columns with their migration (spec 01), so the pivot gap is closed | [model-types.md](model-types.md) |
@@ -78,7 +78,7 @@ the recommended default unless Ben has ruled otherwise.
 
 - `controller.search` is now built: `?q=` over the declared text columns on
   every backend (docs/WIRE.md section 10.1, WIRE-38 and WIRE-39), with `q` on
-  the URPC list calls. `controller.scopes` is still reserved; its open
-  decisions are in [11-index-scopes.md](11-index-scopes.md).
+  the URPC list calls. `controller.scopes` is built too (item 11,
+  [11-index-scopes.md](11-index-scopes.md)).
 - The ResourcePage runtime (`lib/udo-ui/resource-page.tsx`) calls `fetch`
   directly rather than URPC, so it does not benefit from item 04's transport.

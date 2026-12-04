@@ -208,7 +208,12 @@ clock, so when `Card` is generated `labels` may not exist yet.
    migrations' timestamps** (parsed from their filenames), not the run clock.
    This is deterministic, independent of the order the author runs `udo gen`
    in, and keeps `migrate:fresh` correct. If that exact second already has a
-   migration for a different table, keep adding one second until free.
+   migration for a different table, keep adding one second until free. When
+   either endpoint's create migration is new in the run (written or re-dated
+   by it, which can date it before migrations that already exist), the pivot
+   is dated after every migration instead, as any new migration: it has no
+   dependents, so last is always safe, and the "dated before the app's newest
+   migration" heuristic below does not apply (review 3, M1).
 3. If an endpoint table has no create migration yet, nothing is written; the
    pivot declaration is recorded as pending in
    `udo/.snapshots/pivots/{table}.json` with `"pending": true`, and the plan

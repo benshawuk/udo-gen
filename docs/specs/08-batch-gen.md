@@ -1,7 +1,13 @@
 # 08 - Generate a directory in foreign-key order
 
-Status: specced (small). Makes item 01's pivot ordering trivial for fresh
-projects.
+Status: built, on R8.1's recommended default (top level only). Code:
+`src/generate/batch.ts` (`expandUdoPaths`, `loadUdos`, `dependencyOrder`,
+`planAndGenerateMany`); tests: `tests/batch.test.ts`. Beyond the proposal:
+`udo validate` and `udo check` take the same paths, the batch drops a
+pending-pivot notice and a "no module yet" warning that a later resource of the
+batch resolves, and, when a backend's first pass warns (Laravel Go declares a
+relation only once its model exists), one more backend pass settles relations
+to resources later in the batch.
 
 ## Problem
 

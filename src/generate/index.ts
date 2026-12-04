@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import type { ProjectConfig } from '../config.js';
-import { loadProjectConfig } from '../config.js';
+import { loadProjectConfig, resolveFrontendSettings } from '../config.js';
 import type { UdoDocument } from '../types.js';
 import { tenantColumn } from '../utils/doc.js';
 import {
@@ -19,7 +19,7 @@ import {
 } from './adapter.js';
 import type { UdoDiff } from './migration-alter.js';
 import type { PivotChange } from './pivot-migrate.js';
-import { staleOwnershipMarkers } from './ownership.js';
+import { StaleOwnershipError, staleOwnershipMarkers } from './ownership.js';
 import './adapters/index.js';
 
 export type { ActionKind, PlannedAction } from './adapter.js';
@@ -50,20 +50,27 @@ export interface GenOptions {
    * deliberately separate from --force.
    */
   forceScaffold?: boolean;
+  /** Report, never refuse, a create migration udo gen leaves alone (`udo check`; ArtifactContext.reportOnly). */
+  reportOnly?: boolean;
   /** When true, do not write - just return the plan. */
   dryRun?: boolean;
   /** Used to make migration filenames deterministic in tests. */
   now?: () => Date;
-  /** Frontend target adapter. Defaults to 'react'. */
+  /** Frontend target adapter. Defaults to the config's `frontend.target`, else 'react'. */
   target?: FrontendTarget;
   /** Backend adapter. Defaults to the project config's `backend`, else 'laravel'. */
   backend?: string;
-  /** Emit the React page and its runtime. Defaults to true for compatibility. */
+  /** Emit the React page. Defaults to the config's `frontend.reactPage`, else true. */
   reactPage?: boolean;
   /**
+   * Emit the ResourcePage runtime (lib/udo-ui/resource-page.tsx). Defaults to
+   * the config's `frontend.resourcePageRuntime`, else the resolved `reactPage`.
+   */
+  resourcePageRuntime?: boolean;
+  /**
    * Root dir (relative to the project root) where frontend files are written.
-   * Defaults to 'resources/js'. Set this to match your stack's layout, e.g.
-   * 'frontend' or 'src'.
+   * Defaults to the config's `frontend.root`, else 'resources/js'. Set this to
+   * match your stack's layout, e.g. 'frontend' or 'src'.
    */
   frontendRoot?: string;
   /**
@@ -88,6 +95,7 @@ export interface GenOptions {
 export function createEmitHelpers(dryRun: boolean): EmitHelpers & { planned: ReadonlyMap<string, string> } {
   const planned = new Map<string, string>();
   const removed = new Set<string>();
+  const made = new Set<string>();
   const read = (path: string): string | null => {
     const mine = planned.get(path);
     if (mine !== undefined) return mine;
@@ -98,7 +106,9 @@ export function createEmitHelpers(dryRun: boolean): EmitHelpers & { planned: Rea
     planned,
     read,
     writeIfNeeded(path, contents) {
-      if (read(path) === contents) return false;
+      const before = read(path);
+      if (before === contents) return false;
+      if (before === null) made.add(path);
       planned.set(path, contents);
       removed.delete(path);
       if (dryRun) return true;
@@ -112,9 +122,16 @@ export function createEmitHelpers(dryRun: boolean): EmitHelpers & { planned: Rea
       for (const path of planned.keys()) if (dirname(path) === dir) names.add(basename(path));
       return [...names].sort();
     },
+    wrote(path) {
+      return planned.has(path);
+    },
+    created(path) {
+      return made.has(path);
+    },
     remove(path) {
       if (read(path) === null) return false;
       planned.delete(path);
+      made.delete(path);
       removed.add(path);
       if (!dryRun) rmSync(path, { force: true });
       return true;
@@ -146,11 +163,29 @@ export interface RunSetup {
   ctx: ArtifactContext;
 }
 
+/**
+ * A UDO that is valid on its own but cannot be generated in this project (it
+ * clashes with udo/config.json): reported against the UDO's file and a JSON
+ * pointer into it, like a schema error.
+ */
+export class UdoDocumentError extends Error {
+  constructor(
+    readonly resource: string,
+    readonly pointer: string,
+    message: string,
+    readonly hint: string,
+  ) {
+    super(message);
+    this.name = 'UdoDocumentError';
+  }
+}
+
 export function resolveRun(doc: UdoDocument, options: GenOptions): RunSetup {
   const root = resolve(options.out);
   const config = options.config ?? loadProjectConfig(root);
   const backend = requireBackend(resolveBackendName(options.backend, config));
-  const targetName = options.target ?? 'react';
+  const settings = resolveFrontendSettings(options, config);
+  const targetName = settings.target;
   const frontend = getFrontend(targetName);
   if (!frontend) {
     throw new Error(
@@ -159,21 +194,29 @@ export function resolveRun(doc: UdoDocument, options: GenOptions): RunSetup {
   }
   // The tenant key is the server's (WIRE 9.1), which only the config can say.
   const tenant = (doc.exclusive ?? []).length > 0 ? tenantColumn(doc, config) : null;
-  if (tenant !== null && (doc.exclusive ?? []).some((group) => group.columns.includes(tenant))) {
-    throw new Error(
-      `${doc.resource}: the tenant key '${tenant}' is set by the server, never by the client, so it cannot be in an exclusive group.`,
-    );
+  if (tenant !== null) {
+    (doc.exclusive ?? []).forEach((group, g) => {
+      const i = group.columns.indexOf(tenant);
+      if (i === -1) return;
+      throw new UdoDocumentError(
+        doc.resource,
+        `/exclusive/${g}/columns/${i}`,
+        `${doc.resource}: the tenant key '${tenant}' is set by the server, never by the client, so it cannot be in an exclusive group.`,
+        `Take '${tenant}' out of the group.`,
+      );
+    });
   }
   const ctx: ArtifactContext = {
     doc,
     config,
     root,
-    frontendDir: join(root, options.frontendRoot ?? 'resources/js'),
+    frontendDir: join(root, settings.frontendRoot),
     now: (options.now ?? (() => new Date()))(),
     force: options.force ?? false,
     forceScaffold: options.forceScaffold ?? false,
+    ...(options.reportOnly ? { reportOnly: true } : {}),
     dryRun: options.dryRun ?? false,
-    options: { reactPage: options.reactPage },
+    options: { reactPage: settings.reactPage, resourcePageRuntime: settings.resourcePageRuntime },
   };
   return { backend, frontend, ctx };
 }
@@ -210,10 +253,19 @@ export async function planStages(
   return out;
 }
 
+/**
+ * Plan (and, unless dry-run, write) every artifact of one document. All or
+ * nothing: a real run first plans dry, and writes only when that planned
+ * without an error.
+ */
 export async function planAndGenerate(
   doc: UdoDocument,
   options: GenOptions,
 ): Promise<PlannedAction[]> {
+  if (!(options.dryRun ?? false)) {
+    const dry = resolveRun(doc, { ...options, dryRun: true });
+    await planStages(dry, createEmitHelpers(true));
+  }
   const setup = resolveRun(doc, options);
   // Refused before anything is written: an owned related model whose generated code predates
   // the ownership marker would let another user's rows through (see staleOwnershipMarkers).
@@ -221,7 +273,7 @@ export async function planAndGenerate(
     doc.typeOnly === true
       ? []
       : staleOwnershipMarkers(doc, setup.ctx.root, setup.backend.name, undefined, { config: setup.ctx.config, source: options.source });
-  if (stale.length > 0) throw new Error(stale.join('\n'));
+  if (stale.length > 0) throw new StaleOwnershipError(stale);
   const planned = await planStages(setup, createEmitHelpers(setup.ctx.dryRun));
   return planned.flatMap((p) => p.actions);
 }
@@ -236,6 +288,12 @@ export interface MigrateOptions {
   backend?: string;
   /** Defaults to reading `<out>/udo/config.json`. */
   config?: ProjectConfig;
+  /**
+   * The helpers to plan through. Share one set across the resources of a
+   * batch so each sees the migrations the ones before it planned (under
+   * --dry-run above all, when none reaches the disk).
+   */
+  helpers?: EmitHelpers;
 }
 
 /**
@@ -267,7 +325,7 @@ export async function planMigration(
     dryRun,
     options: {},
   };
-  return backend.migrate(ctx, snapshot, diff, createEmitHelpers(dryRun));
+  return backend.migrate(ctx, snapshot, diff, options.helpers ?? createEmitHelpers(dryRun));
 }
 
 /**
@@ -308,7 +366,7 @@ async function emitArtifact(
         artifact: artifact.name,
         kind: 'SKIP-EXISTS',
         path,
-        reason: 'Scaffold-once file already exists. Pass --force to overwrite.',
+        reason: 'Scaffold-once file already exists. Pass --force-scaffold to overwrite.',
         ...warning,
       },
     ];

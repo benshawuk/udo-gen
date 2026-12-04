@@ -39,7 +39,8 @@ go mod edit \
 ```
 
 The runtime has no dependencies, so this adds nothing else to `go.mod` or
-`go.sum`. `udo gen --backend laravel-go` prints a one-line hint with these
+`go.sum`. `udo init` writes both lines (and leaves a `go.mod` that already has
+the `replace` or `ignore ./udo` alone). `udo gen --backend laravel-go` prints a one-line hint with these
 lines when the app holds `.gudo.go` files and `go.mod` has neither the
 `replace` nor `ignore ./udo` (the alternative below).
 

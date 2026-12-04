@@ -87,28 +87,114 @@ pnpm link /path/to/udo-gen
 
 ## Quick start
 
-From the Laravel project root, with the UDO files in `udo/`:
+From the project root (Laravel, Laravel Go or Laravel Rust), with the UDO files in `udo/`:
 
 ```bash
-udo validate udo/Product.udo.json     # parse + validate against the v1 schema
-udo gen      udo/Product.udo.json     # write every artifact into the project
-php artisan migrate                   # run the generated create migration
+udo init                              # once: udo/config.json, backend setup, agent skill
+udo validate udo/                     # parse + validate every UDO against the v1 schema
+udo gen      udo/                     # write every artifact, parents first
+php artisan migrate                   # run the generated create migrations
 
-# later, after editing the UDO:
-udo gen      udo/Product.udo.json     # refresh the regenerated files
-udo migrate  udo/Product.udo.json     # diff vs snapshot, emit an ALTER migration (add, drop, renamedFrom)
+# later, after editing a UDO:
+udo gen      udo/                     # refresh the regenerated files
+udo migrate  udo/                     # diff vs snapshot, emit ALTER migrations (add, drop, renamedFrom)
 
 # in CI:
 udo check    udo/                     # exit 1 if any regenerated file is stale; writes nothing
 ```
 
-`udo gen --dry-run` prints the plan without writing, and
-`udo gen-preview udo/Product.udo.json -a <artifact>` renders a single artifact to
-stdout when you want to inspect one template's output.
+Every command takes a single file, a directory (its top level: `.snapshots`,
+`config.json` and files no reader claims, such as a `README.md`, are skipped), a
+glob (`'udo/*.pudo.php'`) or several paths. `udo gen --dry-run` prints the plan
+without writing, `--json` prints one machine-readable report (below), and
+`udo gen-preview udo/Product.udo.json -a <artifact>` renders a single artifact
+to stdout when you want to inspect one template's output.
 
-Generate resources in foreign-key order (parents first): each create migration
-is timestamped when it is generated, and that is the order `php artisan migrate`
-runs them in.
+### Batches run in foreign-key order
+
+`udo gen udo/` parses every file first (one invalid file stops the run with
+every problem listed and nothing written), then orders the resources so each
+comes after the ones its `foreignId ... references` point at (ties by name;
+references to tables outside the batch, like `users`, to the resource's own
+table, from or to a type-only description, and from or to a table whose create
+migration already exists are ignored: none of them constrains the order of new
+create migrations). Each new migration is dated a second past the newest
+migration already there, or now when that is later, so the create migrations
+come out a second apart in that order and a run straight after another never
+dates a migration among the last run's (every backend, `udo migrate` too); a
+resource whose create migration already exists keeps it and takes no second.
+Stamps are UTC on every machine, as `php artisan make:migration` writes them
+in an app on Laravel's default `app.timezone`, so teammates in different time
+zones (and udo-gen beside artisan) date the same moment alike.
+
+Every new create migration keeps one order rule: it runs after the create
+migrations of the tables it references, and before every migration already
+waiting for its table (a child generated before its parent). It takes the
+second just before the earliest of those; when no second is free there (the
+child sorts before a table the new one needs), the waiting migrations cannot
+have run, since no migration creates the table they need, so they are re-dated
+after it (`WRITE` and `DELETE` in the plan, the Go `migrations.All` entries
+renamed with them). Every new name sorts after every name already in the
+folder, so a re-dated file never lands on another's name. udo gen re-dates
+only its own migrations, and refuses (writing nothing) when a migration it
+did not write needs one of them, or when one it cannot read (a table named by
+a variable or constant, SQL built at run time) could create the table or
+would be moved past. Each re-dated file says what to do if a migrate already
+stopped on it: on MySQL and MariaDB, which commit each DDL statement at once,
+a child-first create can have left its table behind half made (drop that
+empty table), and a re-dated alter what it added (drop those columns, never
+the table it changes). SQLite accepts a foreign key to a table that does not
+exist yet, so there a child-first migration may well have run: when the app's
+database is SQLite (`DB_CONNECTION=sqlite`, Laravel's default for a new app,
+or a `sqlite:` `DATABASE_URL`), udo gen does not re-date, and says which
+migrations to give a stamp after their parents by hand.
+
+udo gen writes a create migration only for a table no migration creates, and
+takes a `_create_{table}_table` file as the resource's own only when its
+header says udo-gen wrote it for that UDO and it creates only that table.
+Anything else is refused, naming the file, and `--force` never rewrites it:
+a migration under another name that creates the table (a hand-written
+`make_crm_tables`, raw `CREATE TABLE` SQL), and the framework's own migrations
+of a new app. Laravel's `create_users_table` also makes `sessions` and
+`password_reset_tokens`, its `create_jobs_table` makes `job_batches` and
+`failed_jobs`; Laravel Go makes them with `session.CreateTable`,
+`queue.CreateTables` and `cache.CreateTables`, Laravel Rust with
+`laravel::queue::tables!()` and friends, and udo-gen reads those as creating
+their tables. So describe the auth `User` `"typeOnly": true` (and add a column
+it lacks with a migration of your own that alters `users`), and give a
+resource of your own named like a framework table another `"table"` (a job
+board's `Job`: `"table": "job_posts"`).
+
+`udo check` verifies the same rule over every migration it can read, on every
+backend, in the order the framework runs them: every directory Laravel loads
+with `loadMigrationsFrom` (a path it cannot read is a warning), and on Go the
+Names in `migrations.All`, which must match the files one to one. A migration
+dated before a table it references or changes, a table created twice with no
+drop between, and a resource whose table no migration creates are errors; a
+migration it cannot read is a warning that says it could not verify it. A
+`belongsToMany` pivot migration is dated after both of its tables (after every
+migration, when one of them is new in the run). The frontend manifests are
+written once, after the last resource.
+
+A foreign-key cycle among new tables (`teams.owner_id -> users`,
+`users.current_team_id -> teams`) is broken at a nullable key: that key is
+left out of its table's create migration and added, after every create
+migration of the batch, by a migration of its own (what `udo migrate` writes
+for an added column), and the snapshot then holds the whole UDO. Only a cycle
+whose keys are all required (or in a composite index) is an error, since no
+row of it could ever be inserted first: make one key nullable. Generate a
+cycle's members together: `udo gen udo/Team.udo.json` on its own refuses while
+a UDO beside it closes a cycle with tables not created yet. A batch is all
+or nothing: it is planned in full, writing nothing, before any file is
+written, so a resource that cannot be generated stops the run with nothing
+written.
+
+`udo migrate udo/` diffs every resource in the same order and skips (with a
+warning) one that has no snapshot yet.
+
+When a UDO's columns differ from its snapshot, `udo gen` and `udo check` warn
+that the table will not match until `udo migrate` writes the change: `udo gen`
+never alters a table that already has a create migration.
 
 `udo gen` is idempotent: scaffold-once files are preserved and migrations are never
 duplicated.
@@ -117,27 +203,39 @@ Two flags control that idempotence, and they are deliberately different things:
 
 | Flag | Re-emits | Touches your code |
 | --- | --- | --- |
-| `--force` | every generated-tier file, **including** the create migration and the snapshot | never |
+| `--force` | every generated-tier file, **including** udo-gen's own create migration and the snapshot | never |
 | `--force-scaffold` | the scaffold-once files too (`Model.php`, `Controller.php`, the page, the lang file) | **yes - overwrites hand-written code** |
 
-Use `--no-react-page` when a React app already has its own page architecture.
-The default still emits the page and its ResourcePage runtime. Files whose
-generated contents are identical are reported as `UNCHANGED` and keep their
-modification time.
+Use `--no-react-page` when a React app already has its own page architecture,
+or say it once with `"frontend": { "reactPage": false }` in `udo/config.json`
+(see "Frontend defaults" below). Without either, the page and its ResourcePage
+runtime are emitted. Note the two defaults are opposite: a project `udo init`
+set up has `reactPage: false` in its config (pages off; `udo init --react-page`
+turns them on), while a project with no config, or no `frontend.reactPage`,
+gets the pages. Files whose generated contents are identical are reported
+as `UNCHANGED` and keep their modification time.
 
 Use `--force` after changing a template or upgrading udo-gen: it re-emits the
 create migration over the same filename, so the migration keeps its place in the
-run order (re-run it only if it has not been applied yet). Reach for
+run order (re-run it only if it has not been applied yet). Only udo-gen's own
+create migration of the resource is re-emitted; a framework or hand-written one
+of the same name is left byte for byte. A column a later
+migration of the table adds (a cycle's deferred key, a `udo migrate` change) is
+left out of it, so nothing is added twice: udo gen reads each later
+migration's column calls (`$table->string('status')`), never any quoted word,
+so a default that happens to equal a column's name leaves that column alone. A
+create migration whose table a later migration drops, renames or changes
+columns of, or changes in a way udo gen cannot read, is left as it is. Reach for
 `--force-scaffold` only when you genuinely want a fresh scaffold.
 
-#### Upgrading: what regeneration now changes
+### Upgrading: what regeneration now changes
 
 - `search` is live and validated. It was accepted and ignored; now the index
   filters on `?q=`, and validation refuses an empty list, a non-text, unknown,
   dotted or repeated column, and one the API never sends (`hidden`,
   `inResource: false`, `hashed`, encrypted).
 - `scopes` is live: each named scope narrows the index once you write it
-  (above). An existing model extension has no stub, so the index keeps every
+  ("Index reads" below). An existing model extension has no stub, so the index keeps every
   row until you add the method, logging a warning once, and `udo check` lists
   it; names must be camelCase and listed once. An existing PHP scope of that name that
   takes arguments (`scopePublished(Builder $query, string $since)`) is not
@@ -156,6 +254,185 @@ run order (re-run it only if it has not been applied yet). Reach for
 - PUDO's `$controller` is a typed property (`protected string $controller`):
   a PUDO class that declares it untyped or with another type is now a PHP
   fatal error, so declare it `protected string $controller = 'custom';`.
+
+## New project in five minutes
+
+`udo init` does the setup each backend's docs ask for, writes `udo/config.json`,
+adds a "Data models (udo-gen)" section to `AGENTS.md` (and a pointer in an
+existing `CLAUDE.md` that does not already import it), and installs the
+[udo-author skill](skills/udo-author/SKILL.md) at
+`.claude/skills/udo-author/SKILL.md` and `.agents/skills/udo-author/SKILL.md`,
+so a coding agent knows the loop without reading udo-gen's source. The same
+three-model set (`Customer`, an `Order` that belongs to it, and a `Tag` with a
+`belongsToMany` to `Order`) is used below; each sequence was run end to end on
+PostgreSQL and MariaDB.
+
+The generated API has no auth until `routes.middleware` in `udo/config.json`
+names some; `udo gen` and `udo check` warn on every run while it is open, and
+the udo-author skill's "Auth" section has the recipe for each backend. A
+`resourceFields` hook is scaffolded as a stub that fails the request (500)
+until you write it; gen and check say so while one is left. A named index
+scope (`"scopes"`) the model does not implement yet keeps every row, and
+`udo check` lists it as a warning (it still exits 0).
+
+### Laravel (PHP)
+
+```bash
+composer create-project laravel/laravel shop && cd shop
+pnpm link /path/to/udo-gen            # or npm link; puts `udo` in node_modules/.bin
+npx udo init                          # detects laravel; creates routes/api.php and registers it
+pnpm install                          # zod, which init added to package.json
+# point .env at your database (DB_CONNECTION, DB_DATABASE, ...), then write
+# udo/Customer.pudo.php, udo/Order.pudo.php, udo/Tag.pudo.php
+npx udo gen udo/
+php artisan migrate
+npx udo check udo/                    # exits 0
+php artisan serve                     # GET /api/orders/ord-2026-0001
+```
+
+### Laravel Go
+
+```bash
+cd my-go-app                          # a Laravel Go skeleton
+cp .env.example .env                  # APP_ENV=local; without .env the app runs as production
+# set DATABASE_URL in .env (postgres://... or, for MariaDB, mariadb://...)
+pnpm link /path/to/udo-gen
+npx udo init                          # adds the GUDO require and replace to go.mod
+pnpm install                          # zod, which init added to package.json
+# write udo/Customer.gudo.go, udo/Order.gudo.go, udo/Tag.gudo.go
+npx udo gen udo/
+go build ./...
+go run . migrate
+npx udo check udo/                    # exits 0
+go run . serve                        # blocks: run it last, or in another terminal
+```
+
+### Laravel Rust
+
+```bash
+cd my-rust-app                        # a Laravel Rust skeleton
+cp .env.example .env                  # APP_ENV=local; without .env the app runs as production
+# set DATABASE_URL in .env (postgres://... or, for MariaDB, mariadb://...)
+pnpm link /path/to/udo-gen
+npx udo init                          # with --database mariadb (or a mysql .env) adds the database-mysql feature
+pnpm install                          # zod, which init added to package.json
+# write udo/Customer.rudo.rs, udo/Order.rudo.rs, udo/Tag.rudo.rs
+npx udo gen udo/
+cargo build
+cargo run -- migrate
+npx udo check udo/                    # exits 0
+cargo run -- serve                    # blocks: run it last, or in another terminal
+```
+
+The `Order` of that set, in PUDO (the skill has it in all four formats):
+
+```php
+<?php
+
+use Pudo\Blueprint;
+use Pudo\Controller;
+use Pudo\Relations;
+use Pudo\Resource;
+
+class Order extends Resource
+{
+    protected ?string $routeKey = 'number';
+    protected ?array $reference = ['prefix' => 'ord'];
+
+    public function fields(Blueprint $table): void
+    {
+        $table->string('number')->format('reference')->unique();
+        $table->foreignId('customer_id')->required()->references('customers.id')->cascadeOnDelete();
+        $table->enum('status', ['draft', 'placed', 'shipped'])->required()->default('draft');
+        $table->date('placed_on')->nullable();
+    }
+
+    public function relationships(Relations $relations): void
+    {
+        $relations->belongsToMany('tags', 'Tag')->pivot('order_tag');
+    }
+
+    public function controller(): string|Controller
+    {
+        return Controller::auto()->eagerLoad('customer', 'tags');
+    }
+}
+```
+
+### `udo init`
+
+```bash
+udo init [--backend laravel|laravel-go|laravel-rust] [--frontend-root <dir>]
+         [--database postgres|mysql|mariadb] [--react-page] [--dry-run] [--json] [-o <root>]
+```
+
+Run from the project root. An existing `udo/config.json` that names a
+`backend` decides it (a `--backend` that disagrees is refused, since `udo gen`
+follows the config). Otherwise `--backend`, else detection:
+`composer.json` and `artisan` mean `laravel`, a `go.mod` requiring
+`go.laravel.com` means `laravel-go`, a `Cargo.toml` depending on
+`laravel-rust` means `laravel-rust`. Running it twice changes nothing; every
+file it would leave as it is is reported `UNCHANGED`. It:
+
+| Step | Backends |
+| --- | --- |
+| creates `udo/config.json` (`$schema`, `backend`, an empty `routes.middleware` block, `frontend` with `reactPage: false`, or `true` with `--react-page`); an existing config is kept, and only gains a missing `backend` (and, with `--react-page`, `reactPage` and `resourcePageRuntime` set to true), edited in place | all |
+| creates `routes/api.php` and registers it in `bootstrap/app.php`'s `withRouting(...)`, as `php artisan install:api` does | laravel |
+| adds `require` and `replace` for the GUDO runtime to `go.mod` ([gudo.md](docs/authoring/gudo.md)), unless it already has the `replace` or `ignore ./udo` | laravel-go |
+| for MySQL or MariaDB (`--database`, else the scheme in `.env`, else `.env.example`): adds `mysql.Driver` to `bootstrap/app.go`, or laravel-rust's `database-mysql` feature to `Cargo.toml` | laravel-go, laravel-rust |
+| adds `zod` (`^4.0.0`; the generated TS also compiles under 3.23 or later, so a project that has zod keeps its own) to `package.json`, one key edited in place, in `devDependencies` when the project keeps everything there | all |
+| refreshes the sentinel-delimited "Data models (udo-gen)" section of `AGENTS.md` (creating the file if needed), and points an existing `CLAUDE.md` at it unless it already imports `@AGENTS.md`; a file whose markers are not exactly one BEGIN followed by one END is left alone, with a warning | all |
+| installs the udo-author skill at `.claude/skills/udo-author/SKILL.md` and `.agents/skills/udo-author/SKILL.md`, marked as udo-gen's and refreshed on every run; a `SKILL.md` it did not write is left alone | all |
+
+Then it prints the next steps. `--dry-run` prints the same plan and writes
+nothing.
+
+### Machine-readable output (`--json`)
+
+`udo gen`, `check`, `validate`, `migrate` and `init` take `--json`: nothing
+but one JSON object is printed, on stdout, whatever happens (an error included,
+a usage error such as a missing argument or an unknown option too, with stage
+`usage` and exit 2), and the process exits with the code the object carries. The shape is stable
+(`udo` is its version):
+
+```jsonc
+{
+  "udo": 1,                    // version of this report shape
+  "command": "gen",            // gen | check | validate | migrate | init
+  "ok": true,                  // exitCode === 0
+  "exitCode": 0,               // 0 ok; 1 invalid UDO, cycle or stale files; 2 bad usage or config
+  "dryRun": false,             // gen, migrate, init
+  "backend": "laravel",
+  "root": "/abs/project",
+  "resources": [               // in the order handled (foreign-key order for gen and migrate)
+    { "resource": "Customer", "file": "udo/Customer.udo.json" }
+  ],
+  "summary": { "resources": 1, "written": 19, "unchanged": 0, "skipped": 2 },
+  "files": [
+    // gen and migrate: WRITE, PATCH, DELETE, SKIP-EXISTS, SKIP-UNCHANGED, SKIP-OPTED-OUT,
+    //   SKIP-MIGRATION-PRESENT, SKIP-PATCH-PRESENT, SKIP-PIVOT-PENDING, SKIP-PIVOT-UNCONFIRMED
+    // check: STALE, MISSING, ORPHAN, DELETE (with "diff")
+    // init: CREATE, UPDATE, UNCHANGED, SKIP (with "what" saying what the file is for)
+    { "path": "app/Models/Generated/CustomerBase.php", "action": "WRITE",
+      "artifact": "model-base", "resource": "Customer" }
+  ],
+  "warnings": [{ "message": "...", "resource": "Customer" }],
+  "errors": [
+    { "file": "udo/Order.udo.json",   // relative to the working directory; null when no file is at fault
+      "path": "/fields/status/type",  // JSON pointer into the UDO; "" is the root; null when unknown
+      "line": 3, "column": 7,         // only for JSONC syntax and code-format compile errors
+      "stage": "schema",              // read, jsonc, php, go, rust, schema, order, config, check, migrate, generate, init
+      "message": "must be equal to one of the allowed values (...), not \"strng\"",
+      "hint": "Use \"string\"." }   // the fix where it is obvious, else null
+  ]
+}
+```
+
+`migrate` adds `changes` (per resource: `added`, `renamed`, `removed`,
+`changed`), `init` adds `detected` and `nextSteps`, and a `validate` resource
+carries `notes` when the `controller` and `writes` pair does something the UDO
+does not show (never an error). The plain-text output
+names the same file and path, and prints each hint as a `fix:` line.
 
 ---
 
@@ -184,6 +461,31 @@ udo-gen always has.
   }
 }
 ```
+
+### Frontend defaults
+
+Settings a project would otherwise repeat as flags on every `udo gen` and
+`udo check` (spec 09):
+
+```jsonc
+{
+  "frontend": {
+    "target": "react",            // default for --target ('react' or 'autoform')
+    "root": "frontend",           // default for --frontend-root ('resources/js')
+    "reactPage": false,           // default for --react-page / --no-react-page (true)
+    "resourcePageRuntime": true   // lib/udo-ui/resource-page.tsx; defaults to reactPage
+  }
+}
+```
+
+An explicit flag wins over the config, which wins over the built-in default,
+for each setting (`--react-page` overrides `"reactPage": false`, and
+`--[no-]resource-page-runtime` overrides `resourcePageRuntime`). Keeping the
+runtime with the pages off (`reactPage: false, resourcePageRuntime: true`)
+leaves `lib/udo-ui` for an admin table. An unknown `target` stops the run with
+the list of known targets. `udo init` writes `reactPage: false` and
+`resourcePageRuntime: false` for a new project, whose own pages use the
+generated modules and URPC clients directly.
 
 ### Routes: one guarded block
 
@@ -511,7 +813,11 @@ writes its types-only module and nothing else, on any backend, and
 ```
 
 Fields describe what the app's own resource sends. Drop `typeOnly` later to
-generate the model in full; the module path stays the same.
+generate the model in full; the module path stays the same. Its table's
+create migration stays the one that made it: udo gen refuses to take over a
+migration it did not write (Laravel's `create_users_table` among them), and
+`udo gen --force` generates the rest and leaves that migration as it is, which
+suits only a table that already has every column the UDO lists.
 
 ---
 
@@ -898,8 +1204,8 @@ fields; Laravel reads `{morphName}_type` and `{morphName}_id`:
 "indexes": [{ "columns": ["commentable_type", "commentable_id"] }]
 ```
 
-For the full authoring guide (conventions, validation escape hatches, anti-patterns),
-see [`skills/udo-author/SKILL.md`](skills/udo-author/SKILL.md). The locked v1 design
+For the agent playbook (the loop, every UDO concept, one model in all four formats,
+where custom code goes on each backend, common errors), see [`skills/udo-author/SKILL.md`](skills/udo-author/SKILL.md). The locked v1 design
 (every construct, every generator, the write modes and URPC) is in
 [`docs/SPEC.md`](docs/SPEC.md).
 

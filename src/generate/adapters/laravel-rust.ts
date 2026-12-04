@@ -1,12 +1,14 @@
 import { existsSync, readFileSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ProjectConfig } from '../../config.js';
-import type { Adapter, ArtifactContext, EmitHelpers, PlannedAction } from '../adapter.js';
+import { unwrittenHooksWarning, type Adapter, type ArtifactContext, type EmitHelpers, type PlannedAction } from '../adapter.js';
 import { snapshotPath } from '../snapshot.js';
+import { formatStamp, nextStampTime } from '../migration-stamp.js';
+import { emitCreateMigration } from '../create-migration.js';
 import { planPivotMigrations } from '../pivot-migration.js';
 import { pivotDocument } from '../../utils/pivot.js';
 import { describe } from '../rust/describe.js';
-import { alterSteps, existingCreateMigration, nextStamp, renderCreateMigration } from '../rust/migrations.js';
+import { alterSteps, renderCreateMigration } from '../rust/migrations.js';
 import {
   checkModuleBlock,
   ensureModDeclaration,
@@ -121,10 +123,10 @@ function preflight(ctx: ArtifactContext): void {
         `(it does not re-export super::generated::${generated}), so generating it would declare a second ` +
         `${what === 'model' ? `\`${res.resource}\` type` : 'module'}. ` +
         (res.snake === 'user' && what === 'model'
-          ? 'The skeleton\'s auth User stays hand-written: give the UDO another resource name with "table": "users" ' +
-            '(e.g. "Member"), or replace src/models/user.rs with `pub use super::generated::user::*;` once the UDO carries every column the auth model needs. '
+          ? 'The skeleton\'s auth User stays hand-written: describe the UDO "typeOnly": true (frontend types only); or give it another resource name with "table": "users" ' +
+            '(e.g. "Member") and run udo gen with --force, which leaves the skeleton\'s users migration as it is; or replace src/models/user.rs with `pub use super::generated::user::*;` once the UDO carries every column the auth model needs. '
           : `Rename the resource, or make ${ownFile} re-export super::generated::${generated}. `) +
-        'See docs/backends/laravel-rust.md.',
+        'See node_modules/udo-gen/docs/backends/laravel-rust.md.',
     );
   };
   adopt('src/models/mod.rs', res.snake, `src/models/${res.snake}.rs`, res.snake, 'model');
@@ -197,32 +199,25 @@ export const laravelRustAdapter: Adapter = {
       optOut: (ctx) => ((ctx.doc.factory ?? 'auto') === false ? 'factory: false in UDO' : null),
     },
     {
-      // Create-once, like the PHP migration: skipped when a create migration for the table
-      // exists, re-emitted in place with --force. The UDO snapshot for `udo migrate` rides along.
+      // Create-once, placed by the order rule, with the UDO snapshot for `udo migrate` riding
+      // along (create-migration.ts).
       name: 'rust-migration',
       mode: 'custom',
       render: (ctx) => renderCreateMigration(ctx.doc).contents,
-      emit(ctx, helpers): PlannedAction[] {
-        const dir = join(ctx.root, 'database/migrations');
-        const table = r(ctx).table;
-        const existing = existingCreateMigration(dir, table);
-        if (existing && !ctx.force) {
-          return [
-            {
-              artifact: 'rust-migration',
-              kind: 'SKIP-MIGRATION-PRESENT',
-              path: join(dir, existing),
-              reason: 'Existing create migration found; use `udo migrate` for changes.',
+      emit: (ctx, helpers) =>
+        emitCreateMigration(
+          ctx,
+          helpers,
+          {
+            artifact: 'rust-migration',
+            ext: '.rs',
+            render: (doc) => {
+              const { contents, warnings } = renderCreateMigration(doc);
+              return { contents, warning: warnings.join(' ') || undefined };
             },
-          ];
-        }
-        const path = existing ? join(dir, existing) : join(dir, `${nextStamp(dir, ctx.now)}_create_${table}_table.rs`);
-        const { contents, warnings } = renderCreateMigration(ctx.doc);
-        const action = write(helpers, 'rust-migration', path, contents, 'WRITE', warnings.join(' ') || undefined);
-        if (existing) action.reason = 'Re-emitted in place (--force). Re-run it only if it has not been applied yet.';
-        const snap = snapshotPath(ctx.root, ctx.doc.resource);
-        return [action, write(helpers, 'snapshot', snap, JSON.stringify(ctx.doc, null, 2) + '\n')];
-      },
+          },
+          'laravel-rust',
+        ),
     },
     {
       // Create-once, after the create migration: the pivot table of each belongsToMany, once both
@@ -279,14 +274,24 @@ export const laravelRustAdapter: Adapter = {
             ? 'no resourceFields in UDO'
             : null,
       warning(ctx) {
-        const path = join(ctx.root, 'src/http/handlers', `${r(ctx).module}_fields.rs`);
-        if (r(ctx).resourceFields.length === 0 || !existsSync(path)) return undefined;
-        const missing = missingFieldHooks(ctx.doc, readFileSync(path, 'utf8'), ctx.config);
-        if (missing.length === 0) return undefined;
-        return (
-          `src/http/handlers/${r(ctx).module}_fields.rs lacks ${missing.length === 1 ? 'a hook' : 'hooks'} the resource calls, ` +
-          `so the build fails until you add ${missing.length === 1 ? 'it' : 'them'}: ${missing.join('; ')}`
+        const file = `src/http/handlers/${r(ctx).module}_fields.rs`;
+        const path = join(ctx.root, file);
+        const fields = r(ctx).resourceFields;
+        if (fields.length === 0) return undefined;
+        const text = existsSync(path) ? readFileSync(path, 'utf8') : null;
+        // Hooks still as scaffolded answer wire::not_written (a 500) until written.
+        const stubs = fields.filter(
+          (f) => text === null || new RegExp(`not_written\\(\\s*"${ctx.doc.resource}"\\s*,\\s*"${f.name}"\\s*\\)`).test(text),
         );
+        const unwritten = unwrittenHooksWarning(ctx.doc.resource, file, stubs.map((f) => `${f.hook}()`));
+        if (text === null) return unwritten;
+        const missing = missingFieldHooks(ctx.doc, text, ctx.config);
+        const lacking =
+          missing.length === 0
+            ? undefined
+            : `${file} lacks ${missing.length === 1 ? 'a hook' : 'hooks'} the resource calls, ` +
+              `so the build fails until you add ${missing.length === 1 ? 'it' : 'them'}: ${missing.join('; ')}`;
+        return [lacking, unwritten].filter(Boolean).join('\n') || undefined;
       },
     },
     {
@@ -430,8 +435,9 @@ export const laravelRustAdapter: Adapter = {
   // `udo migrate`: forward-only migrations, one table change per file, no registry to patch.
   migrate(ctx, snapshot, diff, helpers): PlannedAction[] {
     const dir = join(ctx.root, 'database/migrations');
+    const base = nextStampTime(helpers.list(dir), ctx.now);
     return alterSteps(ctx.doc, diff, snapshot).map((step, index) => {
-      const path = join(dir, `${nextStamp(dir, ctx.now, index)}_${step.slug}.rs`);
+      const path = join(dir, `${formatStamp(base + index * 1000)}_${step.slug}.rs`);
       return write(helpers, 'rust-migration-alter', path, step.contents, 'WRITE', step.warning);
     });
   },

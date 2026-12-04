@@ -148,13 +148,13 @@ describe('udo check', () => {
     expect(collided.stdout).toContain("TagRelated: its name collides with Tag's `TagRelated` in the combined model-types file");
   }, 60_000);
 
-  it('exits 2 on bad input, listing every unparsable file before comparing anything', () => {
+  it('exits 1 on an invalid UDO (as gen and validate do) and 2 on bad usage or config, listing every unparsable file first', () => {
     const out = freshProject();
     writeFileSync(join(out, 'udo', 'Broken.udo.json'), '{ "udoVersion": 1, "resource": "Broken" }');
     writeFileSync(join(out, 'udo', 'Bad.udo.json'), '{ not json');
     writeFileSync(join(out, 'udo', 'README.md'), '# not a UDO, so not read\n');
     const result = run(['check', 'udo', '--out', out], out);
-    expect(result.status).toBe(2);
+    expect(result.status).toBe(1);
     expect(result.stderr).toContain('Broken.udo.json (schema)');
     expect(result.stderr).toContain('Bad.udo.json');
     expect(result.stderr).not.toContain('README.md');

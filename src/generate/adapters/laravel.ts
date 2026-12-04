@@ -1,6 +1,6 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Adapter, ArtifactContext, PlannedAction } from '../adapter.js';
+import { unwrittenHooksWarning, type Adapter, type ArtifactContext, type PlannedAction } from '../adapter.js';
 import { pivotClasses, renderDayCast, renderModelBase, renderPivotClass } from '../model-base.js';
 import { renderModelExtension } from '../model-extension.js';
 import { renderMigration } from '../migration.js';
@@ -13,16 +13,18 @@ import {
   renderResourceBase,
   renderResourceExtension,
   renderTransformer,
+  resourceFieldMethod,
 } from '../resource-transformer.js';
 import { renderFactory } from '../factory.js';
 import { renderControllerBase, renderControllerExtension } from '../controller-base.js';
 import { renderLangStarter } from '../lang-starter.js';
 import { injectRoutes, loadRoutesFile } from '../routes.js';
-import { snapshotPath } from '../snapshot.js';
-import { defaultTable } from '../../utils/naming.js';
+import { defaultTable, snakeToPascal } from '../../utils/naming.js';
 import { usesDayCast } from '../../utils/doc.js';
 import { pivotDocument, pivotTypeName } from '../../utils/pivot.js';
 import { laravelMigrationDirs, planPivotMigrations } from '../pivot-migration.js';
+import { formatStamp, nextStampTime } from '../migration-stamp.js';
+import { emitCreateMigration } from '../create-migration.js';
 
 /**
  * The Laravel backend adapter: model, migration, FormRequest, API Resource,
@@ -31,23 +33,6 @@ import { laravelMigrationDirs, planPivotMigrations } from '../pivot-migration.js
 
 const table = (ctx: ArtifactContext) => ctx.doc.table ?? defaultTable(ctx.doc.resource);
 const r = (ctx: ArtifactContext) => ctx.doc.resource;
-
-function migrationTimestamp(now: Date): string {
-  const yyyy = now.getFullYear();
-  const mm = String(now.getMonth() + 1).padStart(2, '0');
-  const dd = String(now.getDate()).padStart(2, '0');
-  const hh = String(now.getHours()).padStart(2, '0');
-  const mi = String(now.getMinutes()).padStart(2, '0');
-  const ss = String(now.getSeconds()).padStart(2, '0');
-  return `${yyyy}_${mm}_${dd}_${hh}${mi}${ss}`;
-}
-
-function existingMigrationForTable(migrationsDir: string, tableName: string): string | null {
-  if (!existsSync(migrationsDir)) return null;
-  const suffix = `_create_${tableName}_table.php`;
-  const match = readdirSync(migrationsDir).find((f) => f.endsWith(suffix));
-  return match ? join(migrationsDir, match) : null;
-}
 
 /**
  * Whether the developer's `{R}Resource.php` is the extension of the
@@ -66,6 +51,74 @@ const resourcePath = (ctx: ArtifactContext) => join(ctx.root, 'app/Http/Resource
 
 const controllerCustom = (ctx: ArtifactContext) =>
   (ctx.doc.controller ?? 'auto') === 'custom' ? 'controller: "custom" in UDO' : null;
+
+/**
+ * The source of a PHP class under app/ (App\ is app/, as Composer maps it),
+ * with every trait it uses and every class it extends that is also under
+ * app/, a few levels deep: where an accessor may be declared.
+ */
+function classSources(root: string, path: string, depth = 0, seen = new Set<string>()): string[] {
+  if (seen.has(path) || !existsSync(path)) return [];
+  seen.add(path);
+  const source = readFileSync(path, 'utf8');
+  if (depth >= 4) return [source];
+  const classAt = source.search(/\b(?:class|trait)\s+\w+/);
+  if (classAt === -1) return [source];
+  const head = source.slice(0, classAt);
+  const body = source.slice(classAt);
+  const namespace = /\bnamespace\s+([\w\\]+)\s*;/.exec(head)?.[1] ?? '';
+  const imports = new Map<string, string>();
+  for (const m of head.matchAll(/^\s*use\s+([\w\\]+)(?:\s+as\s+(\w+))?\s*;/gm)) {
+    imports.set(m[2] ?? m[1]!.split('\\').pop()!, m[1]!);
+  }
+  const resolveName = (name: string): string => {
+    if (name.startsWith('\\')) return name.slice(1);
+    const [first, ...rest] = name.split('\\');
+    const imported = imports.get(first!);
+    if (imported) return [imported, ...rest].join('\\');
+    return namespace ? `${namespace}\\${name}` : name;
+  };
+  const names = [
+    ...[/^\s*(?:abstract\s+|final\s+)?(?:class|trait)\s+\w+\s+extends\s+([\w\\]+)/m.exec(body)?.[1]].filter((n): n is string => !!n),
+    ...[...body.matchAll(/^\s*use\s+([\w\\\s,]+?)\s*[;{]/gm)].flatMap((m) => m[1]!.split(',').map((n) => n.trim())),
+  ];
+  const out = [source];
+  for (const name of names) {
+    const full = resolveName(name);
+    if (!full.startsWith('App\\')) continue;
+    out.push(...classSources(root, join(root, 'app', ...full.slice(4).split('\\')) + '.php', depth + 1, seen));
+  }
+  return out;
+}
+
+/**
+ * Appended values the developer's model has no accessor for (in the model,
+ * a trait it uses or a class it extends, under app/): Eloquent then sends
+ * null for each, whatever type the UDO gives it, or answers 500 under strict
+ * mode. All of them when the model is about to be scaffolded.
+ */
+function missingAccessors(ctx: ArtifactContext): string | undefined {
+  const names = Object.keys(ctx.doc.appends ?? {});
+  if (names.length === 0) return undefined;
+  const sources = classSources(ctx.root, join(ctx.root, 'app/Models', `${r(ctx)}.php`));
+  const missing = names.filter((name) => {
+    const studly = snakeToPascal(name);
+    const camel = studly.charAt(0).toLowerCase() + studly.slice(1);
+    const re = new RegExp(`function\\s+(?:get${studly}Attribute|${camel})\\s*\\(`);
+    return !sources.some((source) => re.test(source));
+  });
+  if (missing.length === 0) return undefined;
+  const stub = (name: string) => {
+    const studly = snakeToPascal(name);
+    return `    protected function ${studly.charAt(0).toLowerCase() + studly.slice(1)}(): \\Illuminate\\Database\\Eloquent\\Casts\\Attribute\n    {\n        return \\Illuminate\\Database\\Eloquent\\Casts\\Attribute::get(fn () => ...);\n    }`;
+  };
+  const one = missing.length === 1;
+  return (
+    `${r(ctx)}: app/Models/${r(ctx)}.php (with its traits and parent classes) has no accessor for the appended ${one ? 'value' : 'values'} ${missing.join(', ')}, ` +
+    `so the API sends null for ${one ? 'it' : 'them'} (or answers 500 under Model::shouldBeStrict()) until you add:\n` +
+    missing.map(stub).join('\n')
+  );
+}
 
 export const laravelAdapter: Adapter = {
   name: 'laravel',
@@ -124,47 +177,26 @@ export const laravelAdapter: Adapter = {
       mode: 'scaffold-once',
       path: (ctx) => join(ctx.root, 'app/Models', `${r(ctx)}.php`),
       render: (ctx) => renderModelExtension(ctx.doc),
+      warning: missingAccessors,
     },
     {
-      // Create-once: only if no create migration exists for the table, or
-      // --force, which re-emits in place so the migration keeps its position
-      // in the run order. The UDO snapshot for `udo migrate` rides along.
+      // Create-once, placed by the order rule, with the UDO snapshot for
+      // `udo migrate` riding along (create-migration.ts).
       name: 'migration',
       mode: 'custom',
       render: (ctx) => renderMigration(ctx.doc),
-      async emit(ctx, { writeIfNeeded }) {
-        const migrationsDir = join(ctx.root, 'database/migrations');
-        const existing = existingMigrationForTable(migrationsDir, table(ctx));
-        if (existing && !ctx.force) {
-          return [
-            {
-              artifact: 'migration',
-              kind: 'SKIP-MIGRATION-PRESENT',
-              path: existing,
-              reason: 'Existing create migration found; use `udo migrate` for changes.',
-            },
-          ];
-        }
-        const path =
-          existing ??
-          join(migrationsDir, `${migrationTimestamp(ctx.now)}_create_${table(ctx)}_table.php`);
-        const contents = await renderMigration(ctx.doc);
-        const changed = writeIfNeeded(path, contents);
-        const snapPath = snapshotPath(ctx.root, r(ctx));
-        const snapshotChanged = writeIfNeeded(snapPath, JSON.stringify(ctx.doc, null, 2) + '\n');
-        return [
+      emit: (ctx, helpers) =>
+        emitCreateMigration(
+          ctx,
+          helpers,
           {
             artifact: 'migration',
-            kind: changed ? 'WRITE' : 'SKIP-UNCHANGED',
-            path,
-            contents,
-            reason: existing
-              ? 'Re-emitted in place (--force). Re-run it only if it has not been applied yet.'
-              : undefined,
+            ext: '.php',
+            directories: laravelMigrationDirs,
+            render: async (doc) => ({ contents: await renderMigration(doc) }),
           },
-          { artifact: 'snapshot', kind: snapshotChanged ? 'WRITE' : 'SKIP-UNCHANGED', path: snapPath },
-        ];
-      },
+          'laravel',
+        ),
     },
     {
       // Create-once, after the create migration: the pivot table of each
@@ -258,7 +290,7 @@ export const laravelAdapter: Adapter = {
                 ? `It held the regenerated resource; ${r(ctx)} now declares resource fields, so it becomes the extension of ${r(ctx)}ResourceBase.`
                 : undefined,
               warning: changed
-                ? `${r(ctx)}: write the resource field hooks in ${hooks}; each throws until it returns its value.`
+                ? unwrittenHooksWarning(r(ctx), hooks, Object.keys(ctx.doc.resourceFields ?? {}).map((k) => `${resourceFieldMethod(k)}()`))
                 : undefined,
             },
           ];
@@ -277,6 +309,12 @@ export const laravelAdapter: Adapter = {
             `${r(ctx)}: ${hooks} defines ${gaps.surplus.map((m) => `${m}()`).join(', ')}, which no resource field calls any more.`,
           );
         }
+        // Hooks still as scaffolded throw until they return their value.
+        const stubs = Object.keys(ctx.doc.resourceFields ?? {})
+          .map(resourceFieldMethod)
+          .filter((m) => existing.includes(`${r(ctx)}Resource::${m}() is not written yet`));
+        const unwritten = unwrittenHooksWarning(r(ctx), hooks, stubs.map((m) => `${m}()`));
+        if (unwritten) warnings.push(unwritten);
         return [
           {
             artifact: 'transformer-extension',
@@ -350,14 +388,12 @@ export const laravelAdapter: Adapter = {
       },
     },
   ],
-  // `udo migrate`: one reversible ALTER migration, timestamped by the run clock.
-  async migrate(ctx, _snapshot, diff, { writeIfNeeded }): Promise<PlannedAction[]> {
+  // `udo migrate`: one reversible ALTER migration, dated by the run clock or a
+  // second past the newest migration, so it runs after every existing one.
+  async migrate(ctx, _snapshot, diff, { writeIfNeeded, list }): Promise<PlannedAction[]> {
     const contents = await renderAlterMigration(ctx.doc, diff);
-    const path = join(
-      ctx.root,
-      'database/migrations',
-      `${migrationTimestamp(ctx.now)}_alter_${table(ctx)}_table.php`,
-    );
+    const dir = join(ctx.root, 'database/migrations');
+    const path = join(dir, `${formatStamp(nextStampTime(list(dir), ctx.now))}_alter_${table(ctx)}_table.php`);
     const changed = writeIfNeeded(path, contents);
     return [
       {

@@ -72,6 +72,20 @@ export interface PlannedAction {
 /** Everything an artifact may read. Paths are absolute. */
 export interface ArtifactContext {
   doc: UdoDocument;
+  /**
+   * The document the create migration (and the snapshot written with it)
+   * describes, when it is not `doc`: a batch leaves out a nullable foreign
+   * key that closes a cycle, and adds it in a migration of its own once
+   * every table of the cycle exists.
+   */
+  migrationDoc?: UdoDocument;
+  /**
+   * Plan without refusing over a create migration udo gen leaves alone (the
+   * framework's or hand-written): it is reported as a skip. A batch's
+   * settling pass (the migrations are settled by then) and `udo check`
+   * (which warns about it) plan this way.
+   */
+  reportOnly?: boolean;
   config: ProjectConfig;
   /** Project root. */
   root: string;
@@ -104,6 +118,10 @@ export interface EmitHelpers {
    * `udo check` the disk is left alone. Returns true when it (would have) removed one.
    */
   remove(path: string): boolean;
+  /** Whether this run wrote (or, under --dry-run and `udo check`, would have written) the file. */
+  wrote?(path: string): boolean;
+  /** Whether this run made the file new (or would have): wrote it where there was none, a re-dated name included, never a rewrite in place. */
+  created?(path: string): boolean;
 }
 
 interface ArtifactBase {
@@ -284,4 +302,19 @@ export function appliesToDoc(artifact: Artifact, doc: UdoDocument): boolean {
 /** Whether `udo check` compares an artifact: its `check`, else true only for `regenerate`. */
 export function checkedArtifact(artifact: Artifact): boolean {
   return artifact.check ?? artifact.mode === 'regenerate';
+}
+
+/**
+ * The warning for resource-field hooks still as udo gen scaffolded them:
+ * each stub fails the request until it returns a value, so every endpoint
+ * that sends the resource answers 500 meanwhile (it builds, so nothing else
+ * says so). `file` is the hooks file, relative to the project root.
+ */
+export function unwrittenHooksWarning(resource: string, file: string, hooks: string[]): string | undefined {
+  if (hooks.length === 0) return undefined;
+  const one = hooks.length === 1;
+  return (
+    `${resource}: ${file}: ${hooks.join(', ')} ${one ? 'is' : 'are'} not written yet, so every ${resource} endpoint ` +
+    `fails (500) until ${one ? 'it returns its value' : 'each returns its value'}. Write ${one ? 'it' : 'them'} before testing the API.`
+  );
 }

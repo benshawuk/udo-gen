@@ -109,6 +109,14 @@ describe('skills/udo-author/SKILL.md', () => {
     expect(models.some((m) => Array.isArray(m.exclusive))).toBe(true);
   });
 
+  it('the examples write a belongsToMany through its endpoints, with a pivot column and timestamps', () => {
+    const order = models.find((m) => m.resource === 'Order')!;
+    const tags = (order.relationships as Record<string, { pivot: Record<string, unknown> }>).tags!.pivot;
+    expect(tags.sync).toEqual(['endpoint']);
+    expect(Object.keys(tags.columns as object)).toEqual(['added_on']);
+    expect(tags.timestamps).toBe(true);
+  });
+
   const formats: [string, string, boolean][] = [
     ['PUDO', 'php', has('php', ['-v'])],
     ['GUDO', 'go', has('go', ['version'])],

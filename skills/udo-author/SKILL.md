@@ -31,7 +31,8 @@ Rules:
 3. **Scaffold-once files are yours.** Written on the first run, never overwritten (unless
    `--force-scaffold`, which destroys your code).
 4. **New resource:** `udo gen` writes its create migration. **Changed columns on an existing
-   resource:** `udo migrate` writes the change; `udo gen` never alters an existing table.
+   resource** (or on a belongsToMany's pivot): `udo migrate` writes the change; `udo gen` never
+   alters an existing table.
 5. **No English in a UDO.** Labels and help are translation keys, derived by convention.
 
 ## Which format
@@ -109,7 +110,26 @@ person picks as a day (due dates, birthdays), never `dateTime`.
   `"pivot": { "table": "order_tag", "columns": { "added_on": { "type": "date" } }, "timestamps": true }`.
   udo gen writes the pivot migration once both tables have a create migration (`udo gen udo/`
   does that in one run). Declare columns on one side only; `"migration": false` if the app
-  creates the table itself.
+  creates the table itself. A pivot column added, dropped or renamed (`renamedFrom`) later,
+  or timestamps turned on or off, is a `udo migrate` change like a field's. Keys other than
+  `{model}_id`: `"foreignPivotKey"`, `"relatedPivotKey"` (required for a model related to
+  itself, e.g. `follower_id`, `followed_id`).
+- **Writing a belongsToMany** is off until the pivot says `"sync"` (an authorisation choice):
+  - `"sync": ["endpoint"]`: `PUT` (sync), `POST` (attach), `DELETE` (detach) on
+    `/api/{table}/{key}/{relation}` (kebab-case), body `{"ids": [3, 4]}`, or with pivot columns
+    `{"items": [{"id": 3, "added_on": "2026-04-01"}]}` (`DELETE` always takes `ids`). Each
+    answers the relation's rows with their `pivot`. Offered even under `writes: "readonly"`.
+    URPC: `order.syncTags(key, items)`, `attachTags`, `detachTags`.
+  - `"sync": ["payload"]`: store and update bodies carry `tag_ids` (`{singular}_ids`), or with
+    pivot columns `tags` as items; absent leaves the relation alone, `[]` empties it. Needs
+    `writes: "open"` and the generated request.
+  - A related id must be a row the caller may see: in the current tenant, not soft-deleted,
+    and, when the related resource has `ownedBy`, the caller's own (else 422). Through a
+    relation to an `ownedBy` model each user sees and syncs only their own rows (another user's
+    links stay); from a resource outside tenancy, a tenant-scoped model's rows only in the
+    current tenant (another tenant's links stay). Each write locks the row and retries a deadlock.
+  - Not on a pivot written by `sync`: `json`/`binary` columns, `unique`, or `unique:`/`exists:`
+    rules on its columns (write such a relation by hand instead).
 - `morphMany` (`morphName`) and `morphTo` (`models: [..]`) exist; Go and Rust support them
   only partly (see `node_modules/udo-gen/docs/backends/`).
 - A relation to a model with no UDO (the app's `User`): add a type-only UDO for it.
@@ -212,7 +232,12 @@ Each block of a model below is the same document in each format (a test holds th
     "tags": {
       "type": "belongsToMany",
       "model": "Tag",
-      "pivot": { "table": "order_tag", "columns": { "added_on": { "type": "date", "nullable": true } }, "timestamps": true }
+      "pivot": {
+        "table": "order_tag",
+        "columns": { "added_on": { "type": "date", "nullable": true } },
+        "timestamps": true,
+        "sync": ["endpoint"]
+      }
     }
   },
   "appends": { "is_late": { "type": "boolean" } },
@@ -262,7 +287,8 @@ class Order extends Resource
     {
         $relations->belongsToMany('tags', 'Tag')->pivot('order_tag')
             ->pivotColumns(fn (Blueprint $t) => $t->date('added_on')->nullable())
-            ->pivotTimestamps();
+            ->pivotTimestamps()
+            ->syncVia('endpoint');
     }
 
     public function controller(): string|Controller
@@ -300,7 +326,7 @@ func Order(r *gudo.Resource) {
 
 	r.Relations().BelongsToMany("tags", "Tag").Pivot("order_tag").
 		PivotColumns(func(t *gudo.Blueprint) { t.Date("added_on").Nullable() }).
-		PivotTimestamps()
+		PivotTimestamps().SyncVia("endpoint")
 
 	r.Controller(gudo.AutoController().EagerLoad("customer", "tags").DefaultSort("-created_at").
 		Search("number").Scopes("visible"))
@@ -336,7 +362,8 @@ pub fn define() -> Resource {
                 .pivot_columns(|t| {
                     t.date("added_on").nullable();
                 })
-                .pivot_timestamps();
+                .pivot_timestamps()
+                .sync_via(["endpoint"]);
         })
         .controller(
             Controller::auto()
@@ -511,6 +538,14 @@ line, stage, message, hint }] }` (`init` gives each file `what` instead of `reas
 | `No snapshot found for X` | `udo gen` the resource first |
 | `STALE <file>` (check) | `udo gen udo/`; if the file was hand-edited, move the change into the UDO or a scaffold-once file |
 | `SKIP-PIVOT ... no create migration for X yet` | generate X too (`udo gen udo/`) |
+| `/relationships/x/pivot: a model related to itself needs both pivot keys named` | add `foreignPivotKey` and `relatedPivotKey`, two different columns |
+| `/relationships/x/pivot/sync: payload writes the relation through store and update, which writes: "readonly" does not offer` | use `"endpoint"`, or open the writes |
+| `/relationships/x/pivot/sync: the payload key 'x_ids' is already a field` | rename the relation or the field, or use `"endpoint"` |
+| `/relationships/x/pivot/columns/y: a json pivot column cannot be written through sync yet` (or `cannot be unique`, `reads a table`) | drop that from the column, or drop `sync` and write the relation by hand |
+| `X.rel writes Y, whose resource is private to each user ... has no udoOwnedBy()` (`UdoOwnedBy()`, `OWNED`, `TENANTED`) | Y's generated code is older than relation writes: `udo gen` Y first, or both together (`udo gen udo/`) |
+| `X.rel: pivot t adds c, but this is not migrated: Y declares the table too and writes its alters` (migrate) | make the same change in Y's UDO and `udo migrate udo/` (one run does both sides); or declare the columns on one side only |
+| `the pivot's table or keys changed ... write that migration by hand` (migrate) | udo migrate does not rename a pivot table or its keys: write that migration yourself |
+| `X.rel: no relation writes until its relation is declared` (Go) | generate the related UDO too (`udo gen udo/`) |
 | `/routeKey: 'x' must be unique: true` (or required, not nullable) | fix that field |
 | `needs a fixed prefix: add "reference": { "prefix": "..." }` | add it, or make the resource tenant-scoped |
 | `a hashed field must be hidden: true` | add `hidden: true` |

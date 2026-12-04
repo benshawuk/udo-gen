@@ -77,7 +77,7 @@ its underscores removed (`projects`, `orderitems`).
 | `go-model` | `models/{model}_udo.go` | regenerate (plans its warnings) | `model-base` |
 | `go-model-extension` | `models/{model}.go` | scaffold-once | `model-extension` |
 | `go-migration` | `database/migrations/{ts}_create_{table}_table.go`, plus `migrations.go` and the UDO snapshot | create-once (custom), registry patched | `migration` |
-| `go-forms` | `handlers/{pkg}/forms_udo.go` | regenerate; `request: "custom"` opts out | `form-request` |
+| `go-forms` | `handlers/{pkg}/forms_udo.go` | regenerate; `request: "custom"` keeps only the relation endpoints' bodies, and opts out when there are none | `form-request` |
 | `go-resource` | `handlers/{pkg}/resource_udo.go` | regenerate; `transformer: "custom"` opts out | `transformer` |
 | `go-factory` | `database/factories/{model}_udo.go` | regenerate; `factory: false` opts out | `factory` |
 | `go-handlers` | `handlers/{pkg}/{pkg}_udo.go` | regenerate; `controller: "custom"` opts out and removes a stale one (`DELETE`) unless `{pkg}.go` still uses it | `controller-base` |
@@ -182,7 +182,10 @@ Laravel PHP way by itself:
 - the rules Laravel has and Laravel Go lacks or words differently:
   `NotNull` (a present `null` on update fails the field's type rule),
   `Boolean` (Laravel's six values only), `Date` (a day, a date and time, or an
-  instant), `Array`, `ExistsInTenant` and `WhenUUID`;
+  instant), `Array`, `ExistsInTenant` and `WhenUUID`, and `ExistsRelated`,
+  a relation write's check of a related id, which keeps an `ownedBy` model
+  (its `UdoOwnedBy` method) to the current user's rows;
+- `Attach`, a relation write's attach, which never detaches;
 - `Hash`, Laravel's `hashed` cast on write;
 - `NotFound`, `Message`, `RouteKey`, `Now`.
 
@@ -546,10 +549,13 @@ All verified live on PostgreSQL 17 and MariaDB 11.8.2 unless marked unit.
 | WIRE-35 | passed | model-types contract: `reviewer` (`belongsTo` on `reviewed_by`) loads under its name, `null` and set |
 | WIRE-37 | passed | relation-write replay (tests/support/pivot-replay.ts) on PostgreSQL and MariaDB: payload: `pivot: store writes the labels and authors its body names`, `pivot: update syncs the labels it names and leaves the authors alone`, `pivot: an empty list detaches every author` |
 | WIRE-38 | passed | relation-write replay (tests/support/pivot-replay.ts) on PostgreSQL and MariaDB: endpoints: `pivot: sync makes the labels exactly the ones sent`, `pivot: attach adds labels and updates the pivot values of the ones it names`, `pivot: detach removes the labels whose ids are sent`, `pivot: detach can empty a relation` |
-| WIRE-39 | passed | relation-write replay (tests/support/pivot-replay.ts) on PostgreSQL and MariaDB: `pivot: another tenant's label is invalid`, `pivot: an unknown author and a non-integer id are invalid`, `pivot: a relation that is not a list is invalid`, `pivot: a write without its list is invalid`, `pivot: an unknown related id is invalid` |
+| WIRE-39 | passed | relation-write replay (tests/support/pivot-replay.ts) on PostgreSQL and MariaDB: `pivot: another tenant's label is invalid`, `pivot: an unknown author and a non-integer id are invalid`, `pivot: an item's id that is not an integer is invalid`, `pivot: under tenancy a soft-deleted note is invalid`, `pivot: a relation that is not a list is invalid`, `pivot: a write without its list is invalid`, `pivot: an unknown related id is invalid`, `pivot: outside tenancy a soft-deleted note is read from its table, so it is linked but not answered` |
 | WIRE-40 | passed | relation-write replay (tests/support/pivot-replay.ts) on PostgreSQL and MariaDB: `pivot: pivot columns are validated by their rules, in rule order` |
-| WIRE-41 | passed | relation-write replay (tests/support/pivot-replay.ts) on PostgreSQL and MariaDB: `pivot: another tenant's board answers 404`, `pivot: a numeric id in the path answers 404` |
+| WIRE-41 | passed | relation-write replay (tests/support/pivot-replay.ts) on PostgreSQL and MariaDB: `pivot: another tenant's board answers 404, before its body is validated`, `pivot: a numeric id in the path answers 404, before the body is validated` |
 | WIRE-42 | passed | relation-write replay (tests/support/pivot-replay.ts) on PostgreSQL and MariaDB: `pivot: a model related to itself syncs through its own pivot keys`, `pivot: show loads a self relation through its own pivot keys` |
+| WIRE-43 | passed | relation-write replay (tests/support/pivot-replay.ts) on PostgreSQL and MariaDB: `pivot: another user's note is invalid, and is neither linked nor answered`, `pivot: an update body cannot link another user's note`, `pivot: an update body links the user's own notes`, `pivot: outside tenancy another user's note is invalid` |
+| WIRE-44 | passed | relation-write replay (tests/support/pivot-replay.ts) on PostgreSQL and MariaDB: `pivot: attach with bare ids adds each id once, a repeated one too`, `pivot: sync with bare ids makes the notes exactly the ones sent`, `pivot: a repeated item counts once, its last values kept`, `pivot: keys an item carries beyond its pivot columns are dropped` |
+| WIRE-45 | passed | relation-write replay (tests/support/pivot-replay.ts) on PostgreSQL and MariaDB: `pivot: a relation write that fails after its row is written leaves neither` |
 | WIRE-27 | passed | `tests/backends/go/urpc-smoke.ts`: the generated `Project.urpc.ts`, with only `configureUrpc` (base URL, `data` unwrapped), completes `list`, `listPage`, `listAll`, `get`, `create`, `update` and `remove` against the served app, and every body has `DayString`, `InstantString` and decimal-string values |
 
 ## Tests

@@ -21,7 +21,7 @@ which re-export the generated items and add to them. The two never share a file.
 | `rust-model-extension` | `src/models/{snake}.rs` | scaffold-once |
 | `rust-factory` | `src/models/generated/{snake}_factory.rs` | regenerate (`factory: false` opts out) |
 | `rust-migration` | `database/migrations/{stamp}_create_{table}_table.rs` | create-once (`--force` re-emits in place), plus `udo/.snapshots/{R}.snapshot.json` |
-| `rust-input` | `src/http/handlers/generated/{table}_input.rs` | regenerate (`request: "custom"` opts out) |
+| `rust-input` | `src/http/handlers/generated/{table}_input.rs` | regenerate (`request: "custom"` keeps only the relation endpoints' bodies, and opts out when there are none) |
 | `rust-resource` | `src/http/handlers/generated/{table}_resource.rs` | regenerate (`transformer: "custom"` opts out) |
 | `rust-fields` | `src/http/handlers/{table}_fields.rs` | scaffold-once, only when the UDO declares `resourceFields` (`transformer: "custom"` opts out) |
 | `rust-handlers-base` | `src/http/handlers/generated/{table}.rs` | regenerate (`controller: "custom"` opts out) |
@@ -82,7 +82,12 @@ file stays (the developer's handler module may still re-export it) and the warni
   instead. The scaffold of that file starts them as copies of what udo-gen would generate, so the
   app compiles and answers the contract until the developer changes them. A UDO switched to
   `"custom"` after the file was scaffolded gets no copy (the file is the developer's); write them
-  there before building.
+  there before building. The bodies of the relation endpoints (`sync: ["endpoint"]`) are not
+  the developer's: they stay in the generated `{table}_input.rs`.
+- **Owned related models.** A model whose UDO declares `controller.ownedBy` sets `OWNED` and
+  `owned_by` in its `TenantScope`, so a relation write elsewhere links only the current user's
+  rows (`runtime::exists_related`, validated with `runtime::validate_as`). A model of your own
+  that is owned sets them by hand.
 - **Tenancy and the user.** `src/udo/hooks.rs` (below).
 
 Module declarations are kept sorted the way `rustfmt` sorts them, so `cargo fmt --check` stays
@@ -441,10 +446,13 @@ Live means the generated server, on both PostgreSQL and MariaDB. Unit means
 | WIRE-35 | Passed | Live (model-types contract): `reviewed_by` with `"belongsTo": "reviewer"` loads as `reviewer` (`null`) |
 | WIRE-37 | Passed | Live, the relation-write replay (tests/support/pivot-replay.ts) on PostgreSQL and MariaDB: payload: `pivot: store writes the labels and authors its body names`, `pivot: update syncs the labels it names and leaves the authors alone`, `pivot: an empty list detaches every author` |
 | WIRE-38 | Passed | Live, the relation-write replay (tests/support/pivot-replay.ts) on PostgreSQL and MariaDB: endpoints: `pivot: sync makes the labels exactly the ones sent`, `pivot: attach adds labels and updates the pivot values of the ones it names`, `pivot: detach removes the labels whose ids are sent`, `pivot: detach can empty a relation` |
-| WIRE-39 | Passed | Live, the relation-write replay (tests/support/pivot-replay.ts) on PostgreSQL and MariaDB: `pivot: another tenant's label is invalid`, `pivot: an unknown author and a non-integer id are invalid`, `pivot: a relation that is not a list is invalid`, `pivot: a write without its list is invalid`, `pivot: an unknown related id is invalid` |
+| WIRE-39 | Passed | Live, the relation-write replay (tests/support/pivot-replay.ts) on PostgreSQL and MariaDB: `pivot: another tenant's label is invalid`, `pivot: an unknown author and a non-integer id are invalid`, `pivot: an item's id that is not an integer is invalid`, `pivot: under tenancy a soft-deleted note is invalid`, `pivot: a relation that is not a list is invalid`, `pivot: a write without its list is invalid`, `pivot: an unknown related id is invalid`, `pivot: outside tenancy a soft-deleted note is read from its table, so it is linked but not answered` |
 | WIRE-40 | Passed | Live, the relation-write replay (tests/support/pivot-replay.ts) on PostgreSQL and MariaDB: `pivot: pivot columns are validated by their rules, in rule order` |
-| WIRE-41 | Passed | Live, the relation-write replay (tests/support/pivot-replay.ts) on PostgreSQL and MariaDB: `pivot: another tenant's board answers 404`, `pivot: a numeric id in the path answers 404` |
+| WIRE-41 | Passed | Live, the relation-write replay (tests/support/pivot-replay.ts) on PostgreSQL and MariaDB: `pivot: another tenant's board answers 404, before its body is validated`, `pivot: a numeric id in the path answers 404, before the body is validated` |
 | WIRE-42 | Passed | Live, the relation-write replay (tests/support/pivot-replay.ts) on PostgreSQL and MariaDB: `pivot: a model related to itself syncs through its own pivot keys`, `pivot: show loads a self relation through its own pivot keys` |
+| WIRE-43 | Passed | Live, the relation-write replay (tests/support/pivot-replay.ts) on PostgreSQL and MariaDB: `pivot: another user's note is invalid, and is neither linked nor answered`, `pivot: an update body cannot link another user's note`, `pivot: an update body links the user's own notes`, `pivot: outside tenancy another user's note is invalid` |
+| WIRE-44 | Passed | Live, the relation-write replay (tests/support/pivot-replay.ts) on PostgreSQL and MariaDB: `pivot: attach with bare ids adds each id once, a repeated one too`, `pivot: sync with bare ids makes the notes exactly the ones sent`, `pivot: a repeated item counts once, its last values kept`, `pivot: keys an item carries beyond its pivot columns are dropped` |
+| WIRE-45 | Passed | Live, the relation-write replay (tests/support/pivot-replay.ts) on PostgreSQL and MariaDB: `pivot: a relation write that fails after its row is written leaves neither` |
 | WIRE-27 | Passed | Live: the generated `Project.urpc.ts` and `lib/urpc/client.ts`, unchanged, run `list`, `listPage`, `listAll`, `get`, `create`, `update`, `remove`; every read body has a `DayString` `starts_on` and `InstantString` timestamps. The transport is set with `configureUrpc` to an absolute base URL that unwraps `data`, as an app wires it |
 
 ### Known differences from the PHP backend

@@ -1,14 +1,16 @@
 {
   // The unpaginated wire fixture (docs/WIRE.md section 7.4): index answers
   // the whole collection as {"data": [...]}, sorted, with no links or meta,
-  // and still searches with ?q=.
+  // and still searches with ?q=, here over a column named after an SQL
+  // reserved word, which every backend must quote (section 10.1).
   "$schema": "../../../../schema/udo-v1.schema.json",
   "udoVersion": 1,
   "resource": "Berth",
   "timestamps": false,
-  "controller": { "mode": "auto", "paginate": false, "search": ["name"], "defaultSort": "name" },
+  "controller": { "mode": "auto", "paginate": false, "search": ["name", "group"], "defaultSort": "name" },
   "fields": {
     "name": { "type": "string", "required": true, "max": 60 },
+    "group": { "type": "string", "nullable": true, "max": 40 },
     "length_m": { "type": "integer", "nullable": true }
   }
 }

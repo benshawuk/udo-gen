@@ -218,7 +218,7 @@ describe('read wire fixtures: search and unpaginated', () => {
     const c = buildControllerBaseContext(supplier);
     expect([c.search, c.pageSize, c.paginate, c.defaultSortColumn]).toEqual([['name', 'email'], 2, true, 'name']);
     const b = buildControllerBaseContext(berth);
-    expect([b.search, b.paginate, b.defaultSortColumn]).toEqual([['name'], false, 'name']);
+    expect([b.search, b.paginate, b.defaultSortColumn]).toEqual([['name', 'group'], false, 'name']);
   });
 
   it('searches any column, ignoring case, inside the tenant and soft-delete scopes, with the term in every link', () => {
@@ -229,9 +229,45 @@ describe('read wire fixtures: search and unpaginated', () => {
     expect(byName('search: accents are significant').response.body).toEqual(page('cafe', 1));
     expect(byName('search: a term with an accent matches it').response.body).toEqual(page('café', 1));
     expect(byName('search: a blank term lists everything').response.body).toEqual(page('', 1));
+    expect(byName('search: a backslash in the term matches only itself').response.body).toEqual(page('s\\s', 1));
+    expect(byName('search: a percent sign that starts no escape stands for itself').response.body).toEqual(page('100%', 1));
+    expect(byName('search: invisible characters around the term are trimmed').response.body).toEqual(page('quay', 1));
+    expect(byName('search: a term that is not UTF-8 lists everything').response.body).toEqual(page('', 1));
+    expect(byName('search: a q array after the term lists everything').response.body).toEqual(page('', 1));
     // The links encode as rawurlencode does: the % of the term is %25.
     const links = (byName('search: % and _ in the term match only themselves').response.body as { links: { first: string } }).links;
     expect(links.first).toBe(`${path}?q=0%25_&page=1`);
+  });
+
+  // SQL's LIKE, with or without the term's \\, % and _ escaped: an exchange
+  // that tests the escaping must answer differently without it.
+  const like = (text: string, term: string, escaped: boolean) => {
+    const body = escaped ? term.replace(/[\\%_]/g, (c) => `\\${c}`) : term;
+    let source = '';
+    for (let i = 0; i < body.length; i++) {
+      const c = body[i]!;
+      if (c === '\\' && i + 1 < body.length) source += body[++i]!.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      else if (c === '%') source += '.*';
+      else if (c === '_') source += '.';
+      else source += c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    }
+    return new RegExp(`^.*${source}.*$`, 's').test(text.toLowerCase());
+  };
+  const found = (term: string, escaped: boolean) =>
+    seeded.suppliers
+      .filter((r) => r.organisation_id === scenario.tenantId && r.deleted_at === null)
+      .filter((r) => ['name', 'email'].some((c) => typeof r[c] === 'string' && like(r[c] as string, term.toLowerCase(), escaped)))
+      .map((r) => r.name);
+
+  it('seeds rows only an unescaped pattern would match, so the escaping exchanges can fail', () => {
+    for (const [exchange, term] of [
+      ['search: % and _ in the term match only themselves', '0%_'],
+      ['search: a backslash in the term matches only itself', 's\\s'],
+    ] as const) {
+      const sent = (byName(exchange).response.body as { data: { name: string }[] }).data.map((r) => r.name);
+      expect(found(term, true)).toEqual(sent);
+      expect(found(term, false), exchange).not.toEqual(sent);
+    }
   });
 
   it('answers an unpaginated collection whole, sorted, with no links or meta', () => {
@@ -239,6 +275,9 @@ describe('read wire fixtures: search and unpaginated', () => {
     expect(byName('unpaginated: index answers the whole collection with no links or meta').response.body).toEqual({ data: all });
     expect(byName('unpaginated: search narrows the whole collection').response.body).toEqual({
       data: all.filter((r) => String(r.name).toLowerCase().includes('quay')),
+    });
+    expect(byName('search: a column named after a reserved word is quoted').response.body).toEqual({
+      data: all.filter((r) => String(r.group).toLowerCase().includes('inner')),
     });
   });
 });

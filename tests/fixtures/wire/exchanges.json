@@ -1126,6 +1126,61 @@
     }
   },
   {
+    "name": "search: a backslash in the term matches only itself",
+    "request": {
+      "method": "GET",
+      "path": "/api/suppliers?q=s%5Cs"
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "data": [
+          {
+            "id": 11,
+            "organisation_id": 3,
+            "name": "Tools\\Spares",
+            "email": null
+          }
+        ],
+        "links": {
+          "first": "http://localhost/api/suppliers?q=s%5Cs&page=1",
+          "last": "http://localhost/api/suppliers?q=s%5Cs&page=1",
+          "prev": null,
+          "next": null
+        },
+        "meta": {
+          "current_page": 1,
+          "from": 1,
+          "last_page": 1,
+          "links": [
+            {
+              "url": null,
+              "label": "&laquo; Previous",
+              "page": null,
+              "active": false
+            },
+            {
+              "url": "http://localhost/api/suppliers?q=s%5Cs&page=1",
+              "label": "1",
+              "page": 1,
+              "active": true
+            },
+            {
+              "url": null,
+              "label": "Next &raquo;",
+              "page": null,
+              "active": false
+            }
+          ],
+          "path": "http://localhost/api/suppliers",
+          "per_page": 2,
+          "to": 1,
+          "total": 1
+        }
+      }
+    }
+  },
+  {
     "name": "search: a plus is a space and the term is trimmed",
     "request": {
       "method": "GET",
@@ -1161,6 +1216,116 @@
             },
             {
               "url": "http://localhost/api/suppliers?q=quay%20traders&page=1",
+              "label": "1",
+              "page": 1,
+              "active": true
+            },
+            {
+              "url": null,
+              "label": "Next &raquo;",
+              "page": null,
+              "active": false
+            }
+          ],
+          "path": "http://localhost/api/suppliers",
+          "per_page": 2,
+          "to": 1,
+          "total": 1
+        }
+      }
+    }
+  },
+  {
+    "name": "search: invisible characters around the term are trimmed",
+    "request": {
+      "method": "GET",
+      "path": "/api/suppliers?q=%E2%80%8Bquay%E2%80%8B"
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "data": [
+          {
+            "id": 2,
+            "organisation_id": 3,
+            "name": "Quay Traders",
+            "email": null
+          }
+        ],
+        "links": {
+          "first": "http://localhost/api/suppliers?q=quay&page=1",
+          "last": "http://localhost/api/suppliers?q=quay&page=1",
+          "prev": null,
+          "next": null
+        },
+        "meta": {
+          "current_page": 1,
+          "from": 1,
+          "last_page": 1,
+          "links": [
+            {
+              "url": null,
+              "label": "&laquo; Previous",
+              "page": null,
+              "active": false
+            },
+            {
+              "url": "http://localhost/api/suppliers?q=quay&page=1",
+              "label": "1",
+              "page": 1,
+              "active": true
+            },
+            {
+              "url": null,
+              "label": "Next &raquo;",
+              "page": null,
+              "active": false
+            }
+          ],
+          "path": "http://localhost/api/suppliers",
+          "per_page": 2,
+          "to": 1,
+          "total": 1
+        }
+      }
+    }
+  },
+  {
+    "name": "search: a percent sign that starts no escape stands for itself",
+    "request": {
+      "method": "GET",
+      "path": "/api/suppliers?q=100%"
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "data": [
+          {
+            "id": 5,
+            "organisation_id": 3,
+            "name": "Rigging 100%_Co",
+            "email": "rig@harbour.example"
+          }
+        ],
+        "links": {
+          "first": "http://localhost/api/suppliers?q=100%25&page=1",
+          "last": "http://localhost/api/suppliers?q=100%25&page=1",
+          "prev": null,
+          "next": null
+        },
+        "meta": {
+          "current_page": 1,
+          "from": 1,
+          "last_page": 1,
+          "links": [
+            {
+              "url": null,
+              "label": "&laquo; Previous",
+              "page": null,
+              "active": false
+            },
+            {
+              "url": "http://localhost/api/suppliers?q=100%25&page=1",
               "label": "1",
               "page": 1,
               "active": true
@@ -1308,14 +1473,14 @@
         ],
         "links": {
           "first": "http://localhost/api/suppliers?page=1",
-          "last": "http://localhost/api/suppliers?page=3",
+          "last": "http://localhost/api/suppliers?page=5",
           "prev": null,
           "next": "http://localhost/api/suppliers?page=2"
         },
         "meta": {
           "current_page": 1,
           "from": 1,
-          "last_page": 3,
+          "last_page": 5,
           "links": [
             {
               "url": null,
@@ -1342,6 +1507,18 @@
               "active": false
             },
             {
+              "url": "http://localhost/api/suppliers?page=4",
+              "label": "4",
+              "page": 4,
+              "active": false
+            },
+            {
+              "url": "http://localhost/api/suppliers?page=5",
+              "label": "5",
+              "page": 5,
+              "active": false
+            },
+            {
               "url": "http://localhost/api/suppliers?page=2",
               "label": "Next &raquo;",
               "page": 2,
@@ -1351,7 +1528,177 @@
           "path": "http://localhost/api/suppliers",
           "per_page": 2,
           "to": 2,
-          "total": 5
+          "total": 9
+        }
+      }
+    }
+  },
+  {
+    "name": "search: a term that is not UTF-8 lists everything",
+    "request": {
+      "method": "GET",
+      "path": "/api/suppliers?q=%FF"
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "data": [
+          {
+            "id": 1,
+            "organisation_id": 3,
+            "name": "Bay Harbour Supplies",
+            "email": "orders@bay.example"
+          },
+          {
+            "id": 4,
+            "organisation_id": 3,
+            "name": "Café Ropes",
+            "email": null
+          }
+        ],
+        "links": {
+          "first": "http://localhost/api/suppliers?page=1",
+          "last": "http://localhost/api/suppliers?page=5",
+          "prev": null,
+          "next": "http://localhost/api/suppliers?page=2"
+        },
+        "meta": {
+          "current_page": 1,
+          "from": 1,
+          "last_page": 5,
+          "links": [
+            {
+              "url": null,
+              "label": "&laquo; Previous",
+              "page": null,
+              "active": false
+            },
+            {
+              "url": "http://localhost/api/suppliers?page=1",
+              "label": "1",
+              "page": 1,
+              "active": true
+            },
+            {
+              "url": "http://localhost/api/suppliers?page=2",
+              "label": "2",
+              "page": 2,
+              "active": false
+            },
+            {
+              "url": "http://localhost/api/suppliers?page=3",
+              "label": "3",
+              "page": 3,
+              "active": false
+            },
+            {
+              "url": "http://localhost/api/suppliers?page=4",
+              "label": "4",
+              "page": 4,
+              "active": false
+            },
+            {
+              "url": "http://localhost/api/suppliers?page=5",
+              "label": "5",
+              "page": 5,
+              "active": false
+            },
+            {
+              "url": "http://localhost/api/suppliers?page=2",
+              "label": "Next &raquo;",
+              "page": 2,
+              "active": false
+            }
+          ],
+          "path": "http://localhost/api/suppliers",
+          "per_page": 2,
+          "to": 2,
+          "total": 9
+        }
+      }
+    }
+  },
+  {
+    "name": "search: a q array after the term lists everything",
+    "request": {
+      "method": "GET",
+      "path": "/api/suppliers?q=quay&q[]=x"
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "data": [
+          {
+            "id": 1,
+            "organisation_id": 3,
+            "name": "Bay Harbour Supplies",
+            "email": "orders@bay.example"
+          },
+          {
+            "id": 4,
+            "organisation_id": 3,
+            "name": "Café Ropes",
+            "email": null
+          }
+        ],
+        "links": {
+          "first": "http://localhost/api/suppliers?page=1",
+          "last": "http://localhost/api/suppliers?page=5",
+          "prev": null,
+          "next": "http://localhost/api/suppliers?page=2"
+        },
+        "meta": {
+          "current_page": 1,
+          "from": 1,
+          "last_page": 5,
+          "links": [
+            {
+              "url": null,
+              "label": "&laquo; Previous",
+              "page": null,
+              "active": false
+            },
+            {
+              "url": "http://localhost/api/suppliers?page=1",
+              "label": "1",
+              "page": 1,
+              "active": true
+            },
+            {
+              "url": "http://localhost/api/suppliers?page=2",
+              "label": "2",
+              "page": 2,
+              "active": false
+            },
+            {
+              "url": "http://localhost/api/suppliers?page=3",
+              "label": "3",
+              "page": 3,
+              "active": false
+            },
+            {
+              "url": "http://localhost/api/suppliers?page=4",
+              "label": "4",
+              "page": 4,
+              "active": false
+            },
+            {
+              "url": "http://localhost/api/suppliers?page=5",
+              "label": "5",
+              "page": 5,
+              "active": false
+            },
+            {
+              "url": "http://localhost/api/suppliers?page=2",
+              "label": "Next &raquo;",
+              "page": 2,
+              "active": false
+            }
+          ],
+          "path": "http://localhost/api/suppliers",
+          "per_page": 2,
+          "to": 2,
+          "total": 9
         }
       }
     }
@@ -1369,16 +1716,19 @@
           {
             "id": 2,
             "name": "East Wall",
+            "group": null,
             "length_m": null
           },
           {
             "id": 1,
             "name": "North Quay",
+            "group": "Inner basin",
             "length_m": 120
           },
           {
             "id": 3,
             "name": "South Quay",
+            "group": "Outer basin",
             "length_m": 80
           }
         ]
@@ -1398,12 +1748,34 @@
           {
             "id": 1,
             "name": "North Quay",
+            "group": "Inner basin",
             "length_m": 120
           },
           {
             "id": 3,
             "name": "South Quay",
+            "group": "Outer basin",
             "length_m": 80
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "search: a column named after a reserved word is quoted",
+    "request": {
+      "method": "GET",
+      "path": "/api/berths?q=INNER"
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "data": [
+          {
+            "id": 1,
+            "name": "North Quay",
+            "group": "Inner basin",
+            "length_m": 120
           }
         ]
       }

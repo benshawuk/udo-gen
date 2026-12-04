@@ -154,11 +154,15 @@
     { "id": 4, "organisation_id": 3, "name": "Café Ropes", "email": null, "deleted_at": null },
     { "id": 5, "organisation_id": 3, "name": "Rigging 100%_Co", "email": "rig@harbour.example", "deleted_at": null },
     { "id": 6, "organisation_id": 3, "name": "Harbour Binned", "email": null, "deleted_at": "2026-02-20 00:00:00" },
-    { "id": 7, "organisation_id": 4, "name": "Harbour Elsewhere", "email": null, "deleted_at": null }
+    { "id": 7, "organisation_id": 4, "name": "Harbour Elsewhere", "email": null, "deleted_at": null },
+    { "id": 8, "organisation_id": 3, "name": "Dock 10 Ltd", "email": null, "deleted_at": null },
+    { "id": 9, "organisation_id": 3, "name": "Pier 0x", "email": null, "deleted_at": null },
+    { "id": 10, "organisation_id": 3, "name": "Glass Works", "email": null, "deleted_at": null },
+    { "id": 11, "organisation_id": 3, "name": "Tools\\Spares", "email": null, "deleted_at": null }
   ],
   "berths": [
-    { "id": 1, "name": "North Quay", "length_m": 120 },
-    { "id": 2, "name": "East Wall", "length_m": null },
-    { "id": 3, "name": "South Quay", "length_m": 80 }
+    { "id": 1, "name": "North Quay", "group": "Inner basin", "length_m": 120 },
+    { "id": 2, "name": "East Wall", "group": null, "length_m": null },
+    { "id": 3, "name": "South Quay", "group": "Outer basin", "length_m": 80 }
   ]
 }

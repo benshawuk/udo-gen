@@ -1216,3 +1216,67 @@ describe('udo migrate for pivots', () => {
     expect(planPivotChanges(readSnapshot(fresh, 'Board')!, changed(), fresh).changes).toEqual([]);
   });
 });
+
+describe('relation writes beside the reads work (paginate, search, exclusive groups, scopes, route parameters)', () => {
+  /** Board with a custom table whose singular Laravel irregularises, searched, scoped and with an exclusive group. */
+  const board = (): UdoDocument => {
+    const doc = load('Board');
+    return {
+      ...doc,
+      table: 'media',
+      fields: {
+        ...doc.fields,
+        colour: { type: 'string', nullable: true, max: 20 },
+        pattern: { type: 'string', nullable: true, max: 20 },
+      },
+      exclusive: [{ columns: ['colour', 'pattern'] }],
+      controller: { mode: 'auto', eagerLoad: ['labels', 'authors', 'notes'], search: ['name'], scopes: ['pinned'] },
+    } as UdoDocument;
+  };
+
+  async function generateBoard(backend: string): Promise<string> {
+    const root = skeleton(backend);
+    for (const doc of [load('Note'), load('Author'), load('Label'), board(), load('Shelf'), load('Note')]) {
+      await planAndGenerate(doc, { out: root, backend, now: NOW, reactPage: false });
+    }
+    return root;
+  }
+
+  it('PHP: names the bound model and the relation routes by Laravel\'s singular, and keeps scopes and search beside the owned eager loads', async () => {
+    const php = await renderControllerBase(board(), CONFIG);
+    expect(php).toContain('public function syncLabels(\\Illuminate\\Http\\Request $request, Board $medium): \\Illuminate\\Http\\JsonResponse');
+    expect(php).toContain('            $fresh = clone $medium;');
+    expect(php).toContain("        $this->udoApplyScopes($query, ['pinned']);\n        $query->with([\n            'labels' => fn ($query) => $this->udoOwnRelated($query),");
+    expect(php).toContain("$search = request()->query('q');");
+    const routes = injectRoutes('<?php\n', board(), CONFIG).contents;
+    expect(routes).toContain("Route::put('media/{medium}/labels', [BoardController::class, 'syncLabels']);");
+    // Lines an earlier version wrote with its own singular are recognised and replaced, not repeated.
+    const old = routes.replace(/\{medium\}/g, '{media}');
+    const again = injectRoutes(old, board(), CONFIG).contents;
+    expect(again).not.toContain('{media}');
+    expect(again.match(/syncLabels/g)).toHaveLength(1);
+    const request = await renderFormRequest(board(), CONFIG);
+    expect(request).toContain('protected function existsRelatedItem(');
+    expect(request).toContain('protected function exclusiveOnUpdate(');
+    expect(request).toContain("$stored = $this->route('medium');");
+  });
+
+  it('laravel-go: validates an update into a form that holds the stored row and the relation fields', async () => {
+    const root = await generateBoard('laravel-go');
+    const forms = readFileSync(join(root, 'handlers/media/forms_udo.go'), 'utf8');
+    expect(forms).toMatch(/\tNoteIDs +validation\.Sometimes\[\[\]int64\]/);
+    expect(forms).toContain('\tstored *models.Board');
+    const handlers = readFileSync(join(root, 'handlers/media/media_udo.go'), 'utf8');
+    expect(handlers).toContain('\tform := UpdateBoard{stored: &row}\n\tif err := r.ValidateInto(&form); err != nil {\n\t\treturn udogen.InvalidIn(err,');
+    expect(handlers).toContain('\troute.Put("/media/{medium}/labels", udoAction(&Override.SyncLabels, udoSyncLabels))');
+  });
+
+  it('laravel-rust: validates an update against the stored row with the user in scope, and reads the eager loads\' user beside the search term', async () => {
+    const root = await generateBoard('laravel-rust');
+    const handlers = readFileSync(join(root, 'src/http/handlers/generated/media.rs'), 'utf8');
+    expect(handlers).toContain('wire::validate_update_as(&request, Some(tenant), stored, user).await?');
+    expect(handlers).toContain('    let term = wire::search_term(&request);');
+    expect(handlers).toContain('    query = query.with(Board::notes.query(wire::related_own(Some(tenant), user)));');
+    expect(readFileSync(join(root, 'src/udo/runtime.rs'), 'utf8')).toContain('pub async fn validate_update_as<T>(');
+  });
+});

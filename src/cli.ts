@@ -38,7 +38,7 @@ import {
   type Diagnostic,
 } from './diagnostics.js';
 import { runInit, INIT_BACKENDS, type InitDatabase } from './init.js';
-import { relative, join, resolve } from 'node:path';
+import { dirname, relative, join, resolve } from 'node:path';
 import { existsSync, statSync, writeSync } from 'node:fs';
 
 const program = new Command();
@@ -220,8 +220,12 @@ program
   .description(
     'Parse UDO files (.udo.json JSONC, .pudo.php PHP, .gudo.go Go or .rudo.rs Rust; a file, a directory, a glob or several) and validate them against the v1 schema.',
   )
+  .option(
+    '-o, --out <dir>',
+    'Project root, read for the create migrations that already exist (default: the UDO directory\'s parent when it holds database/ or udo/config.json, else cwd)',
+  )
   .option('--json', 'Print one JSON report on stdout instead of text', false)
-  .action((paths: string[], options: { json: boolean }) => {
+  .action((paths: string[], options: { json: boolean; out?: string }) => {
     const out: Output = new Output(options.json, 'validate');
     const loaded = loadUdos(paths);
     const docs: LoadedUdo[] = [];
@@ -249,7 +253,7 @@ program
     }
     if (docs.length > 1) {
       try {
-        dependencyOrder(docs, { root: process.cwd() });
+        dependencyOrder(docs, { root: options.out !== undefined ? resolve(options.out) : projectRootOf(paths) });
       } catch (e) {
         if (!(e instanceof DependencyCycleError)) throw e;
         out.errors([plainDiagnostic('order', e.message)], `${kleur.red('✗')} ${kleur.bold('Cannot be generated in one run')}:`);
@@ -293,6 +297,18 @@ program
     };
     process.stdout.write(await artifact!.render!(ctx));
   });
+
+/**
+ * The project a UDO path belongs to, for a command without `-o`: the parent
+ * of the UDO directory when it looks like a project root (it holds database/
+ * or udo/config.json), else the directory udo runs in.
+ */
+function projectRootOf(paths: string[]): string {
+  const first = resolve(paths[0] ?? '.');
+  const udoDir = existsSync(first) && statSync(first).isDirectory() ? first : dirname(first);
+  const candidate = dirname(udoDir);
+  return existsSync(join(candidate, 'database')) || existsSync(join(candidate, 'udo', 'config.json')) ? candidate : process.cwd();
+}
 
 interface GenFlags {
   out: string;

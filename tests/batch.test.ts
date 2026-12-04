@@ -469,6 +469,23 @@ describe('udo gen <dir> (CLI)', () => {
     expect(existsSync(join(fresh, 'app'))).toBe(false);
   }, 60_000);
 
+  it('validate orders against the UDO directory\'s project, not the directory it runs in (review N10)', () => {
+    const root = project();
+    // Both tables of a required cycle already exist: the order no longer matters.
+    mkdirSync(join(root, 'database/migrations'), { recursive: true });
+    writeFileSync(join(root, 'database/migrations/2026_01_01_000000_create_teams_table.php'), '<?php\n');
+    writeFileSync(join(root, 'database/migrations/2026_01_01_000001_create_members_table.php'), '<?php\n');
+    writeUdos(root, [doc('Team', { owner_id: fk('members') }), doc('Member', { team_id: fk('teams') })]);
+    const elsewhere = project();
+    const fromOutside = cli(['validate', join(root, 'udo')], elsewhere);
+    expect(fromOutside.status, fromOutside.stdout + fromOutside.stderr).toBe(0);
+    // -o names the project outright; an empty one has no tables, so the cycle is real.
+    expect(cli(['validate', join(root, 'udo'), '-o', root], elsewhere).status).toBe(0);
+    const empty = cli(['validate', join(root, 'udo'), '-o', elsewhere], elsewhere);
+    expect(empty.status).toBe(1);
+    expect(empty.stderr + empty.stdout).toContain('Foreign keys form a cycle');
+  }, 60_000);
+
   it('a cycle stops the batch with the advice', () => {
     const root = project();
     writeUdos(root, [doc('Alpha', { beta_id: fk('betas') }), doc('Beta', { alpha_id: fk('alphas') })]);

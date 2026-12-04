@@ -331,7 +331,8 @@ signed-in user (`hooks.User` / `CurrentUser` on Go, `current_user_id` in `src/ud
 
 `validate`, `gen`, `migrate` and `check` take a file, a directory (top level only), a glob or
 several paths; `init` takes none and `gen-preview` one file. Every command but `gen-preview`
-takes `--json`; every command but `validate` takes `-o <root>` (default: cwd).
+takes `--json`; every command takes `-o <root>` (default: cwd; for `validate`, the UDO
+directory's parent when that is a project).
 
 | Command | Does | Useful flags |
 | --- | --- | --- |

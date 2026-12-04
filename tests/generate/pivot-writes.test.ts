@@ -588,6 +588,76 @@ describe('udo migrate for pivots', () => {
     expect(plan.changes[0]!.diff.added.map((a) => `${a.name} ${a.field.type}`)).toEqual(['created_at timestamp', 'updated_at timestamp']);
   });
 
+  /** Label declaring Board's board_label pivot too, as its snapshot holds it, with Board's columns. */
+  const twoSided = async (): Promise<{ root: string; label: UdoDocument }> => {
+    const { root } = await generateAll('laravel');
+    const board = load('Board');
+    const pivot = structuredClone(board.relationships!.labels!.pivot as UdoPivot);
+    const label: UdoDocument = { ...load('Label'), relationships: { boards: { type: 'belongsToMany', model: 'Board', pivot } } };
+    writeSnapshot(root, label);
+    return { root, label };
+  };
+  const withColour = (doc: UdoDocument, relation: string): UdoDocument => {
+    const next = structuredClone(doc);
+    const pivot = next.relationships![relation]!.pivot as UdoPivot;
+    pivot.columns = { ...pivot.columns, colour: { type: 'string', nullable: true, max: 10 } };
+    return next;
+  };
+
+  it('writes one alter when both sides declare the pivot, from the side first by name', async () => {
+    const { root, label } = await twoSided();
+    const board = planPivotChanges(readSnapshot(root, 'Board')!, withColour(load('Board'), 'labels'), root);
+    expect(board.changes.map((c) => c.spec.table)).toEqual(['board_label']);
+    expect(board.warnings).toEqual([]);
+    const other = planPivotChanges(label, withColour(label, 'boards'), root);
+    expect(other.changes).toEqual([]);
+    expect(other.warnings).toEqual([
+      'Label.boards: pivot board_label adds colour; Board declares the table too, so its alter is written by `udo migrate` on Board (altered through Board), not here.',
+    ]);
+  });
+
+  it('matches a pivot by its table, so a renamed relation keeps its column changes, and reports a dropped one', async () => {
+    const { root } = await generateAll('laravel');
+    const board = withColour(load('Board'), 'labels');
+    const { labels, ...rest } = board.relationships!;
+    const renamed = { ...board, relationships: { ...rest, tags: labels! }, controller: { mode: 'auto' as const } };
+    const plan = planPivotChanges(readSnapshot(root, 'Board')!, renamed, root);
+    expect(plan.changes.map((c) => `${c.spec.relation} ${c.spec.table} +${c.diff.added.map((a) => a.name).join(',')}`)).toEqual([
+      'tags board_label +colour',
+    ]);
+    const dropped = planPivotChanges(readSnapshot(root, 'Board')!, { ...board, relationships: rest, controller: { mode: 'auto' as const } }, root);
+    expect(dropped.changes).toEqual([]);
+    expect(dropped.warnings).toEqual([
+      'Board.labels: the relation is gone from the UDO, and udo migrate does not drop its pivot table board_label; drop it with a migration of your own once nothing uses it.',
+    ]);
+  });
+
+  it('names the column changes made with a key change, which it leaves to the hand-written migration', async () => {
+    const { root } = await generateAll('laravel');
+    const author = load('Author');
+    const pivot = author.relationships!.follows!.pivot as UdoPivot;
+    pivot.relatedPivotKey = 'author_followed_id';
+    pivot.columns = { ...pivot.columns, since: { type: 'date', nullable: true } };
+    const plan = planPivotChanges(readSnapshot(root, 'Author')!, author, root);
+    expect(plan.changes).toEqual([]);
+    expect(plan.warnings[0]).toMatch(/write that migration by hand\. The same edit adds since, which udo migrate leaves to that migration too\.$/);
+  });
+
+  it('warns when the two sides of a pivot do not name its keys as each other\'s mirror image', async () => {
+    const { root } = await generateAll('laravel');
+    const label: UdoDocument = {
+      ...load('Label'),
+      relationships: { boards: { type: 'belongsToMany', model: 'Board', pivot: { table: 'board_label', foreignPivotKey: 'tag_id' } } },
+    };
+    const plan = await planAndGenerate(label, { out: root, backend: 'laravel', now: NOW, reactPage: false });
+    expect(plan.map((a) => a.warning).filter(Boolean).join('\n')).toContain(
+      'board_label: Label.boards names its keys tag_id, board_id and Board.labels names them board_id, label_id, but each side names its own key first, so the two must be the same pair swapped',
+    );
+    const mirrored: UdoDocument = { ...load('Label'), relationships: { boards: { type: 'belongsToMany', model: 'Board', pivot: 'board_label' } } };
+    const fine = await planAndGenerate(mirrored, { out: root, backend: 'laravel', now: NOW, reactPage: false });
+    expect(fine.map((a) => a.warning ?? '').join('\n')).not.toContain('names its keys');
+  });
+
   it('reports a renamed pivot table or key instead of migrating it, and skips a pivot not yet created', async () => {
     const { root } = await generateAll('laravel');
     const author = load('Author');

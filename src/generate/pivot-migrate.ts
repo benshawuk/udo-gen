@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { UdoDocument, UdoField } from '../types.js';
 import { pivotDocument, pivotSpecs, type PivotSpec } from '../utils/pivot.js';
@@ -7,12 +7,15 @@ import { diffUdo, type UdoDiff } from './migration-alter.js';
 /**
  * `udo migrate` for pivot tables (docs/specs/01-pivot-tables.md, "udo
  * migrate"): each inline pivot the UDO declares is diffed against the same
- * relation in the UDO's snapshot, and an added, dropped or renamed
- * (`renamedFrom`) pivot column, or pivot timestamps turned on or off, gives
- * the backend's ordinary alter migration for the pivot table. A pivot whose
- * create migration has not been written yet is not diffed (the snapshot
- * simply records it); a changed table or key name is reported, for a
- * migration of your own.
+ * table in the UDO's snapshot (or, for a renamed table, the same relation),
+ * and an added, dropped or renamed (`renamedFrom`) pivot column, or pivot
+ * timestamps turned on or off, gives the backend's ordinary alter migration
+ * for the pivot table. A pivot whose create migration has not been written
+ * yet is not diffed (the snapshot simply records it). A changed table or key
+ * name is reported, with any column changes made in the same edit, for a
+ * migration of your own, and so is a relation dropped from the UDO. When
+ * both sides of the relation declare the pivot's columns, one side writes
+ * the alter (the first by name) and the other says so.
  */
 
 export interface PivotChange {
@@ -61,26 +64,103 @@ export function hasCreateMigration(root: string, table: string): boolean {
   return walk(dir);
 }
 
+/** What a column diff does, in words: `adds colour; drops note; renames note to remark`. */
+function describeDiff(diff: UdoDiff): string {
+  return [
+    diff.added.length > 0 ? `adds ${diff.added.map((a) => a.name).join(', ')}` : '',
+    diff.removed.length > 0 ? `drops ${diff.removed.map((r) => r.name).join(', ')}` : '',
+    diff.renamed.length > 0 ? `renames ${diff.renamed.map((r) => `${r.from} to ${r.to}`).join(', ')}` : '',
+    diff.changed.length > 0 ? `changes ${diff.changed.map((c) => c.name).join(', ')}` : '',
+  ]
+    .filter(Boolean)
+    .join('; ');
+}
+
+const diffSize = (d: UdoDiff) => d.added.length + d.removed.length + d.renamed.length + d.changed.length;
+
+/** Every other UDO's snapshot in udo/.snapshots: what the other side of a pivot last declared. */
+function otherSnapshots(root: string, resource: string): UdoDocument[] {
+  const dir = join(root, 'udo', '.snapshots');
+  if (!existsSync(dir)) return [];
+  const docs: UdoDocument[] = [];
+  for (const name of readdirSync(dir).sort()) {
+    if (!name.endsWith('.snapshot.json')) continue;
+    try {
+      const doc = JSON.parse(readFileSync(join(dir, name), 'utf8')) as UdoDocument;
+      if (doc && typeof doc.resource === 'string' && doc.fields && doc.resource !== resource) docs.push(doc);
+    } catch {
+      // A snapshot that does not parse declares nothing.
+    }
+  }
+  return docs;
+}
+
+/**
+ * The resource whose `udo migrate` writes a pivot table's alters: of the
+ * sides that declare the table's columns or timestamps (this UDO as it now
+ * is, every other as its snapshot holds it), the first by name, so that when
+ * both sides declare the columns, as keeping them in agreement asks, one
+ * alter is written, not two.
+ */
+function alterOwner(spec: PivotSpec, others: UdoDocument[]): string {
+  const sides = [spec, ...others.flatMap((doc) => pivotSpecs(doc).filter((o) => o.table === spec.table && o.migration))];
+  const declaring = sides.filter((s) => s.extended).map((s) => s.owner);
+  return [...new Set(declaring.length > 0 ? declaring : [spec.owner])].sort()[0]!;
+}
+
 export function planPivotChanges(snapshot: UdoDocument, current: UdoDocument, root: string): PivotMigrationPlan {
   const changes: PivotChange[] = [];
   const warnings: string[] = [];
-  const before = new Map(pivotSpecs(snapshot).map((spec) => [spec.relation, spec]));
+  const olds = pivotSpecs(snapshot);
+  const matched = new Set<PivotSpec>();
+  // A pivot is the same table across snapshots, whatever its relation is now
+  // called; a renamed table falls back to the relation's name.
+  const previous = (spec: PivotSpec): PivotSpec | undefined => {
+    const found =
+      olds.find((o) => !matched.has(o) && o.table === spec.table) ?? olds.find((o) => !matched.has(o) && o.relation === spec.relation);
+    if (found) matched.add(found);
+    return found;
+  };
+  const others = otherSnapshots(root, current.resource);
   for (const spec of pivotSpecs(current)) {
-    const old = before.get(spec.relation);
+    const old = previous(spec);
     // A new relation's pivot is created by `udo gen`; one owned elsewhere is the app's to change.
     if (!old || !spec.migration || !old.migration) continue;
     if (!hasCreateMigration(root, old.table)) continue;
     const where = `${current.resource}.${spec.relation}`;
+    const renamed = old.relation !== spec.relation ? ` (the relation was ${old.relation})` : '';
     if (old.table !== spec.table || old.ownKey !== spec.ownKey || old.relatedKey !== spec.relatedKey) {
+      // The columns are compared as if the table and keys had stayed, so the warning can name them too.
+      const columns = diffUdo(
+        pivotMigrationView({ ...old, table: spec.table, ownKey: spec.ownKey, relatedKey: spec.relatedKey }),
+        pivotMigrationView(spec),
+      );
+      const also = diffSize(columns) > 0 ? ` The same edit ${describeDiff(columns)}, which udo migrate leaves to that migration too.` : '';
       warnings.push(
-        `${where}: the pivot's table or keys changed (${old.table}: ${old.ownKey}, ${old.relatedKey} -> ${spec.table}: ${spec.ownKey}, ${spec.relatedKey}); udo migrate does not rename a pivot table or its keys, so write that migration by hand.`,
+        `${where}${renamed}: the pivot's table or keys changed (${old.table}: ${old.ownKey}, ${old.relatedKey} -> ${spec.table}: ${spec.ownKey}, ${spec.relatedKey}); udo migrate does not rename a pivot table or its keys, so write that migration by hand.${also}`,
       );
       continue;
     }
     const views = { before: pivotMigrationView(old), after: pivotMigrationView(spec) };
     const diff = diffUdo(views.before, views.after);
-    if (diff.added.length + diff.removed.length + diff.renamed.length + diff.changed.length === 0) continue;
+    if (diffSize(diff) === 0) continue;
+    const owner = alterOwner(spec, others);
+    if (owner !== current.resource) {
+      warnings.push(
+        `${where}${renamed}: pivot ${spec.table} ${describeDiff(diff)}; ${owner} declares the table too, so its alter is written by \`udo migrate\` on ${owner} (altered through ${owner}), not here.`,
+      );
+      continue;
+    }
     changes.push({ spec, ...views, diff });
+  }
+  // A pivot the UDO no longer declares at all: its table stays.
+  for (const old of olds) {
+    if (matched.has(old) || !old.migration || !hasCreateMigration(root, old.table)) continue;
+    const kept = others.some((doc) => pivotSpecs(doc).some((o) => o.table === old.table));
+    warnings.push(
+      `${current.resource}.${old.relation}: the relation is gone from the UDO, and udo migrate does not drop its pivot table ${old.table}` +
+        (kept ? ' (another UDO still declares it).' : '; drop it with a migration of your own once nothing uses it.'),
+    );
   }
   return { changes, warnings };
 }

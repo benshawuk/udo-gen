@@ -89,6 +89,45 @@ describe('--json', () => {
     expect(gen.errors[0].message).toContain("Unknown backend 'django'");
   }, 30_000);
 
+  it('a usage error is exit 2 and, with --json, one JSON report', () => {
+    const root = project({ Tag: tag });
+    const missing = report(cli(['gen', '--json'], root));
+    expect(missing).toMatchObject({ command: 'gen', ok: false, exitCode: 2 });
+    expect(missing.errors[0]).toMatchObject({ stage: 'usage', message: "missing required argument 'paths'" });
+    expect(missing.errors[0].hint).toContain('udo gen --help');
+    const unknown = report(cli(['gen', 'udo/', '--json', '--bogus'], root));
+    expect(unknown).toMatchObject({ command: 'gen', exitCode: 2 });
+    expect(unknown.errors[0].message).toContain("unknown option '--bogus'");
+    const text = cli(['gen'], root);
+    expect(text.status).toBe(2);
+    expect(text.stderr).toContain("missing required argument 'paths'");
+    expect(cli(['--version'], root).status).toBe(0);
+  }, 60_000);
+
+  it('a missing path names the file', () => {
+    const root = project({ Tag: tag });
+    const gen = report(cli(['gen', 'udo/Nope.udo.json', 'udo/Tag.udo.json', '--json'], root));
+    expect(gen.exitCode).toBe(1);
+    expect(gen.errors[0]).toMatchObject({ file: 'udo/Nope.udo.json', stage: 'read', message: 'no such file or directory' });
+  }, 30_000);
+
+  it('single and batch gen give one summary shape; gen and check warn while the API is public', () => {
+    const root = project({ Tag: tag });
+    const single = report(cli(['gen', 'udo/Tag.udo.json', '--json'], root));
+    const batch = report(cli(['gen', 'udo/', '--json'], root));
+    expect(Object.keys(single.summary)).toEqual(['resources', 'written', 'unchanged', 'skipped']);
+    expect(Object.keys(batch.summary)).toEqual(Object.keys(single.summary));
+    expect(batch.summary.written).toBe(0);
+    const open = (r: { warnings: { message: string }[] }) => r.warnings.some((w) => w.message.startsWith('The generated API is public'));
+    expect(open(single)).toBe(true);
+    expect(open(batch)).toBe(true);
+    expect(open(report(cli(['check', 'udo/', '--json'], root)))).toBe(true);
+    writeFileSync(join(root, 'udo/config.json'), '{ "routes": { "middleware": ["auth:sanctum"] } }');
+    const shut = report(cli(['gen', 'udo/', '--json'], root));
+    expect(open(shut)).toBe(false);
+    expect(open(report(cli(['check', 'udo/', '--json'], root)))).toBe(false);
+  }, 90_000);
+
   it('plain-text validation names the file, the path and the fix', () => {
     const root = project({ Bad: { udoVersion: 1, resource: 'Bad', fields: { title: { type: 'strng' } } } });
     const result = cli(['validate', 'udo/Bad.udo.json'], root);

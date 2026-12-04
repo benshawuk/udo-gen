@@ -52,16 +52,21 @@ export interface CheckReport {
    * migration adds, a Pivot class no longer generated.
    */
   warnings: string[];
-  /** 0 fresh, 1 stale or unresolved. (Bad input throws a CheckInputError, which is exit 2.) */
+  /** 0 fresh, 1 stale or unresolved. (Bad input throws a CheckInputError, which carries its own exit code.) */
   exitCode: 0 | 1;
 }
 
-/** Bad input: an unreadable config, an unparsable UDO, an unknown backend or target. Exit 2. */
+/**
+ * Bad input: an unreadable or invalid UDO, or a cycle that cannot be broken
+ * (exit 1, as `udo gen` and `udo validate`); an invalid config, or a run that
+ * cannot be planned (exit 2).
+ */
 export class CheckInputError extends Error {
   readonly diagnostics: Diagnostic[];
   constructor(
     readonly problems: string[],
     diagnostics?: Diagnostic[],
+    readonly exitCode: 1 | 2 = 2,
   ) {
     super(problems.join('\n'));
     this.name = 'CheckInputError';
@@ -100,9 +105,9 @@ export async function checkProject(paths: string[], options: CheckOptions): Prom
     config = options.config ?? loadProjectConfig(resolve(options.out));
   } catch (e) {
     inputDiagnostics.push(plainDiagnostic('config', e instanceof Error ? e.message : String(e)));
-    throw new CheckInputError(inputDiagnostics.map(diagnosticText), inputDiagnostics);
+    throw new CheckInputError(inputDiagnostics.map(diagnosticText), inputDiagnostics, 2);
   }
-  if (inputDiagnostics.length > 0) throw new CheckInputError(inputDiagnostics.map(diagnosticText), inputDiagnostics);
+  if (inputDiagnostics.length > 0) throw new CheckInputError(inputDiagnostics.map(diagnosticText), inputDiagnostics, 1);
 
   const genOptions: GenOptions = { ...options, config, dryRun: true, now: CHECK_CLOCK };
   const helpers = createEmitHelpers(true);

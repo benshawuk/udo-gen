@@ -264,3 +264,23 @@ export function configProblems(config: ProjectConfig): string[] {
   }
   return problems;
 }
+
+/**
+ * The warning every `udo gen` and `udo check` prints while the generated
+ * routes have no middleware (no `routes.middleware`, or an empty one, and for
+ * laravel-rust no `rust.middleware` either): anyone can then read and write
+ * every generated resource. Null once some middleware is named.
+ */
+export function publicApiWarning(config: ProjectConfig, backend: string): string | null {
+  const middleware = backend === 'laravel-rust' && config.rust?.middleware?.length ? config.rust.middleware : config.routes?.middleware;
+  if (middleware && middleware.length > 0) return null;
+  const how: Record<string, string> = {
+    laravel: '"routes": { "middleware": ["auth:sanctum"] } with Sanctum installed',
+    'laravel-go': '"routes": { "middleware": ["auth"] } and hooks.User in udogen/hooks/hooks.go',
+    'laravel-rust': '"routes": { "middleware": ["auth"] } and "rust": { "guard": "..." } naming your RequestGuard',
+  };
+  return (
+    'The generated API is public: routes.middleware in udo/config.json names no middleware, so anyone can list, create, change and delete every generated resource. ' +
+    `Put it behind auth before it is reachable (${how[backend] ?? 'routes.middleware'}; the udo-author skill has the recipe).`
+  );
+}

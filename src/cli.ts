@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-import { Command } from 'commander';
+import { Command, CommanderError } from 'commander';
 import kleur from 'kleur';
 import { gudoSetupHint } from './generate/go/names.js';
 import { parseUdoFile } from './parse.js';
 import { documentWarnings } from './authoring/result.js';
-import { loadProjectConfig, resolveFrontendSettings, type ProjectConfig } from './config.js';
+import { loadProjectConfig, publicApiWarning, resolveFrontendSettings, type ProjectConfig } from './config.js';
 import { planAndGenerate, planMigration, type PlannedAction } from './generate/index.js';
 import {
   backendNames,
@@ -191,6 +191,19 @@ function loadOrFail(out: Output, paths: string[], what: string): { docs: LoadedU
   }
   return loaded;
 }
+
+/** Whether this run reports as JSON: decided from argv, so a usage error commander raises reports as JSON too. */
+const JSON_MODE = process.argv.includes('--json');
+
+// Usage errors (a missing argument, an unknown option) come back here as a
+// CommanderError instead of exiting, so they exit 2 and, with --json, report
+// as one JSON object like every other failure.
+program.exitOverride();
+program.configureOutput({
+  writeErr: (text) => {
+    if (!JSON_MODE) process.stderr.write(text);
+  },
+});
 
 program
   .name('udo')
@@ -452,6 +465,10 @@ program
       const hint = gudoSetupHint(options.out, docs[0]?.path ?? paths[0]!);
       if (hint) out.warn(`${hint} \`udo init\` adds them.`);
     }
+    if (docs.some((d) => d.doc.typeOnly !== true)) {
+      const open = publicApiWarning(config, backend.name);
+      if (open) out.warn(open);
+    }
     out.finish(0);
   });
 
@@ -693,7 +710,7 @@ program
         const diagnostics =
           e instanceof CheckInputError ? e.diagnostics : [plainDiagnostic('check', e instanceof Error ? e.message : String(e))];
         out.errors(diagnostics, `${kleur.red('✗')} ${kleur.bold('Cannot check')}:`);
-        out.finish(2);
+        out.finish(e instanceof CheckInputError ? e.exitCode : 2);
       }
 
       out.report.resources = report.documents.map((d) => ({ resource: d.resource, file: displayPath(d.path) }));
@@ -725,6 +742,10 @@ program
         if (d.file) out.log(`    ${kleur.dim(`in ${d.file}${d.path ? ` at ${d.path}` : ''}`)}`);
       }
       for (const warning of report.warnings) out.warn(warning);
+      if (!options.frontendOnly && report.documents.length > 0) {
+        const open = publicApiWarning(config, backend.name);
+        if (open) out.warn(open);
+      }
 
       const n = report.documents.length;
       out.report.summary = { resources: n, stale: report.stale.length, errors: report.errors.length };
@@ -799,22 +820,33 @@ program
   );
 
 program.parseAsync(process.argv).catch((err) => {
-  const json = process.argv.includes('--json');
-  const message = err instanceof Error ? err.message : String(err);
-  if (json) {
-    const command = process.argv[2] ?? '';
+  // --help and --version end here too, having printed what was asked.
+  if (err instanceof CommanderError && (err.code === 'commander.helpDisplayed' || err.code === 'commander.version' || err.code === 'commander.help')) {
+    process.exit(err.exitCode);
+  }
+  // A usage error (exit 2) was printed by commander in text mode; an error
+  // from a command's own code is internal (exit 1).
+  const usage = err instanceof CommanderError;
+  const exitCode = usage ? 2 : 1;
+  const message = (err instanceof Error ? err.message : String(err)).replace(/^error: /, '');
+  if (JSON_MODE) {
+    const command = program.commands.find((c) => process.argv.slice(2).includes(c.name()))?.name() ?? process.argv[2] ?? '';
     const report: Report = {
       udo: REPORT_VERSION,
       command,
       ok: false,
-      exitCode: 1,
+      exitCode,
       files: [],
       warnings: [],
-      errors: [plainDiagnostic('internal', message)],
+      errors: [
+        plainDiagnostic(usage ? 'usage' : 'internal', message, {
+          hint: usage ? `Run \`udo ${command ? `${command} ` : ''}--help\` for the arguments and options.` : null,
+        }),
+      ],
     };
     writeStdoutSync(`${JSON.stringify(report, null, 2)}\n`);
-  } else {
+  } else if (!usage) {
     console.error(kleur.red(`udo: ${message}`));
   }
-  process.exit(1);
+  process.exit(exitCode);
 });

@@ -18,7 +18,12 @@ import { formatStamp, nextStampTime, stampTime } from './migration-stamp.js';
  * its migration is written by the first `udo gen` run that finds a create
  * migration for both, stamped one second after the later of the two (and on
  * past any migration already at that second): the stamp follows from the
- * endpoints, never from the order the UDOs were generated in. Every run
+ * endpoints, never from the order the UDOs were generated in. When either
+ * table's create migration is new in the run (written, or re-dated, by it),
+ * the pivot is dated after every migration instead, as any new migration: a
+ * new table's create can be dated before migrations that already exist (a
+ * parent placed before its child), and a pivot has no dependents, so last
+ * is always safe. Every run
  * considers its own UDO's relations and those of every UDO snapshot in
  * udo/.snapshots, so generating the second endpoint writes the pivot even
  * when only the first declares the relation. When both sides declare it, the
@@ -39,7 +44,8 @@ import { formatStamp, nextStampTime, stampTime } from './migration-stamp.js';
  *   table at all (a name held in a variable or constant), or the pivot would
  *   be dated before the newest migration the app already has, which only
  *   happens when both tables are old and the app has moved on since (a fresh
- *   project writes the pivot in the same run as its later table). Either way
+ *   project writes the pivot in the same run as its later table, and a table
+ *   new in the run dates the pivot last). Either way
  *   the plan says so and names both choices.
  */
 export interface PivotMigrationFormat {
@@ -300,9 +306,18 @@ export async function planPivotMigrations(
 
     let file = existing?.name ?? null;
     let time = 0;
+    // A table whose create migration this run wrote (or re-dated).
+    const fresh = helpers.wrote?.(ownerFile.path) === true || helpers.wrote?.(relatedFile.path) === true;
     if (!file) {
-      time = Math.max(stampTime(ownerFile.name) ?? 0, stampTime(relatedFile.name) ?? 0) + 1000;
-      while (files.some((f) => f.name.startsWith(`${stampOf(time)}_`))) time += 1000;
+      if (fresh) {
+        time = nextStampTime(
+          files.map((f) => f.name),
+          ctx.now,
+        );
+      } else {
+        time = Math.max(stampTime(ownerFile.name) ?? 0, stampTime(relatedFile.name) ?? 0) + 1000;
+        while (files.some((f) => f.name.startsWith(`${stampOf(time)}_`))) time += 1000;
+      }
       file = `${stampOf(time)}_create_${spec.table}_table${format.ext}`;
     }
     if (!existing && !spec.migrationDeclared) {
@@ -325,7 +340,7 @@ export async function planPivotMigrations(
         return t !== null && t > (best ? (stampTime(best.name) ?? 0) : 0) ? f : best;
       }, null);
       const onDisk = existsSync(ownerFile.path) && existsSync(relatedFile.path);
-      if (newest && (stampTime(newest.name) ?? 0) > time && onDisk) {
+      if (!fresh && newest && (stampTime(newest.name) ?? 0) > time && onDisk) {
         skip(
           'SKIP-PIVOT-UNCONFIRMED',
           dir,

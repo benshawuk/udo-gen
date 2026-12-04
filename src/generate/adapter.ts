@@ -111,6 +111,8 @@ export interface EmitHelpers {
    * `udo check` the disk is left alone. Returns true when it (would have) removed one.
    */
   remove(path: string): boolean;
+  /** Whether this run wrote (or, under --dry-run and `udo check`, would have written) the file. */
+  wrote?(path: string): boolean;
 }
 
 interface ArtifactBase {

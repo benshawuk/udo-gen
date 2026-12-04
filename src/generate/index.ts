@@ -108,6 +108,9 @@ export function createEmitHelpers(dryRun: boolean): EmitHelpers & { planned: Rea
       for (const path of planned.keys()) if (dirname(path) === dir) names.add(basename(path));
       return [...names].sort();
     },
+    wrote(path) {
+      return planned.has(path);
+    },
     remove(path) {
       if (read(path) === null) return false;
       planned.delete(path);

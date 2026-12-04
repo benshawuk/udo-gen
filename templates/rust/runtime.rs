@@ -544,7 +544,11 @@ pub fn search(columns: &[&str], term: &str) -> laravel::Result<laravel::db::Cond
     }
     pattern.push('%');
     Ok(laravel::db::any(columns.iter().map(|column| {
-        let quoted = laravel::db::identifier::quote(driver, column);
+        // A UDO field name is `[a-z][a-z0-9_]*`, so quoting needs no escapes.
+        let quoted = match driver {
+            laravel::db::Driver::MySql | laravel::db::Driver::MariaDb => format!("`{column}`"),
+            _ => format!("\"{column}\""),
+        };
         let lowered = laravel::db::expr(laravel::db::raw!(laravel::db::sqlx::AssertSqlSafe(format!(
             "lower({quoted})"
         ))));

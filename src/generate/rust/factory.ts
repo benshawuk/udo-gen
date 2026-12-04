@@ -115,7 +115,7 @@ export function renderFactory(
     }
     if (rel && rel.model !== r.resource) {
       plainKeys.push(`\`${c.ident}\` (${rel.model})`);
-      fields.push(`            ${c.ident}: 1,`);
+      fields.push(`            ${c.ident}: ${c.nullable ? 'Some(1)' : '1'},`);
       continue;
     }
     const value = fakeValue(c);

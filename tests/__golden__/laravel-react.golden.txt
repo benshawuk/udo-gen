@@ -3827,7 +3827,7 @@ class ArticleFactory extends Factory
     {
         return [
             'title' => fake()->text(50),
-            'slug' => rtrim(substr(fake()->slug(), 0, 255), '-'),
+            'slug' => rtrim(substr(fake()->unique()->slug(), 0, 255), '-'),
             'body' => fake()->paragraphs(3, true),
             'excerpt' => fake()->paragraph(),
             'status' => 'draft',
@@ -3835,7 +3835,7 @@ class ArticleFactory extends Factory
             'rating' => (string) fake()->randomFloat(2, 0, 9999),
             'is_featured' => false,
             'metadata' => ['example' => fake()->word()],
-            'external_id' => fake()->uuid(),
+            'external_id' => fake()->unique()->uuid(),
             'author_id' => \App\Models\User::factory(),
             'published_at' => null,
         ];
@@ -4020,7 +4020,7 @@ class LedgerFactory extends Factory
     public function definition(): array
     {
         return [
-            'reference' => fake()->text(32),
+            'reference' => fake()->unique()->text(32),
             'state' => 'open',
             'balance' => (string) fake()->randomFloat(2, 0, 9999),
             'recorded_at' => fake()->dateTime(),
@@ -4055,7 +4055,7 @@ class OrderFactory extends Factory
     public function definition(): array
     {
         return [
-            'reference' => fake()->text(32),
+            'reference' => fake()->unique()->text(32),
             'customer_id' => \App\Models\User::factory(),
             'status' => 'pending',
             'subtotal' => (string) fake()->randomFloat(2, 0, 9999),
@@ -4101,7 +4101,7 @@ class PersonFactory extends Factory
             'last_name' => fake()->text(50),
             'email' => fake()->safeEmail(),
             'company_id' => null,
-            'ssn' => fake()->uuid(),
+            'ssn' => fake()->unique()->uuid(),
         ];
     }
 }
@@ -4134,7 +4134,7 @@ class ProductFactory extends Factory
     {
         return [
             'title' => fake()->text(50),
-            'slug' => rtrim(substr(fake()->slug(), 0, 255), '-'),
+            'slug' => rtrim(substr(fake()->unique()->slug(), 0, 255), '-'),
             'description' => fake()->paragraph(),
             'price' => (string) fake()->randomFloat(2, 0, 9999),
             'status' => 'draft',
@@ -4212,7 +4212,7 @@ class ProjectFactory extends Factory
             'organisation_id' => \App\Models\Organisation::factory(),
             'owner_id' => \App\Models\User::factory(),
             'client_id' => null,
-            'name' => fake()->text(50),
+            'name' => fake()->unique()->text(50),
             'code' => fake()->uuid(),
             'budget' => (string) fake()->randomFloat(2, 0, 9999),
             'hours' => fake()->randomFloat(2, 0, 9999),
@@ -4255,7 +4255,7 @@ class TagFactory extends Factory
     public function definition(): array
     {
         return [
-            'name' => fake()->text(50),
+            'name' => fake()->unique()->text(50),
             'slug' => rtrim(substr(fake()->slug(), 0, 60), '-'),
         ];
     }

@@ -13,6 +13,15 @@ const eta = new Eta({ views: templateDir, autoEscape: false, autoTrim: false });
 const TEMPORAL_TYPES = new Set(['date', 'dateTime', 'timestamp', 'time']);
 
 function fakeForField(name: string, field: UdoField): string {
+  const expression = fakeExpression(name, field);
+  // A unique column draws from Faker's unique set, as the Go and Rust
+  // factories do, so two rows never collide on its index. An enum or a boolean
+  // has too few values to draw from that way.
+  const drawable = field.default === undefined && !Array.isArray(field.values) && field.type !== 'boolean' && field.type !== 'foreignId';
+  return field.unique === true && drawable ? expression.replace('fake()->', 'fake()->unique()->') : expression;
+}
+
+function fakeExpression(name: string, field: UdoField): string {
   if (field.default !== undefined) {
     if (field.default === null) return 'null';
     if (typeof field.default === 'boolean') return field.default ? 'true' : 'false';
@@ -151,9 +160,13 @@ export function buildFactoryContext(doc: UdoDocument): FactoryContext {
     .map(([name, field]) => {
       // Of an exclusive group, the first column holds the row's one value and
       // the others stay empty, so a factory row is always a valid one.
+      // A `default: null` is how a nullable column is often written, not a
+      // value: the filled column ignores it, as the Go and Rust factories do.
       const role = exclusiveRole(doc, name);
       const expression =
-        role === 'empty' ? 'null' : fakeForField(name, role === 'fill' ? { ...field, nullable: false } : field);
+        role === 'empty'
+          ? 'null'
+          : fakeForField(name, role === 'fill' ? { ...field, nullable: false, default: field.default ?? undefined } : field);
       return { name, expression };
     });
   return { resource: doc.resource, rows };

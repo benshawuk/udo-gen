@@ -1367,27 +1367,33 @@ function fakeValue(f: GoField, imports: Set<string>, r: GoResource): string {
     imports.add(`${r.module}/udogen`);
     return `udogen.Clip(${expr}, ${n})`;
   };
+  // A unique column draws from the faker's unique set, as the PHP and Rust
+  // factories do, so two rows never collide on its index.
+  const unique = field.unique === true;
+  const faker = unique ? 'fake.Unique()' : 'fake';
   switch (field.format) {
     case 'email':
       return clip('fake.Unique().Email()', max);
     case 'url':
-      return clip('fake.URL()', max);
+      return clip(`${faker}.URL()`, max);
     case 'uuid':
       return 'fake.UUID()';
     case 'slug':
-      return clip('fake.Slug()', max);
+      return clip(`${faker}.Slug()`, max);
     case 'ipAddress':
       return 'fake.IPv4()';
     case 'phone':
-      return clip('fake.PhoneNumber()', max);
+      return clip(`${faker}.PhoneNumber()`, max);
   }
   switch (field.type) {
     case 'string':
-      if (typeof field.length === 'number') return `fake.Alphanumeric(${field.length})`;
+      if (typeof field.length === 'number') return `${faker}.Alphanumeric(${field.length})`;
+      if (unique) return clip('fake.Unique().Slug()', max);
       return clip('fake.Sentence()', Math.min(max ?? 255, 50));
     case 'text':
     case 'mediumText':
     case 'longText':
+      if (unique) return clip('fake.Unique().Slug()', max);
       return clip('fake.Paragraph()', max);
     case 'uuid':
       return 'fake.UUID()';
@@ -1418,7 +1424,7 @@ function fakeValue(f: GoField, imports: Set<string>, r: GoResource): string {
       return '[]byte(fake.Alphanumeric(16))';
     default:
       if (isNumeric(field.type)) {
-        return `int64(fake.Number(${Math.ceil(field.min ?? 1)}, ${Math.floor(field.max ?? 1000)}))`;
+        return `int64(${faker}.Number(${Math.ceil(field.min ?? 1)}, ${Math.floor(field.max ?? 1000)}))`;
       }
       return 'fake.Word()';
   }

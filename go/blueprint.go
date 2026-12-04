@@ -11,9 +11,10 @@ package gudo
 // Field names are the snake_case column names, exactly as they appear in the
 // document.
 type Blueprint struct {
-	names   []string
-	fields  map[string]*Field
-	indexes []*CompositeIndex
+	names     []string
+	fields    map[string]*Field
+	indexes   []*CompositeIndex
+	exclusive []*ExclusiveGroup
 }
 
 func newBlueprint() *Blueprint {
@@ -173,6 +174,40 @@ func (b *Blueprint) addIndex(columns []string, unique bool) *CompositeIndex {
 	i := &CompositeIndex{columns: append([]string(nil), columns...), unique: unique}
 	b.indexes = append(b.indexes, i)
 	return i
+}
+
+// ExclusiveGroup is a group of nullable columns of which at most one holds a
+// value. The factories fill the first and leave the others null.
+type ExclusiveGroup struct {
+	columns  []string
+	required bool
+}
+
+// Required means exactly one of the columns holds a value, not at most one.
+func (g *ExclusiveGroup) Required() *ExclusiveGroup { g.required = true; return g }
+
+// Exclusive declares nullable columns of which at most one holds a value,
+// such as a start instant or a start day.
+func (b *Blueprint) Exclusive(columns ...string) *ExclusiveGroup {
+	if len(columns) < 2 {
+		failAt(1, "An exclusive group needs at least 2 columns.")
+	}
+	g := &ExclusiveGroup{columns: append([]string(nil), columns...)}
+	b.exclusive = append(b.exclusive, g)
+	return g
+}
+
+func (b *Blueprint) exclusiveArray() []any {
+	out := make([]any, 0, len(b.exclusive))
+	for _, g := range b.exclusive {
+		o := newObject()
+		o.set("columns", g.columns)
+		if g.required {
+			o.set("required", true)
+		}
+		out = append(out, o)
+	}
+	return out
 }
 
 func (b *Blueprint) fieldsObject() *object {

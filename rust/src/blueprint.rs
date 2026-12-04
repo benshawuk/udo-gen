@@ -32,6 +32,32 @@ impl Index {
     }
 }
 
+/// A group of nullable columns of which at most one holds a value, returned
+/// by [`Blueprint::exclusive`]. The factories fill the first and leave the
+/// others null.
+#[derive(Clone, Debug)]
+pub struct Exclusive {
+    columns: Vec<String>,
+    required: bool,
+}
+
+impl Exclusive {
+    /// Exactly one of the columns holds a value, not at most one.
+    pub fn required(&mut self) -> &mut Self {
+        self.required = true;
+        self
+    }
+
+    fn to_json(&self) -> Json {
+        let mut out = Json::object();
+        out.set("columns", Json::strings(&self.columns));
+        if self.required {
+            out.set("required", Json::Bool(true));
+        }
+        out
+    }
+}
+
 /// Collects the fields (in declaration order) and composite indexes. One
 /// method per UDO primitive, named in snake_case: `t.unsigned_tiny_integer(..)`
 /// declares `"type": "unsignedTinyInteger"`.
@@ -39,6 +65,7 @@ impl Index {
 pub struct Blueprint {
     fields: Vec<(String, Field)>,
     indexes: Vec<Index>,
+    exclusive: Vec<Exclusive>,
 }
 
 macro_rules! type_methods {
@@ -135,6 +162,30 @@ impl Blueprint {
         }
         self.indexes.push(Index { columns, unique, name: None });
         self.indexes.last_mut().expect("just pushed")
+    }
+
+    /// Nullable columns of which at most one holds a value (two or more),
+    /// such as a start instant or a start day.
+    #[track_caller]
+    pub fn exclusive<I, S>(&mut self, columns: I) -> &mut Exclusive
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        let columns = strings(columns);
+        if columns.len() < 2 {
+            panic!("An exclusive group needs at least 2 columns.");
+        }
+        self.exclusive.push(Exclusive { columns, required: false });
+        self.exclusive.last_mut().expect("just pushed")
+    }
+
+    pub(crate) fn exclusive_json(&self) -> Option<Json> {
+        if self.exclusive.is_empty() {
+            None
+        } else {
+            Some(Json::Arr(self.exclusive.iter().map(Exclusive::to_json).collect()))
+        }
     }
 
     pub(crate) fn fields_json(&self) -> Json {

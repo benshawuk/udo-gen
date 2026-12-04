@@ -34,10 +34,21 @@ export type ControllerConfig =
   | {
       mode: 'auto';
       eagerLoad?: string[];
+      /** Reserved: accepted but not generated yet (docs/SPEC.md section 3.4). */
       scopes?: string[];
       defaultSort?: string;
+      /**
+       * Text columns index() searches with `?q=`: a row matches when any of
+       * them contains the term, ignoring case (docs/WIRE.md section 10.1).
+       */
       search?: string[];
       pageSize?: number;
+      /**
+       * false: index() answers the whole collection as `{ data: [...] }`, with
+       * no links or meta. For collections bounded by the product, never ones
+       * that grow with time. Cannot be combined with pageSize. Default true.
+       */
+      paginate?: boolean;
       /**
        * FK column tying each row to auth()->id(). The generated controller
        * scopes index() to the owner, forces the column on store(), and 404s
@@ -152,6 +163,15 @@ export interface UdoIndex {
   name?: string;
 }
 
+/**
+ * A group of nullable columns of which at most one holds a value, or exactly
+ * one when `required`. The factories fill the first and leave the rest null.
+ */
+export interface UdoExclusiveGroup {
+  columns: string[];
+  required?: boolean;
+}
+
 export interface UdoFormView {
   fields?: string[];
   layout?: 'single-column' | 'two-column';
@@ -263,6 +283,8 @@ export interface UdoDocument {
   softDeletes?: boolean;
   timestamps?: boolean;
   indexes?: UdoIndex[];
+  /** Groups of nullable columns of which at most one holds a value. */
+  exclusive?: UdoExclusiveGroup[];
   controller?: ControllerConfig;
   transformer?: 'auto' | 'custom';
   request?: 'auto' | 'custom';

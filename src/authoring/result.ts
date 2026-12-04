@@ -80,6 +80,9 @@ export function validateDocument(absolute: string, document: unknown): ParseResu
     // The type-only exclusions are an if/then/not, whose own messages ("must
     // NOT be valid") say nothing useful: name each property instead.
     const typeOnly = typeOnlyProblems(document);
+    // paginate: false with a pageSize fails the controller's oneOf through a
+    // not, which says nothing useful: say it plainly instead.
+    const paging = pagingProblems(document);
     return {
       ok: false,
       filePath: absolute,
@@ -90,8 +93,10 @@ export function validateDocument(absolute: string, document: unknown): ParseResu
           .filter((error) => error.keyword !== 'oneOf' || !all.some(
             (detail) => detail !== error && detail.instancePath.startsWith(error.instancePath),
           ))
+          .filter((error) => paging.length === 0 || !(error.keyword === 'oneOf' && error.instancePath === '/controller'))
           .map(formatAjvError),
         ...typeOnly,
+        ...paging,
       ],
     };
   }
@@ -100,6 +105,8 @@ export function validateDocument(absolute: string, document: unknown): ParseResu
     ...routeKeyProblems(document as UdoDocument),
     ...modelTypeProblems(document as UdoDocument),
     ...pivotProblems(document as UdoDocument),
+    ...searchProblems(document as UdoDocument),
+    ...exclusiveProblems(document as UdoDocument),
   ];
   if (semantic.length > 0) {
     return { ok: false, filePath: absolute, stage: 'schema', errors: semantic };
@@ -113,6 +120,67 @@ export function validateDocument(absolute: string, document: unknown): ParseResu
 }
 
 const ROUTE_KEY_TYPES = new Set(['string', 'text', 'mediumText', 'longText']);
+
+/** The field types `controller.search` may name: text, which every database lower-cases alike. */
+export const SEARCH_TYPES = ROUTE_KEY_TYPES;
+
+function pagingProblems(document: unknown): string[] {
+  if (typeof document !== 'object' || document === null) return [];
+  const controller = (document as Record<string, unknown>).controller;
+  if (typeof controller !== 'object' || controller === null) return [];
+  const knobs = controller as Record<string, unknown>;
+  return knobs.paginate === false && 'pageSize' in knobs
+    ? ['/controller: paginate: false returns the whole collection, so it takes no pageSize; remove one of them']
+    : [];
+}
+
+/**
+ * What the schema cannot say about `controller.search`: every column is a
+ * declared text field, named once.
+ */
+export function searchProblems(doc: UdoDocument): string[] {
+  const controller = doc.controller;
+  if (typeof controller !== 'object' || controller.search === undefined) return [];
+  const problems: string[] = [];
+  const seen = new Set<string>();
+  controller.search.forEach((column, i) => {
+    const field = doc.fields[column];
+    if (seen.has(column)) problems.push(`/controller/search/${i}: '${column}' is listed twice`);
+    seen.add(column);
+    if (field === undefined) {
+      problems.push(`/controller/search/${i}: '${column}' is not a declared field`);
+    } else if (!SEARCH_TYPES.has(field.type)) {
+      problems.push(
+        `/controller/search/${i}: '${column}' is a ${field.type}; search reads text columns only (string, text, mediumText, longText)`,
+      );
+    }
+  });
+  return problems;
+}
+
+/**
+ * What the schema cannot say about `exclusive`: every column is a declared,
+ * nullable field (a non-null column always holds a value, so it could never
+ * be the one left empty), and a column belongs to one group at most.
+ */
+export function exclusiveProblems(doc: UdoDocument): string[] {
+  const problems: string[] = [];
+  const owner = new Map<string, number>();
+  (doc.exclusive ?? []).forEach((group, g) => {
+    group.columns.forEach((column, i) => {
+      const where = `/exclusive/${g}/columns/${i}`;
+      const field = doc.fields[column];
+      if (field === undefined) problems.push(`${where}: '${column}' is not a declared field`);
+      else if (field.nullable !== true) problems.push(`${where}: '${column}' must be nullable: true to be left empty`);
+      const previous = owner.get(column);
+      if (previous !== undefined && previous !== g) {
+        problems.push(`${where}: '${column}' is already in exclusive group ${previous}; a column belongs to one group at most`);
+      }
+      owner.set(column, g);
+    });
+  });
+  return problems;
+}
 
 /**
  * The least `max` an issued reference's field may declare: a tenant code (or
@@ -178,6 +246,7 @@ export const TYPE_ONLY_EXCLUDED = [
   'reference',
   'tenant',
   'indexes',
+  'exclusive',
   'views',
   'nav',
 ] as const;

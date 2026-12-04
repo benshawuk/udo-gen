@@ -20,6 +20,7 @@ pub struct Controller {
     default_sort: Option<String>,
     page_size: Option<i64>,
     owned_by: Option<String>,
+    unpaginated: bool,
 }
 
 impl Controller {
@@ -43,7 +44,7 @@ impl Controller {
         self
     }
 
-    /// Named scopes applied to the index query.
+    /// Reserved: named scopes for the index query (not generated yet).
     pub fn scopes<I, S>(mut self, scopes: I) -> Self
     where
         I: IntoIterator<Item = S>,
@@ -53,7 +54,7 @@ impl Controller {
         self
     }
 
-    /// Columns searched by `?q=` on index.
+    /// Text columns index searches with `?q=`, ignoring case.
     pub fn search<I, S>(mut self, columns: I) -> Self
     where
         I: IntoIterator<Item = S>,
@@ -69,8 +70,17 @@ impl Controller {
         self
     }
 
+    /// The index page size (1 to 200).
     pub fn page_size(mut self, size: i64) -> Self {
         self.page_size = Some(size);
+        self
+    }
+
+    /// Index returns the whole collection as `{"data": [...]}`, with no links
+    /// or meta. For collections bounded by the product (a team's boards),
+    /// never ones that grow with time (messages). Takes no `page_size`.
+    pub fn unpaginated(mut self) -> Self {
+        self.unpaginated = true;
         self
     }
 
@@ -86,12 +96,16 @@ impl Controller {
             || !self.search.is_empty()
             || self.default_sort.is_some()
             || self.page_size.is_some()
-            || self.owned_by.is_some();
+            || self.owned_by.is_some()
+            || self.unpaginated;
         if self.custom {
             if has_knobs {
                 return Err("Controller::custom() takes no knobs; use Controller::auto() for them.".into());
             }
             return Ok(Json::Str("custom".into()));
+        }
+        if self.unpaginated && self.page_size.is_some() {
+            return Err("Controller::unpaginated() returns the whole collection, so it takes no page_size().".into());
         }
         let mut out = Json::object();
         out.set("mode", Json::Str("auto".into()));
@@ -108,6 +122,9 @@ impl Controller {
         }
         if let Some(c) = &self.owned_by {
             out.set("ownedBy", Json::Str(c.clone()));
+        }
+        if self.unpaginated {
+            out.set("paginate", Json::Bool(false));
         }
         Ok(out)
     }
@@ -553,6 +570,9 @@ impl Resource {
         }
         if let Some(i) = self.blueprint.indexes_json() {
             doc.set("indexes", i);
+        }
+        if let Some(e) = self.blueprint.exclusive_json() {
+            doc.set("exclusive", e);
         }
         if let Some(v) = self.views.to_json() {
             doc.set("views", v);

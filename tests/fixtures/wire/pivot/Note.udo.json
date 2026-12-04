@@ -5,7 +5,8 @@
   // them, even when its own user has linked it to a shared board.
   // Soft-deleted. Its user files it on their tenant's shelves from here
   // (shelves, sync: ["endpoint"]); outside tenancy, another tenant's shelf
-  // does not exist for that write.
+  // does not exist for that write, and its answers and eager load hold only
+  // the current tenant's shelves, as Shelf's tenant scope reads them.
   "$schema": "../../../../schema/udo-v1.schema.json",
   "udoVersion": 1,
   "resource": "Note",
@@ -14,7 +15,7 @@
   "reference": { "prefix": "nte" },
   "softDeletes": true,
   "factory": false,
-  "controller": { "mode": "auto", "ownedBy": "user_id" },
+  "controller": { "mode": "auto", "ownedBy": "user_id", "eagerLoad": ["shelves"] },
   "fields": {
     "user_id": { "type": "foreignId", "required": true, "belongsTo": false },
     "reference": { "type": "string", "format": "reference", "unique": true, "max": 40 },

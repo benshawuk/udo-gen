@@ -731,6 +731,10 @@ Then:
 - it is still read back in the resource body;
 - rows of another tenant do not exist for this API: absent from the index
   and its `total`, 404 on show, update and destroy;
+- they are not loaded through a relation either: an eager load (section 5.3)
+  and a relation write's answer (section 5.4) carry only the current
+  tenant's related rows, from any resource, one outside tenancy too, as the
+  related model's tenant scope reads them in Laravel;
 - when parent validation is on (the default; `tenant.parentValidation`), each
   `foreignId` with `references` is checked through the parent model's own
   scopes instead of `exists:`, so a parent row that exists in another tenant

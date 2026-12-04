@@ -89,6 +89,16 @@ export function relatedTenantKey(doc: UdoDocument, config?: ProjectConfig): stri
   return key !== null && tenantColumn(doc, config) === null && tenantParentValidation(doc, config) ? key : null;
 }
 
+/**
+ * The tenant key a resource reads its related rows in, for its eager loads and its relation
+ * writes' answers (docs/WIRE.md 5.3, 5.4): its own under tenancy, else the project's, so from
+ * outside tenancy a tenant-scoped related model is still read in the current tenant, as its
+ * tenant scope reads it in PHP whatever the parent; null without tenancy.
+ */
+export function readTenantKey(doc: UdoDocument, config?: ProjectConfig): string | null {
+  return tenantColumn(doc, config) ?? config?.tenant?.key ?? null;
+}
+
 /** The relations a store or update body carries. */
 export function payloadWrites(doc: UdoDocument, config?: ProjectConfig): PivotWrite[] {
   return pivotWrites(doc, config).filter((w) => w.payload);

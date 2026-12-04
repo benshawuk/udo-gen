@@ -20,6 +20,7 @@ import {
   syncLines,
   rulePositionCall,
 } from './pivot-writes.js';
+import { readTenantKey } from '../pivot-writes.js';
 import { CALL_WIDTH, MAX_WIDTH, assign, assignCall, attribute, call, chain, fieldIdent, letChain, letClosure, str, useBlock } from './syntax.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -773,9 +774,28 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
         : assign('    ', 'let user', `${hooks.user}(&request).await?`)
       : [];
   const visibleArgs = r.tenant ? 'tenant' : '';
+  /**
+   * `let {name} = if A::{flag} || B::{flag} { read } else { None };`: a hook read only when one of
+   * `models` needs it, so a relation to a model that is not `OWNED` never reads the user, nor one
+   * that is not `TENANTED` the tenant (docs/WIRE.md 5.4).
+   */
+  const readIf = (name: string, flag: 'OWNED' | 'TENANTED', models: string[], read: string): string[] => [
+    `    let ${name} = if ${[...new Set(models)].map((m) => `${m}::${flag}`).join(' || ')} {`,
+    `        ${read}`,
+    '    } else {',
+    '        None',
+    '    };',
+  ];
+  const userOf = (models: string[]) => readIf('user', 'OWNED', models, `${hooks.user}(&request).await?`);
+  // Outside tenancy, with tenancy in the project, a tenant-scoped related model's rows are still
+  // the current tenant's, as its tenant scope reads them in PHP (docs/WIRE.md 5.3, 5.4).
+  const outside = !r.tenant && readTenantKey(doc, config) !== null;
+  const tenantOf = (models: string[]) => readIf('tenant', 'TENANTED', models, `Some(${hooks.tenant}(&request).await?)`);
   // Eager loads see only the related rows Laravel's scoped models would: not soft-deleted, and
   // in the current tenant when the related model is tenant-scoped (`TenantScope`).
-  const scope = r.tenant ? 'Some(tenant)' : 'None';
+  const scope = r.tenant ? 'Some(tenant)' : outside && r.eagerLoad.length > 0 ? 'tenant' : 'None';
+  /** The tenant an outside-tenancy resource's eager loads read in, read for index and show. */
+  const eagerTenantLine = outside && r.eagerLoad.length > 0 ? tenantOf(r.eagerLoad.map((rel) => rel.model)) : [];
   const byHand = r.eagerLoad.filter((rel) => rel.required);
   // A belongsToMany's rows of an `OWNED` related model are the user's own (`wire::own`),
   // whichever side writes the pivot (docs/WIRE.md 5.4).
@@ -796,7 +816,8 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
       });
   const eagerLines = eagerLinesFor('user');
   /** The user a belongsToMany's eager load reads as, read for it when the handler holds none. */
-  const viewerLine = eagerWritten && !r.ownedBy ? assign('    ', 'let user', `${hooks.user}(&request).await?`) : [];
+  const viewerLine =
+    eagerWritten && !r.ownedBy ? userOf(r.eagerLoad.filter((rel) => !rel.required && ownable(rel)).map((rel) => rel.model)) : [];
   /** A non-optional `belongsTo` eager load, by hand: the parents a scoped query sees, or `null`. */
   const n = (rel: RustRelation) => byHand.indexOf(rel);
   const parentsOf = (rel: RustRelation, rows: string | null) => {
@@ -869,24 +890,18 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
    * model that is `ownedBy` (WIRE 5.4): the user the handler already holds, or read for it.
    * `required` is the store's `user`, a plain id under `ownedBy`.
    */
-  const validateAs = (lhs: string, required: boolean, models: string[]): string[] => {
+  const validateAs = (lhs: string, required: boolean, models: string[], answers = false): string[] => {
     // Outside tenancy, a tenant-scoped related model's ids are read in the current tenant (WIRE 5.4).
-    const related = !r.tenant && r.relatedTenantKey !== null ? [...new Set(models)] : [];
+    const related = !r.tenant && r.relatedTenantKey !== null;
+    // A relation write's answer reads them in it too, parent validation or not.
+    const read = related || (outside && answers);
     return [
-      ...(r.ownedBy ? [] : assign('    ', 'let user', `${hooks.user}(&request).await?`)),
-      ...(related.length > 0
-        ? [
-            `    let tenant = if ${related.map((m) => `${m}::TENANTED`).join(' || ')} {`,
-            `        Some(${hooks.tenant}(&request).await?)`,
-            '    } else {',
-            '        None',
-            '    };',
-          ]
-        : []),
+      ...(r.ownedBy ? [] : userOf(models)),
+      ...(read ? tenantOf(models) : []),
       ...assign(
         '    ',
         lhs,
-        `wire::validate_as(&request, ${related.length > 0 ? 'tenant' : validateTenant}, ${r.ownedBy && required ? 'Some(user)' : 'user'}).await?`,
+        `wire::validate_as(&request, ${related ? 'tenant' : validateTenant}, ${r.ownedBy && required ? 'Some(user)' : 'user'}).await?`,
       ),
     ];
   };
@@ -906,6 +921,7 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
     ...tenantLine,
     ...userLine(true),
     ...viewerLine,
+    ...eagerTenantLine,
     '    let page = wire::page_number(&request);',
     `    let mut query = visible(${visibleArgs});`,
     ...(r.ownedBy ? assignCall('    ', 'query', 'query', `filter(${col(r.ownedBy)}.eq(user))`) : []),
@@ -940,6 +956,7 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
     'pub async fn show(request: Request) -> laravel::Result<Json<Value>> {',
     ...find,
     ...viewerLine,
+    ...eagerTenantLine,
     ...lookup('record', true),
     ...owned('record'),
     ...(byHand.length > 0
@@ -1067,7 +1084,7 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
   ];
   const writes = r.writes === 'open';
   const relationImports = new Set<string>();
-  const relationActions = relationHandlers(r, { find, lookup, owned, validateAs, scope, hooks }, relationImports);
+  const relationActions = relationHandlers(r, { find, lookup, owned, validateAs, outside, hooks }, relationImports);
   const actions = [
     index,
     show,
@@ -1085,8 +1102,8 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
   ]);
   if (byHand.length > 0) imports.add('serde_json::json');
   relationImports.forEach((i) => imports.add(i));
-  // An owned sync reads the related model's `OWNED`, a TenantScope constant.
-  if (actions.some((a) => a.includes('::OWNED'))) imports.add('crate::udo::runtime::TenantScope');
+  // An owned sync and the hooks read only for some models read `OWNED` and `TENANTED`, TenantScope constants.
+  if (actions.some((a) => a.includes('::OWNED') || a.includes('::TENANTED'))) imports.add('crate::udo::runtime::TenantScope');
   if (writes && r.issue) {
     imports.add('laravel::db::AnyTransaction');
     imports.add('laravel::db::Driver');
@@ -1299,12 +1316,20 @@ export function routeLines(doc: RustResource['doc'], config: ProjectConfig | und
   return lines;
 }
 
+/** `async fn {name}({params}) -> laravel::Result<Json<Value>> {`, its parameters a line each when too wide. */
+function answerHead(name: string, params: string[]): string[] {
+  const ret = ' -> laravel::Result<Json<Value>> {';
+  const line = `async fn ${name}(${params.join(', ')})${ret}`;
+  return line.length <= MAX_WIDTH ? [line] : [`async fn ${name}(`, ...params.map((p) => `    ${p},`), `)${ret}`];
+}
+
 interface HandlerParts {
   find: string[];
   lookup: (binding: string, eager: boolean) => string[];
   owned: (binding: string) => string[];
-  validateAs: (lhs: string, required: boolean, models: string[]) => string[];
-  scope: string;
+  validateAs: (lhs: string, required: boolean, models: string[], answers?: boolean) => string[];
+  /** Outside tenancy in a project with tenancy: the answer reads a `tenant` the handler holds. */
+  outside: boolean;
   hooks: { tenant: string; user: string };
 }
 
@@ -1338,9 +1363,9 @@ function relationHandlers(r: RustResource, p: HandlerParts, imports: Set<string>
       ...p.find,
       ...p.lookup('record', false),
       ...p.owned('record'),
-      ...p.validateAs(`let input: ${type}`, false, [w.rel.model]),
+      ...p.validateAs(`let input: ${type}`, false, [w.rel.model], true),
     ];
-    const answer = `    ${w.snake}_answer(record.id${r.tenant ? ', tenant' : ''}, user).await`;
+    const answer = `    ${w.snake}_answer(record.id${r.tenant || p.outside ? ', tenant' : ''}, user).await`;
     out.push([
       ...head('sync', 'PUT', `the ${w.write.relation} become exactly the ones sent (the user's own, of an \`OWNED\` model).`, body),
       ...assign('    ', 'let list', list),
@@ -1384,9 +1409,9 @@ function relationHandlers(r: RustResource, p: HandlerParts, imports: Set<string>
     out.push([
       `/// The ${w.write.relation} of a ${R} as they now are, in related id order, each in its related form`,
       "/// with its pivot (docs/WIRE.md sections 5.3 and 5.4), and of an `OWNED` model only the user's own.",
-      `async fn ${w.snake}_answer(id: u64${r.tenant ? ', tenant: u64' : ''}, user: Option<u64>) -> laravel::Result<Json<Value>> {`,
+      ...answerHead(`${w.snake}_answer`, ['id: u64', ...(r.tenant ? ['tenant: u64'] : p.outside ? ['tenant: Option<u64>'] : []), 'user: Option<u64>']),
       `    let mut query = ${R}::query().filter(${R}::id.eq(id));`,
-      `    let constraint = wire::related_own(${p.scope}, user);`,
+      `    let constraint = wire::related_own(${r.tenant ? 'Some(tenant)' : p.outside ? 'tenant' : 'None'}, user);`,
       ...call('    ', 'query = query.with', [`${R}::${w.snake}.query(move |rows| constraint(rows).order_by(${w.rel.model}::id))`], ';'),
       '    let record = query.first().await?.ok_or_else(wire::not_found)?;',
       `    let rows = record.${w.snake}.try_loaded().unwrap_or_default();`,

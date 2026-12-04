@@ -736,10 +736,18 @@ describe('relation writes: laravel-go', () => {
     // Note is outside tenancy; Shelf is tenant-scoped, so its ids are read in the tenant.
     const notes = readFileSync(join(root, 'handlers/notes/forms_udo.go'), 'utf8');
     expect(notes).toContain(
-      '\ttenant, _ := hooks.CurrentTenant(r)\n\tuser, signedIn := hooks.CurrentUser(r)\n\n\treturn validation.For(f,\n\t\trule.Field(&f.IDs, rule.Present, rule.Each(udogen.ExistsRelated[models.Shelf]("shelves", user, signedIn).InTenant("organisation_id", tenant)).',
+      '\ttenant, _ := hooks.CurrentTenant(r)\n\tuser := func() (int64, bool) { return hooks.CurrentUser(r) }\n\n\treturn validation.For(f,\n\t\trule.Field(&f.IDs, rule.Present, rule.Each(udogen.ExistsRelated[models.Shelf]("shelves", user).InTenant("organisation_id", tenant)).',
     );
     // Author is outside tenancy too, but its related models are not tenant-scoped.
     expect(readFileSync(join(root, 'handlers/authors/forms_udo.go'), 'utf8')).not.toContain('InTenant');
+    // Outside tenancy the answer and the eager load read a tenant-scoped model in the tenant, as PHP's scope does.
+    const noteHandlers = readFileSync(join(root, 'handlers/notes/notes_udo.go'), 'utf8');
+    const tenanted = '\t\tif !hasTenant {\n\t\t\treturn q.WhereRaw("1 = 0")\n\t\t}\n\t\tq = q.WhereEq("shelves.organisation_id", tenant)\n\n\t\treturn q.OrderBy("shelves.id")';
+    expect(noteHandlers).toContain(tenanted);
+    expect(noteHandlers).toContain('\t\t\treturn q.WhereEq("shelves.organisation_id", tenant)\n\t\t})\n}');
+    expect(readFileSync(join(root, 'handlers/authors/authors_udo.go'), 'utf8')).not.toContain('CurrentTenant');
+    // Without auth middleware no guard runs and auth.User panics: the scaffolded hook answers a guest instead.
+    expect(readFileSync(join(root, 'udogen/hooks/hooks.go'), 'utf8')).toContain('\tif auth.ID(r) == "" {\n\t\treturn 0, false\n\t}\n\tuser := models.CurrentUser(r)');
   });
 
   it('retries a relation write on a deadlock, locks a detach too, and locks for no key update on PostgreSQL', async () => {
@@ -860,7 +868,11 @@ describe('relation writes: laravel-rust', () => {
     const { root } = await generateAll('laravel-rust');
     const shelves = readFileSync(join(root, 'src/http/handlers/generated/shelves.rs'), 'utf8');
     expect(shelves).toContain('    query = query.with(Shelf::notes.query(wire::related_own(Some(tenant), user)));');
-    expect(shelves).toContain('    let user = crate::udo::hooks::current_user_id(&request).await?;');
+    // The user is read only when an eager-loaded related model is owned.
+    expect(shelves).toContain(
+      ['    let user = if Note::OWNED {', '        crate::udo::hooks::current_user_id(&request).await?', '    } else {', '        None', '    };'].join('\n'),
+    );
+    expect(shelves).not.toContain('    let user = crate::udo::hooks::current_user_id(&request).await?;');
     expect(readFileSync(join(root, 'src/models/generated/shelf.rs'), 'utf8')).toContain(
       '    const TENANTED: bool = true;\n\n    fn in_tenant(query: Builder<Self>, tenant: u64) -> Builder<Self> {',
     );
@@ -880,6 +892,30 @@ describe('relation writes: laravel-rust', () => {
         '    let input: ShelvesIds = wire::validate_as(&request, tenant, user).await?;',
       ].join('\n'),
     );
+    // Outside tenancy the answer and the eager loads read a tenant-scoped model in the tenant too, as PHP's scope does.
+    expect(notes).toContain('    shelves_answer(record.id, tenant, user).await');
+    expect(notes).toContain(
+      'async fn shelves_answer(id: u64, tenant: Option<u64>, user: Option<u64>) -> laravel::Result<Json<Value>> {\n' +
+        '    let mut query = Note::query().filter(Note::id.eq(id));\n    let constraint = wire::related_own(tenant, user);',
+    );
+    expect(notes).toContain(
+      [
+        '    let user = wire::require_user(crate::udo::hooks::current_user_id(&request).await?)?;',
+        '    let tenant = if Shelf::TENANTED {',
+        '        Some(crate::udo::hooks::current_tenant(&request).await?)',
+        '    } else {',
+        '        None',
+        '    };',
+      ].join('\n'),
+    );
+    expect(notes).toContain('    query = query.with(Note::shelves.query(wire::related_own(tenant, Some(user))));');
+    expect(notes).toContain('    query = query.with(Note::shelves.query(wire::related_own(tenant, user)));');
+    // Author is outside tenancy too: its notes and follows are read without a tenant, and its
+    // user only for an owned model.
+    const authors = readFileSync(join(root, 'src/http/handlers/generated/authors.rs'), 'utf8');
+    expect(authors).toContain('    query = query.with(Author::follows.query(wire::related_own(tenant, user)));');
+    expect(authors).toContain('    let user = if Author::OWNED {');
+    expect(authors).toContain('    let user = if Note::OWNED {');
     expect(readFileSync(join(root, 'src/udo/runtime.rs'), 'utf8')).toContain('    const TENANTED: bool = false;');
   });
 

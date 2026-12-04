@@ -12,7 +12,7 @@ import {
 } from '../../utils/doc.js';
 import { deriveBelongsTo, pascalToSnake, snakeToCamel, snakeToPascal, singularize } from '../../utils/naming.js';
 import { pivotSpec, pivotTypeName } from '../../utils/pivot.js';
-import { relatedTenantKey } from '../pivot-writes.js';
+import { readTenantKey, relatedTenantKey } from '../pivot-writes.js';
 import { goName, goNameFromCamel, goSnake, handlerPackage, modelFile, routeParam, routePath, tableOf, type ModelInfo } from './names.js';
 import { goType, goValue, modelPointer, STRING_TYPES, type GoType, type GoValueStruct } from './types.js';
 
@@ -235,7 +235,8 @@ export function buildGoResource(
 ): GoResource {
   const serverManaged = serverManagedColumns(doc, config);
   const tenant = tenantColumn(doc, config);
-  const tenantKey = tenant ?? (doc.tenant === false ? null : (config?.tenant?.key ?? null));
+  // Outside tenancy too, a tenant-scoped related model's rows are the current tenant's (WIRE 5.3, 5.4).
+  const tenantKey = readTenantKey(doc, config);
   const knobs = controllerKnobs(doc);
   const models = new Map(scanned);
   models.set(doc.resource, ownModelInfo(doc));

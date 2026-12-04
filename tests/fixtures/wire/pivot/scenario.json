@@ -59,7 +59,7 @@
         { "id": 2, "organisation_id": 4, "reference": "abc-2026-0001", "name": "Another tenant's", "created_at": "2026-04-01 09:00:00", "updated_at": "2026-04-01 09:00:00" }
       ]
     ],
-    ["note_shelf", [{ "note_id": 1, "shelf_id": 1 }]]
+    ["note_shelf", [{ "note_id": 1, "shelf_id": 1 }, { "note_id": 4, "shelf_id": 2 }]]
   ],
   "checks": [["board_author", "board_author_udo_atomicity", "author_id <> 4"]]
 }

@@ -72,6 +72,14 @@ export interface ModelTypesConfig {
 
 /** Project-wide frontend settings. */
 export interface FrontendConfig {
+  /** Default for `--target`: 'react' unless set. Checked against the registered targets when used. */
+  target?: string;
+  /** Default for `--frontend-root`, relative to the project root: 'resources/js' unless set. */
+  root?: string;
+  /** Default for `--[no-]react-page`: true unless set. */
+  reactPage?: boolean;
+  /** Whether lib/udo-ui/resource-page.tsx is written; defaults to the resolved `reactPage`. */
+  resourcePageRuntime?: boolean;
   /** The combined model-types file. false writes none. Default: written at udo/model-types.ts. */
   modelTypes?: ModelTypesConfig | false;
   /**
@@ -104,6 +112,45 @@ export function modelTypesPath(config?: ProjectConfig): string | null {
   const setting = config?.frontend?.modelTypes;
   if (setting === false) return null;
   return setting?.path ?? 'udo/model-types.ts';
+}
+
+/** The frontend settings a run was given explicitly (CLI flags or GenOptions); undefined means "not said". */
+export interface FrontendSettingsInput {
+  target?: string;
+  frontendRoot?: string;
+  reactPage?: boolean;
+  resourcePageRuntime?: boolean;
+}
+
+/** The frontend settings a run uses. */
+export interface FrontendSettings {
+  target: string;
+  frontendRoot: string;
+  reactPage: boolean;
+  resourcePageRuntime: boolean;
+}
+
+export const DEFAULT_FRONTEND_ROOT = 'resources/js';
+export const DEFAULT_FRONTEND_TARGET = 'react';
+
+/**
+ * Spec 09: each frontend setting is the explicit value (a flag), else the
+ * project config's `frontend` value, else the built-in default.
+ * `resourcePageRuntime` defaults to the resolved `reactPage` (both or neither,
+ * as before the setting existed).
+ */
+export function resolveFrontendSettings(
+  input: FrontendSettingsInput,
+  config: ProjectConfig | undefined,
+): FrontendSettings {
+  const frontend = config?.frontend;
+  const reactPage = input.reactPage ?? frontend?.reactPage ?? true;
+  return {
+    target: input.target ?? frontend?.target ?? DEFAULT_FRONTEND_TARGET,
+    frontendRoot: input.frontendRoot ?? frontend?.root ?? DEFAULT_FRONTEND_ROOT,
+    reactPage,
+    resourcePageRuntime: input.resourcePageRuntime ?? frontend?.resourcePageRuntime ?? reactPage,
+  };
 }
 
 /** An empty config: every project that has no udo/config.json behaves like this. */
@@ -194,6 +241,10 @@ const OTHER_OWNED = new Set(['lib/urpc/client.ts']);
  */
 export function configProblems(config: ProjectConfig): string[] {
   const problems: string[] = [];
+  const root = config.frontend?.root;
+  if (root !== undefined && root.split('/').some((s) => s === '.' || s === '..')) {
+    problems.push(`/frontend/root: '${root}' must stay inside the project, with no '.' or '..' segment`);
+  }
   const setting = config.frontend?.modelTypes;
   if (setting && typeof setting === 'object' && setting.path !== undefined) {
     const where = '/frontend/modelTypes/path';

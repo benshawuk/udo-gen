@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import type { ProjectConfig } from '../config.js';
-import { loadProjectConfig } from '../config.js';
+import { loadProjectConfig, resolveFrontendSettings } from '../config.js';
 import type { UdoDocument } from '../types.js';
 import {
   appliesToDoc,
@@ -51,16 +51,21 @@ export interface GenOptions {
   dryRun?: boolean;
   /** Used to make migration filenames deterministic in tests. */
   now?: () => Date;
-  /** Frontend target adapter. Defaults to 'react'. */
+  /** Frontend target adapter. Defaults to the config's `frontend.target`, else 'react'. */
   target?: FrontendTarget;
   /** Backend adapter. Defaults to the project config's `backend`, else 'laravel'. */
   backend?: string;
-  /** Emit the React page and its runtime. Defaults to true for compatibility. */
+  /** Emit the React page. Defaults to the config's `frontend.reactPage`, else true. */
   reactPage?: boolean;
   /**
+   * Emit the ResourcePage runtime (lib/udo-ui/resource-page.tsx). Defaults to
+   * the config's `frontend.resourcePageRuntime`, else the resolved `reactPage`.
+   */
+  resourcePageRuntime?: boolean;
+  /**
    * Root dir (relative to the project root) where frontend files are written.
-   * Defaults to 'resources/js'. Set this to match your stack's layout, e.g.
-   * 'frontend' or 'src'.
+   * Defaults to the config's `frontend.root`, else 'resources/js'. Set this to
+   * match your stack's layout, e.g. 'frontend' or 'src'.
    */
   frontendRoot?: string;
   /**
@@ -141,7 +146,8 @@ export function resolveRun(doc: UdoDocument, options: GenOptions): RunSetup {
   const root = resolve(options.out);
   const config = options.config ?? loadProjectConfig(root);
   const backend = requireBackend(resolveBackendName(options.backend, config));
-  const targetName = options.target ?? 'react';
+  const settings = resolveFrontendSettings(options, config);
+  const targetName = settings.target;
   const frontend = getFrontend(targetName);
   if (!frontend) {
     throw new Error(
@@ -152,12 +158,12 @@ export function resolveRun(doc: UdoDocument, options: GenOptions): RunSetup {
     doc,
     config,
     root,
-    frontendDir: join(root, options.frontendRoot ?? 'resources/js'),
+    frontendDir: join(root, settings.frontendRoot),
     now: (options.now ?? (() => new Date()))(),
     force: options.force ?? false,
     forceScaffold: options.forceScaffold ?? false,
     dryRun: options.dryRun ?? false,
-    options: { reactPage: options.reactPage },
+    options: { reactPage: settings.reactPage, resourcePageRuntime: settings.resourcePageRuntime },
   };
   return { backend, frontend, ctx };
 }

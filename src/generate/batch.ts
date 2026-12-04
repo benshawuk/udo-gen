@@ -415,7 +415,7 @@ export interface BatchPlan {
   finalize: PlannedAction[];
 }
 
-/** A migration file name's stamp as a local time, as Laravel and the Go and Rust skeletons write it. */
+/** A migration file name's stamp as wall-clock milliseconds (UTC, migration-stamp.ts). */
 export function migrationStampTime(name: string): number | null {
   return stampTime(name);
 }

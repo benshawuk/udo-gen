@@ -27,7 +27,7 @@ const corpusDir = join(repo, 'tests/fixtures/corpus');
 const corpus = readdirSync(corpusDir)
   .filter((f) => f.endsWith('.udo.json'))
   .map((f) => join(corpusDir, f));
-const NOW = () => new Date(2026, 11, 3, 10, 15, 0);
+const NOW = () => new Date(Date.UTC(2026, 11, 3, 10, 15, 0));
 const WIRE_CONFIG: ProjectConfig = { tenant: { key: 'organisation_id' } };
 
 function load(path: string): UdoDocument {
@@ -273,7 +273,7 @@ describe('laravel-go backend: write modes and patches', () => {
     expect(text).toContain('table.Unique("name")');
     expect(text).toContain('table.SoftDeletes()');
     expect(existsSync(join(root, 'udo/.snapshots/Project.snapshot.json'))).toBe(true);
-    const again = await gen(doc, root, WIRE_CONFIG, { now: () => new Date(2027, 0, 1) });
+    const again = await gen(doc, root, WIRE_CONFIG, { now: () => new Date(Date.UTC(2027, 0, 1)) });
     expect(again.find((a) => a.artifact === 'go-migration')?.kind).toBe('SKIP-MIGRATION-PRESENT');
   });
 

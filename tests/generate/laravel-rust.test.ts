@@ -87,7 +87,7 @@ function freshProject(): string {
   return root;
 }
 
-const gen = (doc: UdoDocument, root: string, now = new Date(2026, 4, 2, 10, 0, 0)) =>
+const gen = (doc: UdoDocument, root: string, now = new Date(Date.UTC(2026, 4, 2, 10, 0, 0))) =>
   planAndGenerate(doc, { out: root, backend: 'laravel-rust', now: () => now, reactPage: false });
 
 describe('laravel-rust backend: registration', () => {
@@ -436,7 +436,7 @@ describe('laravel-rust backend: a project on disk', () => {
     expect(migrations).toEqual(['2026_05_02_100000_create_projects_table.rs']);
     expect(existsSync(join(root, 'udo/.snapshots/Project.snapshot.json'))).toBe(true);
 
-    const again = await gen(project(), root, new Date(2026, 4, 2, 11, 0, 0));
+    const again = await gen(project(), root, new Date(Date.UTC(2026, 4, 2, 11, 0, 0)));
     const rust = again.filter((a) => !a.path.includes('resources/js'));
     expect(rust.filter((a) => a.kind === 'WRITE' || a.kind === 'PATCH')).toEqual([]);
     expect(readdirSync(join(root, 'database/migrations'))).toHaveLength(1);
@@ -460,7 +460,7 @@ describe('laravel-rust backend: a project on disk', () => {
 
   it('orders create migrations written in one second by generation order', async () => {
     const root = freshProject();
-    const now = new Date(2026, 4, 2, 10, 0, 0);
+    const now = new Date(Date.UTC(2026, 4, 2, 10, 0, 0));
     await gen(load(join(repo, 'tests/backends/rust/fixtures/Organisation.udo.json')), root, now);
     await gen(load(join(repo, 'tests/backends/rust/fixtures/Client.udo.json')), root, now);
     expect(readdirSync(join(root, 'database/migrations')).sort()).toEqual([
@@ -521,7 +521,7 @@ describe('laravel-rust backend: udo migrate', () => {
     after.fields.priority = { type: 'integer', nullable: true };
     after.fields.effort_hours = { ...after.fields.hours!, renamedFrom: 'hours' };
     delete after.fields.hours;
-    const now = () => new Date(2026, 4, 2, 10, 0, 0);
+    const now = () => new Date(Date.UTC(2026, 4, 2, 10, 0, 0));
     const dry = await planMigration(after, before, diffUdo(before, after), { out: root, backend: 'laravel-rust', dryRun: true, now });
     expect(dry.map((a) => a.path.split('/').pop())).toEqual([
       '2026_05_02_100001_rename_hours_to_effort_hours_on_projects.rs',

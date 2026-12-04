@@ -88,7 +88,7 @@ function expectRegistryMatches(root: string, ext: string): void {
   expect(names).toEqual(files);
 }
 
-const T0 = new Date(2026, 3, 1, 9, 0, 0);
+const T0 = new Date(Date.UTC(2026, 3, 1, 9, 0, 0));
 const at = (seconds: number) => () => new Date(T0.getTime() + seconds * 1000);
 
 describe('a new parent of an existing child, itself the child of another new table (review N1)', () => {

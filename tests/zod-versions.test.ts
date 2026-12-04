@@ -52,7 +52,7 @@ describe('the generated TS compiles under zod 3 and zod 4', () => {
         out: root,
         reactPage: false,
         resourcePageRuntime: false,
-        now: () => new Date(2026, 0, 2, 3, 4, 5),
+        now: () => new Date(Date.UTC(2026, 0, 2, 3, 4, 5)),
       });
       const files = tsFiles(join(root, 'resources/js'));
       expect(files.length).toBeGreaterThan(5);

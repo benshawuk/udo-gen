@@ -52,11 +52,11 @@ function writeUdos(root: string, docs: UdoDocument[]): void {
   for (const d of docs) writeFileSync(join(root, 'udo', `${d.resource}.udo.json`), JSON.stringify(d, null, 2));
 }
 
-const T0 = new Date(2026, 3, 1, 9, 0, 0);
+const T0 = new Date(Date.UTC(2026, 3, 1, 9, 0, 0));
 const stamp = (seconds: number) => {
   const t = new Date(T0.getTime() + seconds * 1000);
   const p = (n: number) => String(n).padStart(2, '0');
-  return `${t.getFullYear()}_${p(t.getMonth() + 1)}_${p(t.getDate())}_${p(t.getHours())}${p(t.getMinutes())}${p(t.getSeconds())}`;
+  return `${t.getUTCFullYear()}_${p(t.getUTCMonth() + 1)}_${p(t.getUTCDate())}_${p(t.getUTCHours())}${p(t.getUTCMinutes())}${p(t.getUTCSeconds())}`;
 };
 
 describe('dependencyOrder', () => {
@@ -160,7 +160,7 @@ describe('planAndGenerateMany', () => {
 
   it('spends no second on a resource whose create migration already exists, or on one dated before its existing child', async () => {
     const root = project();
-    await planAndGenerate(order, { out: root, now: () => new Date(2025, 0, 1, 0, 0, 0) });
+    await planAndGenerate(order, { out: root, now: () => new Date(Date.UTC(2025, 0, 1, 0, 0, 0)) });
     await planAndGenerateMany([customer, order, line].map((d) => ({ path: null, doc: d })), { out: root, now: () => T0 });
     const migrations = readdirSync(join(root, 'database/migrations')).sort();
     expect(migrations).toEqual([

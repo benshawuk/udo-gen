@@ -22,7 +22,7 @@ import { formatDiagnostic, strictOptions, typecheckFiles } from './support/typec
 const here = dirname(fileURLToPath(import.meta.url));
 const corpusDir = join(here, 'fixtures', 'model-types');
 const FRONTEND_ROOT = 'frontend';
-const FIXED_NOW = () => new Date(2026, 0, 2, 3, 4, 5);
+const FIXED_NOW = () => new Date(Date.UTC(2026, 0, 2, 3, 4, 5));
 
 function corpus(): UdoDocument[] {
   return readdirSync(corpusDir)

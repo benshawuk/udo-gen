@@ -6,12 +6,17 @@ import { existsSync, readdirSync } from 'node:fs';
  * so the stamp is what decides that a table is created before the tables that
  * reference it.
  *
- * Stamps are compared and counted as wall-clock seconds, never as instants: a
- * stamp is read as if it were UTC, and the clock is read by its local
- * wall-clock fields. So a stamp one second "after" another always sorts after
- * it, and a run during the autumn clock change (when 01:10 comes round a
- * second time, after 01:30 was already stamped) still dates its migration
- * after 01:30, as file-name order needs.
+ * A stamp is the time in UTC, whatever the machine's time zone, as
+ * `php artisan make:migration` writes it in an app left on Laravel's default
+ * `app.timezone` (UTC). So teammates in different time zones, and udo-gen
+ * beside artisan, stamp the same moment alike, and a migration made a moment
+ * later sorts later. (An app that sets another `app.timezone` gets artisan
+ * stamps in that zone; udo-gen still stamps in UTC.) Since UTC has no clock
+ * changes, stamps never repeat an hour either.
+ *
+ * Stamps are compared and counted as wall-clock seconds: a stamp is read as
+ * if it were UTC, which it is, so a stamp one second "after" another always
+ * sorts after it.
  *
  * A new migration is dated now, or a second past the newest migration already
  * in the directory when that is later, so it runs after every existing one.
@@ -38,13 +43,10 @@ export function formatStamp(time: number): string {
   return `${p(t.getUTCFullYear(), 4)}_${p(t.getUTCMonth() + 1)}_${p(t.getUTCDate())}_${p(t.getUTCHours())}${p(t.getUTCMinutes())}${p(t.getUTCSeconds())}`;
 }
 
-/** A moment as wall-clock milliseconds, to the second: what a stamp of it would say, in local time. */
+/** A moment as wall-clock milliseconds, to the second: what a stamp of it says (in UTC). */
 export function clockTime(now: Date | number): number {
-  const t = new Date(now);
-  const d = new Date(0);
-  d.setUTCFullYear(t.getFullYear(), t.getMonth(), t.getDate());
-  d.setUTCHours(t.getHours(), t.getMinutes(), t.getSeconds(), 0);
-  return d.getTime();
+  const t = new Date(now).getTime();
+  return t - (((t % 1000) + 1000) % 1000);
 }
 
 /** The stamp a file name starts with, e.g. `2026_12_04_101500`. */

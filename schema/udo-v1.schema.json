@@ -462,6 +462,22 @@
         "migration": {
           "type": "boolean",
           "description": "false: the table is created elsewhere, so udo gen writes no pivot migration. Default true."
+        },
+        "foreignPivotKey": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "description": "The pivot column holding the declaring model's id. Default: the declaring model in snake_case with _id (project_id). A model related to itself needs both keys."
+        },
+        "relatedPivotKey": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "description": "The pivot column holding the related model's id. Default: the related model in snake_case with _id (tag_id)."
+        },
+        "sync": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "enum": ["payload", "endpoint"] },
+          "description": "How the API writes the relation. payload: the declaring resource's store and update bodies carry the related ids ({relation}_ids, or {relation} as a list of {id, ...pivot columns} when the pivot declares columns) and sync them in the same transaction. endpoint: PUT, POST and DELETE on /api/{table}/{key}/{relation} sync, attach and detach. Default [] (no write path)."
         }
       }
     },

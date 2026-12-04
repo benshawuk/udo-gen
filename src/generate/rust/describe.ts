@@ -18,8 +18,8 @@ import {
   snakeToCamel,
   snakeToPascal,
 } from '../../utils/naming.js';
-import { fieldIdent } from './syntax.js';
-import { pivotSpec, pivotTypeName } from '../../utils/pivot.js';
+import { attribute, fieldIdent } from './syntax.js';
+import { pivotSpec, pivotTypeName, type PivotSpec } from '../../utils/pivot.js';
 
 /**
  * Everything the laravel-rust renderers need to know about one UDO, worked out once: Rust names
@@ -448,6 +448,18 @@ function describeResourceField(resource: string, name: string, value: UdoValue):
   return { name, hook: `field_${name}`, rust, imports: [...imports], structs };
 }
 
+/**
+ * `#[belongs_to_many(...)]`: the table when the UDO names it and no join row does (a join row
+ * names its own), and both join keys when either differs from the framework's default.
+ */
+function belongsToManyAttribute(spec: PivotSpec, joinRow: boolean): string {
+  const args: string[] = [];
+  if (!joinRow && (spec.tableDeclared || spec.keysDeclared)) args.push(`table = "${spec.table}"`);
+  if (spec.keysDeclared) args.push(`foreign_join_key = "${spec.ownKey}"`, `related_join_key = "${spec.relatedKey}"`);
+  // Laid out as rustfmt would at a struct field's indent; the model renderer adds the first indent.
+  return args.length === 0 ? '#[belongs_to_many]' : attribute('    ', 'belongs_to_many', args).join('\n').slice(4);
+}
+
 function relationField(name: string): string {
   return fieldIdent(pascalToSnake(name.charAt(0).toUpperCase() + name.slice(1)));
 }
@@ -547,7 +559,7 @@ export function describe(doc: UdoDocument, config?: ProjectConfig): RustResource
           model: rel.model,
           wrapper: joinRow ? `BelongsToMany<${rel.model}, ${joinRow.name}>` : `BelongsToMany<${rel.model}>`,
           pivot: [spec.ownKey, spec.relatedKey],
-          attribute: !joinRow && spec.tableDeclared ? `#[belongs_to_many(table = "${spec.table}")]` : '#[belongs_to_many]',
+          attribute: belongsToManyAttribute(spec, joinRow !== undefined),
           ...(joinRow ? { joinRow } : {}),
         });
         break;

@@ -9,7 +9,7 @@ import { createsTable, mentionsTable } from '../../src/generate/pivot-migration.
 import { buildModelTypes } from '../../src/generate/model-types.js';
 import { renderModelBase, renderPivotClass } from '../../src/generate/model-base.js';
 import { parseUdoFile, validateDocument } from '../../src/parse.js';
-import type { UdoDocument, UdoRelationship } from '../../src/types.js';
+import type { UdoDocument, UdoPivot, UdoRelationship } from '../../src/types.js';
 import { pivotDocument, pivotSpec, pivotUniqueName } from '../../src/utils/pivot.js';
 
 /**
@@ -98,7 +98,8 @@ describe('pivot columns: the schema and the semantic checks', () => {
     const rel = (columns: object, extra: object = {}): UdoRelationship =>
       ({ type: 'belongsToMany', model: 'Tag', pivot: { columns, ...extra } }) as UdoRelationship;
     expect(problems(project(rel({ user_id: { type: 'foreignId' } }))).join('\n')).toMatch(/\/relationships\/tags\/pivot/);
-    expect(problems(project(rel({}, { sync: ['payload'] }))).join('\n')).toMatch(/unknown property: 'sync'/);
+    expect(problems(project(rel({}, { onDelete: 'cascade' }))).join('\n')).toMatch(/unknown property: 'onDelete'/);
+    expect(problems(project(rel({}, { sync: ['upsert'] }))).join('\n')).toMatch(/\/relationships\/tags\/pivot\/sync\/0/);
     expect(problems(project(rel({ tag_id: { type: 'integer' } })))).toEqual([
       "/relationships/tags/pivot/columns/tag_id: 'tag_id' is already a key of the pivot",
     ]);
@@ -125,7 +126,14 @@ describe('pivot columns: the schema and the semantic checks', () => {
       fields: { name: { type: 'string' } },
       relationships: { friends: { type: 'belongsToMany', model: 'User', pivot: { timestamps: true } } },
     };
-    expect(problems(self)[0]).toMatch(/a model related to itself has two pivot keys named user_id/);
+    expect(problems(self)[0]).toMatch(/a model related to itself needs both pivot keys named, and different/);
+    const keyed = structuredClone(self);
+    (keyed.relationships!.friends!.pivot as UdoPivot).foreignPivotKey = 'user_id';
+    (keyed.relationships!.friends!.pivot as UdoPivot).relatedPivotKey = 'friend_id';
+    expect(problems(keyed)).toEqual([]);
+    const same = structuredClone(keyed);
+    (same.relationships!.friends!.pivot as UdoPivot).relatedPivotKey = 'user_id';
+    expect(problems(same)[0]).toMatch(/needs both pivot keys named, and different/);
     expect(problems(project({ type: 'hasMany', model: 'Tag', pivot: { table: 'x' } }))).toEqual([
       '/relationships/tags/pivot: only a belongsToMany has a pivot',
     ]);

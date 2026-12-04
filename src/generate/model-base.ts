@@ -103,7 +103,13 @@ export function buildRelationMethods(doc: UdoDocument): RelationMethod[] {
  * `withTimestamps`, so the loaded rows carry them.
  */
 function belongsToManyBody(model: string, spec: PivotSpec): string {
-  const head = `return $this->belongsToMany(${model}${spec.tableDeclared ? `, '${spec.table}'` : ''})`;
+  // The keys are positional after the table, so naming them names the table too.
+  const args = spec.keysDeclared
+    ? `, '${spec.table}', '${spec.ownKey}', '${spec.relatedKey}'`
+    : spec.tableDeclared
+      ? `, '${spec.table}'`
+      : '';
+  const head = `return $this->belongsToMany(${model}${args})`;
   if (!spec.extended) return `${head};`;
   const chain = [`->using(\\App\\Models\\Generated\\${pivotTypeName(spec)}::class)`];
   if (spec.columns.length > 0) chain.push(`->withPivot(${spec.columns.map(([c]) => `'${c}'`).join(', ')})`);

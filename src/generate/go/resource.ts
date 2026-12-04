@@ -341,8 +341,9 @@ export function buildGoResource(
       case 'belongsToMany': {
         kind = 'belongs_to_many';
         const spec = pivotSpec(doc, name, rel);
-        if (spec.tableDeclared) options.push(`table=${spec.table}`);
-        // Laravel's and Laravel Go's pivot key names: each model in snake_case with _id.
+        if (spec.tableDeclared || spec.keysDeclared) options.push(`table=${spec.table}`);
+        // The pivot key names: Laravel's and Laravel Go's defaults (each model in
+        // snake_case with _id), or the ones the UDO names.
         const parentColumn = spec.ownKey;
         const relatedColumn = spec.relatedKey;
         pivot = {
@@ -370,7 +371,8 @@ export function buildGoResource(
           }),
           timestamps: spec.timestamps,
         };
-        if (relatedColumn === parentColumn) options.push(`parent_column=${parentColumn}`);
+        if (spec.keysDeclared) options.push(`parent_column=${parentColumn}`, `related_column=${relatedColumn}`);
+        else if (relatedColumn === parentColumn) options.push(`parent_column=${parentColumn}`);
         break;
       }
       case 'morphMany':

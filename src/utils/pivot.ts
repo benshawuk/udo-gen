@@ -1,14 +1,15 @@
 import { createHash } from 'node:crypto';
-import type { UdoDocument, UdoField, UdoPivot, UdoRelationship } from '../types.js';
-import { defaultTable, pascalToSnake, snakeToPascal } from './naming.js';
+import type { PivotSync, UdoDocument, UdoField, UdoPivot, UdoRelationship } from '../types.js';
+import { defaultTable, pascalToSnake, singularize, snakeToPascal } from './naming.js';
 
 /**
  * A belongsToMany's pivot, resolved once for every generator
  * (docs/specs/01-pivot-tables.md): the join table, its two keys, the columns
  * its rows carry beyond them and whether it has timestamps.
  *
- * The two keys are Laravel's (and Laravel Go's and Laravel Rust's): each
- * model's snake_case name with `_id`, the declaring model's first.
+ * The two keys default to Laravel's (and Laravel Go's and Laravel Rust's):
+ * each model's snake_case name with `_id`, the declaring model's first;
+ * `foreignPivotKey` and `relatedPivotKey` name others.
  */
 export interface PivotSpec {
   /** The relation's name in the UDO. */
@@ -26,7 +27,9 @@ export interface PivotSpec {
   /** The declaring model's key, then the related model's. */
   ownKey: string;
   relatedKey: string;
-  /** The keys coincide: a model related to itself. */
+  /** Whether either key differs from Laravel's default, so a backend must name both. */
+  keysDeclared: boolean;
+  /** The keys coincide: a model related to itself without keys of its own. */
   selfReferential: boolean;
   /** The join row's own columns, in declared order. */
   columns: [string, UdoField][];
@@ -41,6 +44,8 @@ export interface PivotSpec {
   migrationDeclared: boolean;
   /** Whether the pivot carries anything beyond its two keys (columns or timestamps). */
   extended: boolean;
+  /** The write paths the UDO opts into (docs/WIRE.md section 5.4), in a fixed order. */
+  sync: PivotSync[];
 }
 
 /** The object form of a relation's `pivot`, whichever form the UDO wrote. */
@@ -56,8 +61,10 @@ export function defaultPivotTable(a: string, b: string): string {
 
 export function pivotSpec(doc: UdoDocument, relation: string, rel: UdoRelationship): PivotSpec {
   const pivot = pivotObject(rel);
-  const ownKey = `${pascalToSnake(doc.resource)}_id`;
-  const relatedKey = `${pascalToSnake(rel.model)}_id`;
+  const defaultOwn = `${pascalToSnake(doc.resource)}_id`;
+  const defaultRelated = `${pascalToSnake(rel.model)}_id`;
+  const ownKey = pivot.foreignPivotKey ?? defaultOwn;
+  const relatedKey = pivot.relatedPivotKey ?? defaultRelated;
   const columns = Object.entries(pivot.columns ?? {});
   const timestamps = pivot.timestamps === true;
   return {
@@ -70,12 +77,14 @@ export function pivotSpec(doc: UdoDocument, relation: string, rel: UdoRelationsh
     tableDeclared: pivot.table !== undefined,
     ownKey,
     relatedKey,
+    keysDeclared: ownKey !== defaultOwn || relatedKey !== defaultRelated,
     selfReferential: ownKey === relatedKey,
     columns,
     timestamps,
     migration: pivot.migration !== false,
     migrationDeclared: pivot.migration === true,
     extended: columns.length > 0 || timestamps,
+    sync: (['payload', 'endpoint'] as const).filter((s) => pivot.sync?.includes(s)),
   };
 }
 
@@ -84,6 +93,32 @@ export function pivotSpecs(doc: UdoDocument): PivotSpec[] {
   return Object.entries(doc.relationships ?? {})
     .filter(([, rel]) => rel.type === 'belongsToMany')
     .map(([name, rel]) => pivotSpec(doc, name, rel));
+}
+
+/**
+ * The key a store or update body carries the relation under when the UDO
+ * says `sync: ["payload"]`: `{singular}_ids` for a list of ids (`tag_ids`
+ * for `tags`), or the relation in snake_case for a list of `{id, ...pivot
+ * columns}` items when the pivot declares columns (`tags`).
+ */
+export function payloadKey(spec: PivotSpec): string {
+  const snake = pascalToSnake(spec.relation);
+  return spec.columns.length > 0 ? snake : `${singularize(snake)}_ids`;
+}
+
+/** Whether a write names each related row as `{id, ...columns}` (the pivot declares columns) rather than a bare id. */
+export function writesItems(spec: PivotSpec): boolean {
+  return spec.columns.length > 0;
+}
+
+/** The path segment of a relation's write endpoint: the relation in kebab-case (`tags`, `team-members`). */
+export function relationSegment(spec: PivotSpec): string {
+  return pascalToSnake(spec.relation).replace(/_/g, '-');
+}
+
+/** The pivots of a UDO that opt into a write path. */
+export function syncedPivots(doc: UdoDocument, via: PivotSync): PivotSpec[] {
+  return pivotSpecs(doc).filter((spec) => spec.sync.includes(via));
 }
 
 /** The name of the type that holds a pivot's own columns: `ProjectTagsPivot` for Project's `tags`. */
@@ -153,10 +188,29 @@ export function pivotProblems(doc: UdoDocument): string[] {
       continue;
     }
     const spec = pivotSpec(doc, name, rel);
-    if (spec.selfReferential && spec.extended) {
+    if (spec.selfReferential) {
       problems.push(
-        `${where}: a model related to itself has two pivot keys named ${spec.ownKey}, so its pivot cannot declare columns or timestamps yet`,
+        rel.model === doc.resource
+          ? `${where}: a model related to itself needs both pivot keys named, and different (foreignPivotKey and relatedPivotKey); both would be ${spec.ownKey}`
+          : `${where}: foreignPivotKey and relatedPivotKey are both ${spec.ownKey}; the two keys must differ`,
       );
+    }
+    if (spec.sync.includes('payload')) {
+      const key = payloadKey(spec);
+      if ((doc.writes ?? 'open') !== 'open') {
+        problems.push(`${where}/sync: payload writes the relation through store and update, which writes: "${doc.writes}" does not offer; use "endpoint", or open the writes`);
+      }
+      if (doc.request === 'custom') {
+        problems.push(`${where}/sync: payload needs the generated request (its rules carry ${key}); with request: "custom" write the rules by hand and drop "payload"`);
+      }
+      const clash = [...Object.keys(doc.fields), ...Object.keys(doc.appends ?? {}), ...Object.keys(doc.resourceFields ?? {})].includes(key);
+      const twin = Object.entries(doc.relationships ?? {}).some(
+        ([other, r]) => other !== name && r.type === 'belongsToMany' && pivotSpec(doc, other, r).sync.includes('payload') && payloadKey(pivotSpec(doc, other, r)) === key,
+      );
+      if (clash || twin) problems.push(`${where}/sync: the payload key '${key}' is already ${clash ? 'a field' : "another relation's payload key"}`);
+    }
+    if (spec.sync.includes('endpoint') && (doc.controller === 'custom')) {
+      problems.push(`${where}/sync: endpoint routes go through the generated controller, which controller: "custom" turns off`);
     }
     for (const [column, field] of spec.columns) {
       if (column === spec.ownKey || column === spec.relatedKey) {

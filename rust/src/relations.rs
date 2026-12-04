@@ -17,6 +17,8 @@ pub struct Relation {
     pivot_columns: Option<Blueprint>,
     pivot_timestamps: Option<bool>,
     pivot_migration: Option<bool>,
+    pivot_keys: Option<(String, String)>,
+    sync: Option<Vec<String>>,
 }
 
 impl Relation {
@@ -71,6 +73,35 @@ impl Relation {
         self
     }
 
+    /// belongsToMany: the pivot's two key columns, the declaring model's then the related
+    /// model's (`"follower_id"`, `"followed_id"`). A model related to itself needs them.
+    pub fn pivot_keys(&mut self, foreign_pivot_key: &str, related_pivot_key: &str) -> &mut Self {
+        self.pivot_keys = Some((foreign_pivot_key.into(), related_pivot_key.into()));
+        self
+    }
+
+    /// belongsToMany: how the API writes the relation: `"payload"` (store and update carry the
+    /// related ids) and `"endpoint"` (PUT, POST and DELETE on `/api/{table}/{key}/{relation}`
+    /// sync, attach and detach). Default: none.
+    #[track_caller]
+    pub fn sync_via<I, S>(&mut self, ways: I) -> &mut Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        let mut out: Vec<String> = Vec::new();
+        for way in ways.into_iter().map(Into::into) {
+            if way != "payload" && way != "endpoint" {
+                panic!("sync_via takes \"payload\" or \"endpoint\", not {way:?}.");
+            }
+            if !out.contains(&way) {
+                out.push(way);
+            }
+        }
+        self.sync = Some(out);
+        self
+    }
+
     /// morphMany / morphTo: the morph name, e.g. `"commentable"`.
     pub fn morph_name(&mut self, name: &str) -> &mut Self {
         self.morph_name = Some(name.into());
@@ -101,7 +132,12 @@ impl Relation {
                 out.set(key, Json::Str(v.clone()));
             }
         }
-        if self.pivot_columns.is_some() || self.pivot_timestamps.is_some() || self.pivot_migration.is_some() {
+        if self.pivot_columns.is_some()
+            || self.pivot_timestamps.is_some()
+            || self.pivot_migration.is_some()
+            || self.pivot_keys.is_some()
+            || self.sync.is_some()
+        {
             // The object form, as soon as the pivot declares more than its table.
             let mut pivot = Json::object();
             if let Some(table) = &self.pivot {
@@ -115,6 +151,13 @@ impl Relation {
             }
             if let Some(migration) = self.pivot_migration {
                 pivot.set("migration", Json::Bool(migration));
+            }
+            if let Some((foreign, related)) = &self.pivot_keys {
+                pivot.set("foreignPivotKey", Json::Str(foreign.clone()));
+                pivot.set("relatedPivotKey", Json::Str(related.clone()));
+            }
+            if let Some(sync) = &self.sync {
+                pivot.set("sync", Json::strings(sync));
             }
             out.set("pivot", pivot);
         } else if let Some(table) = &self.pivot {
@@ -156,6 +199,8 @@ impl Relations {
                 pivot_columns: None,
                 pivot_timestamps: None,
                 pivot_migration: None,
+                pivot_keys: None,
+                sync: None,
             },
         ));
         &mut self.relations.last_mut().expect("just pushed").1

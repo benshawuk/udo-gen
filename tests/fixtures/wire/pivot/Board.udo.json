@@ -1,0 +1,33 @@
+{
+  // The pivot-write wire fixture (docs/WIRE.md section 5.4): a tenant-scoped
+  // resource whose labels carry pivot columns and timestamps and are written
+  // through the store and update bodies and through their own endpoints, and
+  // whose members are a bare list of ids written through the bodies only.
+  "$schema": "../../../../schema/udo-v1.schema.json",
+  "udoVersion": 1,
+  "resource": "Board",
+  "routeKey": "reference",
+  "controller": { "mode": "auto", "eagerLoad": ["labels", "members"] },
+  "fields": {
+    "organisation_id": { "type": "foreignId", "required": true, "references": "organisations.id" },
+    "reference": { "type": "string", "format": "reference", "unique": true, "max": 40 },
+    "name": { "type": "string", "required": true, "max": 100 }
+  },
+  "relationships": {
+    "labels": {
+      "type": "belongsToMany",
+      "model": "Label",
+      "pivot": {
+        "table": "board_label",
+        "columns": {
+          "position": { "type": "unsignedInteger", "required": true, "max": 99 },
+          "note": { "type": "string", "nullable": true, "max": 20 },
+          "pinned_on": { "type": "date", "nullable": true }
+        },
+        "timestamps": true,
+        "sync": ["payload", "endpoint"]
+      }
+    },
+    "members": { "type": "belongsToMany", "model": "Member", "pivot": { "table": "board_member", "sync": ["payload"] } }
+  }
+}

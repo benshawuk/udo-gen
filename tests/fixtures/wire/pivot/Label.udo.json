@@ -1,0 +1,13 @@
+{
+  // A tenant-scoped label: another tenant's label does not exist for a
+  // board's label writes. Its own API is not routed.
+  "$schema": "../../../../schema/udo-v1.schema.json",
+  "udoVersion": 1,
+  "resource": "Label",
+  "controller": "custom",
+  "factory": false,
+  "fields": {
+    "organisation_id": { "type": "foreignId", "required": true, "references": "organisations.id" },
+    "name": { "type": "string", "required": true, "max": 40 }
+  }
+}

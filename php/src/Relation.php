@@ -12,6 +12,10 @@ class Relation
     private ?array $pivotColumns = null;
     private ?bool $pivotTimestamps = null;
     private ?bool $pivotMigration = null;
+    private ?string $foreignPivotKey = null;
+    private ?string $relatedPivotKey = null;
+    /** @var list<string>|null */
+    private ?array $sync = null;
     private ?string $morphName = null;
     /** @var list<string>|null */
     private ?array $models = null;
@@ -84,6 +88,34 @@ class Relation
         return $this;
     }
 
+    /**
+     * For belongsToMany: the pivot's two key columns, the declaring model's
+     * then the related model's ('follower_id', 'followed_id'). A model related
+     * to itself needs them.
+     */
+    public function pivotKeys(string $foreignPivotKey, string $relatedPivotKey): static
+    {
+        $this->foreignPivotKey = $foreignPivotKey;
+        $this->relatedPivotKey = $relatedPivotKey;
+        return $this;
+    }
+
+    /**
+     * For belongsToMany: how the API writes the relation. 'payload': store and
+     * update carry the related ids; 'endpoint': PUT, POST and DELETE on
+     * /api/{table}/{key}/{relation} sync, attach and detach. Default: none.
+     */
+    public function syncVia(string ...$ways): static
+    {
+        foreach ($ways as $way) {
+            if (! in_array($way, ['payload', 'endpoint'], true)) {
+                throw new \LogicException("syncVia takes 'payload' or 'endpoint', not '{$way}'.");
+            }
+        }
+        $this->sync = array_values(array_unique($ways));
+        return $this;
+    }
+
     /** For morphMany/morphTo: the morph name, e.g. 'commentable'. */
     public function morphName(string $name): static
     {
@@ -103,13 +135,17 @@ class Relation
         $out = ['type' => $this->type, 'model' => $this->model];
         if ($this->foreignKey !== null) $out['foreignKey'] = $this->foreignKey;
         if ($this->localKey !== null) $out['localKey'] = $this->localKey;
-        if ($this->pivotColumns !== null || $this->pivotTimestamps !== null || $this->pivotMigration !== null) {
+        if ($this->pivotColumns !== null || $this->pivotTimestamps !== null || $this->pivotMigration !== null
+            || $this->foreignPivotKey !== null || $this->sync !== null) {
             // The object form, as soon as the pivot declares more than its table.
             $pivot = [];
             if ($this->pivot !== null) $pivot['table'] = $this->pivot;
             if ($this->pivotColumns !== null) $pivot['columns'] = $this->pivotColumns;
             if ($this->pivotTimestamps !== null) $pivot['timestamps'] = $this->pivotTimestamps;
             if ($this->pivotMigration !== null) $pivot['migration'] = $this->pivotMigration;
+            if ($this->foreignPivotKey !== null) $pivot['foreignPivotKey'] = $this->foreignPivotKey;
+            if ($this->relatedPivotKey !== null) $pivot['relatedPivotKey'] = $this->relatedPivotKey;
+            if ($this->sync !== null) $pivot['sync'] = $this->sync;
             $out['pivot'] = $pivot;
         } elseif ($this->pivot !== null) {
             $out['pivot'] = $this->pivot;

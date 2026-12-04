@@ -144,7 +144,22 @@ export interface UdoPivot {
   timestamps?: boolean;
   /** false: the table is created elsewhere (a hand-written migration), so udo gen writes none. Default true. */
   migration?: boolean;
+  /** The pivot column holding the declaring model's id. Default: its snake_case name with `_id`. */
+  foreignPivotKey?: string;
+  /** The pivot column holding the related model's id. Default: its snake_case name with `_id`. */
+  relatedPivotKey?: string;
+  /**
+   * How the API writes the relation (docs/WIRE.md section 5.4). `payload`: the
+   * declaring resource's store and update bodies carry the related ids and
+   * sync them in the same transaction. `endpoint`: PUT, POST and DELETE on
+   * `/api/{table}/{key}/{relation}` sync, attach and detach. Default `[]`: no
+   * write path, since writing a relation is an authorisation decision.
+   */
+  sync?: PivotSync[];
 }
+
+/** A belongsToMany write path (docs/specs/01-pivot-tables.md, "Writing the relation"). */
+export type PivotSync = 'payload' | 'endpoint';
 
 export interface UdoIndex {
   columns: string[];

@@ -25,6 +25,9 @@ type Relation struct {
 	pivotColumns    *Blueprint
 	pivotTimestamps *bool
 	pivotMigration  *bool
+	foreignPivotKey string
+	relatedPivotKey string
+	sync            []string
 }
 
 // add is called directly by every exported method, so the user's call site is
@@ -113,6 +116,36 @@ func (rel *Relation) PivotMigration() *Relation {
 	return rel
 }
 
+// PivotKeys names the pivot's two key columns, the declaring model's then
+// the related model's ("follower_id", "followed_id"). A model related to
+// itself needs them.
+func (rel *Relation) PivotKeys(foreignPivotKey, relatedPivotKey string) *Relation {
+	rel.foreignPivotKey = foreignPivotKey
+	rel.relatedPivotKey = relatedPivotKey
+	return rel
+}
+
+// SyncVia says how the API writes the relation: "payload" (store and update
+// carry the related ids) and "endpoint" (PUT, POST and DELETE on
+// /api/{table}/{key}/{relation} sync, attach and detach). Default: none.
+func (rel *Relation) SyncVia(ways ...string) *Relation {
+	var out []string
+	for _, way := range ways {
+		if way != "payload" && way != "endpoint" {
+			failAt(1, "SyncVia takes \"payload\" or \"endpoint\", not %q.", way)
+		}
+		seen := false
+		for _, w := range out {
+			seen = seen || w == way
+		}
+		if !seen {
+			out = append(out, way)
+		}
+	}
+	rel.sync = out
+	return rel
+}
+
 // MorphName is the morph name of a morphMany or morphTo, e.g. "commentable".
 func (rel *Relation) MorphName(name string) *Relation { rel.morphName = name; return rel }
 
@@ -139,7 +172,8 @@ func (r *Relations) toObject() *object {
 		if rel.localKey != "" {
 			ro.set("localKey", rel.localKey)
 		}
-		if rel.pivotColumns != nil || rel.pivotTimestamps != nil || rel.pivotMigration != nil {
+		if rel.pivotColumns != nil || rel.pivotTimestamps != nil || rel.pivotMigration != nil ||
+			rel.foreignPivotKey != "" || rel.sync != nil {
 			// The object form, as soon as the pivot declares more than its table.
 			po := newObject()
 			if rel.pivot != "" {
@@ -153,6 +187,15 @@ func (r *Relations) toObject() *object {
 			}
 			if rel.pivotMigration != nil {
 				po.set("migration", *rel.pivotMigration)
+			}
+			if rel.foreignPivotKey != "" {
+				po.set("foreignPivotKey", rel.foreignPivotKey)
+			}
+			if rel.relatedPivotKey != "" {
+				po.set("relatedPivotKey", rel.relatedPivotKey)
+			}
+			if rel.sync != nil {
+				po.set("sync", rel.sync)
 			}
 			ro.set("pivot", po)
 		} else if rel.pivot != "" {

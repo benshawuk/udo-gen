@@ -189,7 +189,12 @@ export const laravelAdapter: Adapter = {
         emitCreateMigration(
           ctx,
           helpers,
-          { artifact: 'migration', ext: '.php', render: async (doc) => ({ contents: await renderMigration(doc) }) },
+          {
+            artifact: 'migration',
+            ext: '.php',
+            directories: laravelMigrationDirs,
+            render: async (doc) => ({ contents: await renderMigration(doc) }),
+          },
           'laravel',
         ),
     },

@@ -9,6 +9,7 @@ import { diffUdo, type UdoDiff } from './migration-alter.js';
 import { readSnapshot, snapshotPath } from './snapshot.js';
 import { stampTime } from './migration-stamp.js';
 import type { EmitHelpers } from './adapter.js';
+import { readMigrations, tablesCreated } from './migration-order.js';
 import {
   createEmitHelpers,
   planStages,
@@ -158,16 +159,32 @@ export function tableOf(doc: UdoDocument): string {
 /** Where a project keeps its migrations, relative to its root. */
 const MIGRATIONS_DIR = 'database/migrations';
 
+/** The tables the migrations under a root already create: by a `_create_{table}_table` name, or by what a migration's source does (migration-order.ts). */
+function existingTables(root: string, names?: string[]): Set<string> {
+  const dir = join(root, MIGRATIONS_DIR);
+  const files = names ?? (existsSync(dir) ? readdirSync(dir) : []);
+  const out = new Set<string>();
+  for (const f of files) {
+    const m = /^\d{4}_\d{2}_\d{2}_\d{6}_create_(\w+)_table\.(php|go|rs)$/.exec(f);
+    if (m) out.add(m[1]!);
+  }
+  const helpers = createEmitHelpers(true);
+  for (const ext of ['.php', '.go', '.rs']) {
+    if (!files.some((f) => f.endsWith(ext))) continue;
+    for (const table of tablesCreated(readMigrations(dir, ext, helpers)).keys()) out.add(table);
+  }
+  return out;
+}
+
 /**
  * Whether a resource still needs its create migration: it is not type-only
- * and no `_create_{table}_table` migration (PHP, Go or Rust) exists under the
- * root. A resource whose table is already created constrains no order.
+ * and no migration (PHP, Go or Rust) under the root creates its table, by a
+ * `_create_{table}_table` name or by what it does. A resource whose table is
+ * already created constrains no order.
  */
-export function needsCreateMigration(root: string, doc: UdoDocument, names?: string[]): boolean {
+export function needsCreateMigration(root: string, doc: UdoDocument, names?: string[], existing?: Set<string>): boolean {
   if (doc.typeOnly === true) return false;
-  const files = names ?? (existsSync(join(root, MIGRATIONS_DIR)) ? readdirSync(join(root, MIGRATIONS_DIR)) : []);
-  const table = tableOf(doc);
-  return !files.some((f) => /^\d{4}_\d{2}_\d{2}_\d{6}_create_/.test(f) && /\.(php|go|rs)$/.test(f) && f.replace(/\.(php|go|rs)$/, '').endsWith(`_create_${table}_table`));
+  return !(existing ?? existingTables(root, names)).has(tableOf(doc));
 }
 
 export interface OrderOptions {
@@ -205,8 +222,9 @@ export interface DependencyEdge {
 export function dependencyEdges(docs: UdoDocument[], options: OrderOptions = {}): DependencyEdge[] {
   const names =
     options.root !== undefined && existsSync(join(options.root, MIGRATIONS_DIR)) ? readdirSync(join(options.root, MIGRATIONS_DIR)) : [];
+  const existing = options.root !== undefined ? existingTables(options.root, names) : new Set<string>();
   const pending = (doc: UdoDocument) =>
-    doc.typeOnly !== true && (options.root === undefined || needsCreateMigration(options.root, doc, names));
+    doc.typeOnly !== true && (options.root === undefined || needsCreateMigration(options.root, doc, names, existing));
   const byTable = new Map<string, string>();
   for (const doc of docs) if (pending(doc)) byTable.set(tableOf(doc), doc.resource);
   const edges: DependencyEdge[] = [];
@@ -244,8 +262,9 @@ export function cycleWithSiblings(root: string, doc: UdoDocument, file: string):
   if (doc.typeOnly === true) return null;
   const dir = join(root, MIGRATIONS_DIR);
   const names = existsSync(dir) ? readdirSync(dir) : [];
-  if (!needsCreateMigration(root, doc, names)) return null;
-  const created = (table: string) => names.some((f) => /\.(php|go|rs)$/.test(f) && f.replace(/\.(php|go|rs)$/, '').endsWith(`_create_${table}_table`));
+  const existing = existingTables(root, names);
+  if (!needsCreateMigration(root, doc, names, existing)) return null;
+  const created = (table: string) => existing.has(table);
   const own = tableOf(doc);
   const waiting = Object.values(doc.fields).some(
     (f) => f.type === 'foreignId' && f.references && f.references.split('.')[0] !== own && !created(f.references.split('.')[0]!),

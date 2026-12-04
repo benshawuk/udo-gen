@@ -18,10 +18,13 @@ import { snapshotPath } from './snapshot.js';
  * when to write it, under which stamp, and from which document is decided
  * here, the same way for all three:
  *
- * - Create-once: skipped when a create migration for the table exists.
+ * - Create-once: skipped when a create migration for the table exists
+ *   (`_create_{table}_table`). When a migration under another name already
+ *   creates the table, the run is refused, naming it: a second create would
+ *   stop the next migrate.
  * - A new one is placed by the order rule (migration-order.ts): after the
  *   tables it references, before the migrations already waiting for it,
- *   re-dating those when no second is free.
+ *   re-dating those when no second is free and they provably cannot have run.
  * - A key a batch defers to break a foreign-key cycle (`ctx.migrationDoc`)
  *   is left out of it, and of the snapshot, until its own migration.
  * - `--force` re-emits an existing one in place, without the columns that
@@ -33,6 +36,8 @@ export interface CreateMigrationFormat {
   artifact: string;
   ext: '.php' | '.go' | '.rs';
   render(doc: UdoDocument): { contents: string; warning?: string } | Promise<{ contents: string; warning?: string }>;
+  /** Directories the framework also loads migrations from, beyond database/migrations (absolute; Laravel's loadMigrationsFrom). */
+  directories?(ctx: ArtifactContext, helpers: EmitHelpers): string[];
   /** Registry patch for the new file and the re-dated ones (Go's migrations.All). */
   register?(file: string, moves: MigrationMove[], helpers: EmitHelpers): PlannedAction | null;
 }
@@ -87,6 +92,7 @@ export async function emitCreateMigration(
   } else {
     const placement = placeCreateMigration({
       dir,
+      extraDirs: format.directories?.(ctx, helpers) ?? [],
       ext: format.ext,
       table,
       references: referencedTables(doc.fields),

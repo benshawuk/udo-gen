@@ -500,6 +500,23 @@ describe('pivot migrations: never a second create table in an existing app', () 
       const written = pivotActions(await gen(project(confirmed()), root, backend, at));
       expect(written.find((a) => a.kind === 'WRITE')?.path.endsWith(`${OURS}${ext}`)).toBe(true);
     });
+
+    it(`${backend}: --force re-emitting an old table's create migration in place does not make the table new (review 4, M5)`, async () => {
+      const ext = { laravel: '.php', 'laravel-go': '.go', 'laravel-rust': '.rs' }[backend]!;
+      const root = skeleton(backend);
+      await gen(tag(), root, backend);
+      await gen({ ...project(), relationships: {} }, root, backend, LATER);
+      put(root, `database/migrations/2026_03_01_000000_add_colour_to_tags_table${ext}`, ext === '.php' ? '<?php\n' : ext === '.go' ? 'package migrations\n' : '');
+      // The projects create migration differs from what udo gen renders now (an older template), so --force rewrites it in place.
+      const dir = join(root, 'database/migrations');
+      const projects = readdirSync(dir).find((f) => f.includes('_create_projects_table'))!;
+      writeFileSync(join(dir, projects), `${readFileSync(join(dir, projects), 'utf8')}\n`);
+      const at = () => new Date(Date.UTC(2026, 3, 1, 9, 0, 0));
+      const plan = await gen(project(), root, backend, at, true);
+      expect(plan.find((a) => a.path.endsWith(projects))!.kind).toBe('WRITE');
+      expect(pivotActions(plan).map((a) => a.kind)).toEqual(['SKIP-PIVOT-UNCONFIRMED']);
+      expect(migrations(root).some((f) => f.includes('project_tag'))).toBe(false);
+    });
   }
 
   it('a fresh project still gets its pivot: written in the same run as its later table, or by the run that adds the relation', async () => {

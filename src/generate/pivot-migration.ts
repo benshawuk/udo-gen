@@ -306,8 +306,10 @@ export async function planPivotMigrations(
 
     let file = existing?.name ?? null;
     let time = 0;
-    // A table whose create migration this run wrote (or re-dated).
-    const fresh = helpers.wrote?.(ownerFile.path) === true || helpers.wrote?.(relatedFile.path) === true;
+    // A table whose create migration this run made new (or re-dated): not one
+    // --force re-emitted in place, whose table may long exist.
+    const isNew = (path: string) => (helpers.created ? helpers.created(path) : helpers.wrote?.(path) === true);
+    const fresh = isNew(ownerFile.path) || isNew(relatedFile.path);
     if (!file) {
       if (fresh) {
         time = nextStampTime(

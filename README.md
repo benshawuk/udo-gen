@@ -138,9 +138,19 @@ run order (re-run it only if it has not been applied yet). Reach for
   `inResource: false`, `hashed`, encrypted).
 - `scopes` is live: each named scope narrows the index once you write it
   (above). An existing model extension has no stub, so the index keeps every
-  row until you add the method; names must be camelCase and listed once.
-- `exclusive` groups are validated on store and update, and a column in a
-  group may no longer declare a non-null `default`.
+  row until you add the method, logging a warning once, and `udo check` lists
+  it; names must be camelCase, listed once, and not a method of Laravel's
+  builder (`latest`, `with`, ...). An existing PHP scope of that name that
+  takes arguments (`scopePublished(Builder $query, string $since)`) is not
+  called, as the index has none to give: the index keeps every row and logs
+  it, rather than fail with a 500. Give it defaults, or name another scope.
+- `exclusive` groups are validated on store and update, update against the
+  stored row, and a column in a group may no longer declare a non-null
+  `default`, nor be `ownedBy`, the tenant key, `binary`, `hashed` or
+  encrypted.
+- Every TS module exports `createFields`, the writable fields as a plain
+  `z.object`, on every resource; `createSchema` is refined (no `.shape`) on a
+  resource with `exclusive` groups.
 - Factories leave nullable `date` and `time` columns null, fill the first
   column of each exclusive group, and draw `unique` columns from the unique
   set.
@@ -316,8 +326,12 @@ at a time.
 `"scopes": ["published"]` narrows every index (and only the index) through a
 scope you write once per backend: `scopePublished` on the Laravel model,
 `PublishedScope` on the Go model, `published_scope` in an `impl` block of the
-Rust model. A fresh model extension is scaffolded with a stub that keeps every
-row, and a scope with no body keeps every row too (docs/WIRE.md section 10.2).
+Rust model. Its conditions are grouped and ANDed, so an `orWhere` in it never
+reaches past the tenant, soft-delete and ownership filters. A fresh model
+extension is scaffolded with a stub that keeps every row, and a scope with no
+body keeps every row too, logs a warning once at run time, and is listed by
+`udo check`. A name Laravel's builder already has (`latest`, `with`,
+`withTrashed`, ...) is refused (docs/WIRE.md section 10.2).
 
 `"paginate": false` answers the whole collection as `{ "data": [...] }`, with
 no links or meta. Use it for collections bounded by the product (a team's
@@ -333,10 +347,13 @@ no `listPage`, and `listAll` is a single request.
 
 Nullable columns of which at most one holds a value (exactly one with
 `required`). Store and update enforce it on every backend with Laravel's
-`prohibits` and, on store in a required group, `required_without_all`, and the
-TS `createSchema` and `updateSchema` give the same messages (docs/WIRE.md
-section 8.7). The check reads the request: to move the value to another
-column, send the old one as `null`. The generated factories on every backend
+`prohibits` and `required_without_all` (docs/WIRE.md section 8.7). Update
+judges each column it sends against the row as it would be stored, so to move
+the value to another column, send the old one as `null` with the new one. The
+TS `createSchema` gives the server's messages; `updateSchema` sees only the
+body, so the server has the last word on update. Every column of a group is
+one the client writes: not `ownedBy`, the tenant key or an issued reference,
+not `binary`, `hashed` or encrypted. The generated factories on every backend
 fill the first column of each group and leave the others null. Factories also
 leave every nullable `date`, `dateTime`, `timestamp` and `time` column null
 unless it has a default, and draw a `unique` column from Faker's unique set.

@@ -296,11 +296,17 @@ not diff pivots yet.
     hides. Each scope's body is written by hand on the model extension: a
     local scope `scopePublished` on `laravel`, a `PublishedScope` method on
     `laravel-go`, a `published_scope` function in an `impl` block on
-    `laravel-rust`. A new extension is scaffolded with a stub per scope that
-    keeps every row, and a scope with no body keeps every row too, so naming
-    one never breaks a running app (WIRE section 10.2,
-    docs/specs/11-index-scopes.md). PUDO `->scopes('published')`, GUDO
-    `.Scopes("published")`, RUDO `.scopes(["published"])`.
+    `laravel-rust`. A scope's conditions are grouped and ANDed, so an OR in
+    its body cannot widen the tenant, soft-delete and ownership filters. A
+    new extension is scaffolded with a stub per scope that keeps every row,
+    and a scope with no body as the index calls it (unwritten, misspelt, of
+    another Go signature, or a PHP scope needing arguments) keeps every row
+    too and is logged once at run time, and `udo check` lists it, so naming
+    one never breaks a running app nor fails silently. A name Laravel's
+    builder already has (`latest`, `with`, `withTrashed`, ...) is refused
+    (WIRE section 10.2, docs/specs/11-index-scopes.md). PUDO
+    `->scopes('published')`, GUDO `.Scopes("published")`, RUDO
+    `.scopes(["published"])`.
 
 PUDO has a one-line form of the two plain values: `protected string
 $controller = 'custom';` (or `'auto'`) instead of a `controller()` method. A
@@ -515,13 +521,18 @@ declared `nullable` field with no default other than `null` (a default would
 fill a second column of the group), a group has two columns or more, and a
 column belongs to one group at most.
 
-Store and update enforce the group on every backend (WIRE section 8.7): each
-column gains Laravel's `prohibits` with the group's others, and on store in a
-required group `required_without_all`, so a body that fills two columns, or
-none of a required group, is a 422 with a message on each column. The check
-reads the request, not the stored row. The TS module's `createSchema` and
-`updateSchema` run the same check with the same messages (`exclusiveGroups`).
-The database has no `CHECK` constraint (ruling R7.1).
+Store and update enforce the group on every backend (WIRE section 8.7) with
+Laravel's `prohibits` and, in a required group, `required_without_all`. Store
+checks the body: two filled columns, or none of a required group, is a 422
+with a message on each column. Update checks each column it sends against the
+row as it would be stored, a column it leaves out keeping its stored value, so
+`{"buoy": "B9"}` on a row holding a pontoon is a 422, and `{"pontoon": null,
+"buoy": "B9"}` moves the value. The TS module's `createSchema` runs the store
+check with the same messages (`exclusiveGroups`); `updateSchema` sees only the
+body, so the server is authoritative on update. A group may not hold a column
+the client never writes (`ownedBy`, the tenant key, an issued reference), a
+`binary` column, or a `hashed` or encrypted one. The database has no `CHECK`
+constraint (ruling R7.1).
 
 The factories of every backend fill the first column of each group (even
 though it is nullable, and with a `default: null`) and leave the others null,

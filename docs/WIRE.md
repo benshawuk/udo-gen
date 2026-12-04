@@ -618,27 +618,51 @@ the client never sends it (a sent value is dropped, section 3.3):
 ### 8.7 Exclusive column groups
 
 A UDO's `exclusive` groups name nullable columns of which at most one holds a
-value, or exactly one when the group is `required`. Store and update check
-the request body, as Laravel's `prohibits` and `required_without_all` do:
+value, or exactly one when the group is `required`. Every column of a group
+is one the client writes: validation refuses the `ownedBy` column, an issued
+reference, a `binary` column and a `hashed` or encrypted one, and generation
+refuses the tenant key. Store and update check a group with Laravel's
+`prohibits` and `required_without_all` rules and their messages:
 
-- A column is filled when the request sends it with a value that is not
-  `null`, not a blank string and not an empty array or object.
-- On store and update, every filled column of a group whose group has another
-  filled column fails with `prohibits`, so a body that fills two columns gets
-  a message on each.
-- On store, in a `required` group, every column fails with
-  `required_without_all` when none of the group is filled, sent as `null` or
-  left out alike. Update has no such rule: a partial update need not send the
-  group at all.
+- A column is filled when it holds a value that is not `null`, not a blank
+  string and not an empty array or object (`{}` and `[]` are empty).
+- On store, the group is the request body. Every filled column of a group
+  that has another filled column fails with `prohibits`, so a body that
+  fills two columns gets a message on each; and in a `required` group every
+  column fails with `required_without_all` when none is filled, sent as
+  `null` or left out alike.
+- On update, the group is the row as it would be stored: each column the
+  request sends counts with the value it sends, and each column it leaves
+  out with the value the row holds. Only the columns the request sends are
+  checked, as only they change, so a request that sends none of a group
+  passes whatever the row holds. A sent column that is filled fails with
+  `prohibits` when another column of the group would hold a value (sent, or
+  stored and not sent); in a `required` group a sent column that is not
+  filled fails with `required_without_all` when no other column would hold
+  one. A row of another user (`ownedBy`, section 9.2) is not read: it answers
+  404.
 - The rules come after the column's other rules (section 8.1, row 10), so
   their messages come last for the column.
-- The check reads the request alone, never the stored row. An update that
-  fills one column while the row already holds another is accepted; to move
-  the value, send the old column as `null` with the new one (`{"pontoon":
-  null, "buoy": "B9"}`). The database has no `CHECK` constraint.
 
-The TS module's `createSchema` and `updateSchema` run the same check
-(`exclusiveGroups`), with the same messages on the same paths.
+So on a berth whose `pontoon` is `P1`:
+
+| Update body | Answer |
+| --- | --- |
+| `{"buoy": "B9"}` | 422, `buoy`: `The buoy field prohibits pontoon from being present.` |
+| `{"pontoon": null}` (a required group) | 422, `pontoon`: `The pontoon field is required when none of buoy are present.` |
+| `{"pontoon": "P7"}` | 200 |
+| `{"pontoon": null, "buoy": "B9"}` | 200: the value moves |
+| `{"pontoon": "P1", "buoy": "B9"}` | 422, a `prohibits` message on each |
+| `{"length_m": 125}` | 200: the group is not touched |
+
+The database has no `CHECK` constraint, so a row written around the API can
+still break a group.
+
+The TS module's `createSchema` runs the store check (`exclusiveGroups`), with
+the same messages on the same paths. Its `updateSchema` can only see the
+body: it refuses two filled columns, and cannot know what the row holds, so
+the server is authoritative on update (a body that fills one column while
+the row holds another passes the schema and answers 422).
 
 ## 9. Tenancy and ownership
 
@@ -712,6 +736,9 @@ A resource whose controller declares `search` (a list of text columns) reads
      makes `q` an array, which is no term, so `?q=a&q[]=b` searches nothing
      and `?q[]=b&q=a` searches for `a`.
    - A term that is not valid UTF-8 (`?q=%FF`) is no term.
+   - A term with a NUL (U+0000) inside it once trimmed (`?q=a%00b`) is no
+     term: PostgreSQL refuses a NUL in text, so every backend treats it so
+     on every database rather than answer 500.
    - The term is trimmed as Laravel's `Str::trim` trims: whitespace and the
      invisible characters Laravel lists (U+0000, U+0009 to U+000D, U+0020,
      U+0085, U+00A0, U+00AD, U+034F, U+061C, U+115F, U+1160, U+1680, U+17B4,
@@ -761,6 +788,14 @@ ownership and before the search, and to nothing else: show, update and
 destroy still find a row a scope leaves out of the list (`scopes: a named
 scope keeps a row out of the index, not out of show`).
 
+A scope's conditions are grouped in parentheses and ANDed with the rest of
+the query, so a scope written with an OR (`where(...)->orWhere(...)`) narrows
+the list and can never widen the tenant, soft-delete and ownership filters
+(`scopes: a scope written with an OR keeps other tenants' and soft-deleted
+rows out`). Laravel's local scopes are grouped this way; the Go index applies
+each scope through the builder's `Scope`, which brackets what it adds; the
+Rust builder has no top-level OR.
+
 A scope's body is application logic, which the UDO does not hold. The
 developer writes it once per backend, and the generated index calls it:
 
@@ -770,15 +805,24 @@ developer writes it once per backend, and the generated index calls it:
 | `laravel-go` | the method `PublishedScope(r *web.Request, query *model.Builder[{Model}]) (*model.Builder[{Model}], error)` on `{Model}` | the model extension, `models/{model}.go` |
 | `laravel-rust` | the function `published_scope(request: &Request, query: Builder<Self>) -> Builder<Self>` in an `impl {Model}` block | the model extension, `src/models/{model}.rs` |
 
+A scope may not take the name of a method of Laravel's Eloquent or query
+builder (`latest`, `oldest`, `with`, `without`, `withTrashed`, `where`,
+`count`, ...): validation refuses it, as the `laravel` index would reach the
+builder's method instead of the scope.
+
 A new model extension is scaffolded with a stub per scope that keeps every
-row. A scope with no body (an extension written before the scope was named,
-or a stub removed) also keeps every row: the PHP index skips it
-(`hasNamedScope`), the Go index calls the method only when the model has it,
-and the Rust index falls back to a pass-through that a function of the same
-name in an `impl {Model}` block replaces. So naming a scope never breaks a
-running app; the list narrows once the body is written. What a scope keeps is
-the developer's, so the contract is only that the index lists the rows the
-written scopes keep.
+row. A scope with no body as the index calls it (an extension written before
+the scope was named, a stub removed, a misspelt name, a Go method of another
+signature, or a PHP scope that needs arguments) also keeps every row, and is
+never a 500: the PHP index skips it, the Go index calls the method only when
+the model has it with that signature, and the Rust index falls back to a
+pass-through that a function of the same name in an `impl {Model}` block
+replaces. Each backend logs a warning, once per process, naming the scope and
+what to write (`Log::warning`, `slog.Warn`, `tracing::warn!`), and `udo check`
+lists every scope the model extension does not implement. So naming a scope
+never breaks a running app, and does not fail silently either; the list
+narrows once the body is written. What a scope keeps is the developer's, so
+the contract is only that the index lists the rows the written scopes keep.
 
 ## 11. Not part of the contract
 

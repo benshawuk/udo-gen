@@ -53,15 +53,17 @@ among them) into a 500 on regeneration, and an existing model extension never
 receives a scaffold-once stub, so a plain call would fail with an undefined
 method. Passing through is exactly what `scopes` did before it was generated.
 
-- `laravel`: `index()` runs `foreach ([...] as $scope) { if
-  ($query->hasNamedScope($scope)) { $query->{$scope}(); } }` after the
-  ownership scope. `hasNamedScope` sees a `scope{Name}` method or a
-  `#[Scope]` one. A new model extension gets a `scope{Name}(Builder $query):
-  void` stub with an empty body.
+- `laravel`: `index()` calls `$this->applyScopes($query, [...])` after the
+  ownership scope. It applies each scope the model has (`hasNamedScope` sees
+  a `scope{Name}` method or a `#[Scope]` one) and that takes the builder
+  alone, through `$query->scopes([$scope])`, which reaches the model's scope
+  directly and groups its conditions. A new model extension gets a
+  `scope{Name}(Builder $query): void` stub with an empty body.
 - `laravel-go`: the handlers file declares an interface per scope,
   `udo{Name}Scope`, and `udoScopes` calls the method on the model when the
   model has it (`any(&models.X{}).(udo{Name}Scope)`), in `udoIndex` before
-  the search. A new model extension gets `func (X) {Name}Scope(r
+  the search, through the builder's `Scope`, which brackets the conditions
+  the method adds. A new model extension gets `func (X) {Name}Scope(r
   *web.Request, query *model.Builder[X]) (*model.Builder[X], error)`
   returning the query.
 - `laravel-rust`: the handlers file declares a private trait,
@@ -75,6 +77,29 @@ method. Passing through is exactly what `scopes` did before it was generated.
 The functions take the request (Go and Rust), so a scope can read the
 signed-in user or a header; the Go method can fail with an error, which the
 index answers as a 500.
+
+A scope's conditions are grouped in parentheses and ANDed (the second
+review's C1): a body written as `where(...)->orWhere(...)`, the ordinary
+local-scope idiom, narrows the list and never widens the tenant, soft-delete
+and ownership filters. Eloquent groups a local scope's wheres; Go applies the
+method through `query.Scope`; the Rust builder has no top-level OR.
+
+A scope that passes through is never silent (the second review's I1). Each
+backend logs a warning once per process naming the scope and what to write
+(`Log::warning` in `applyScopes`, `udogen.UnwrittenScope` with `slog.Warn`,
+`wire::unwritten_scope` with `tracing::warn!` in the trait's bodies). That
+covers an unwritten scope, a misspelt one, a Go method of another signature
+(the interface assertion fails) and a PHP scope that needs arguments the index
+cannot give, which would otherwise be a 500 (`ArgumentCountError`). `udo
+check` reads the model extension and lists the same cases as warnings.
+
+A name that Laravel's Eloquent or query builder already has as a method
+(`latest`, `oldest`, `with`, `without`, `withTrashed`, ...) is refused by
+validation with a hint to rename it: `$query->latest()` would reach the
+builder's method rather than the scope, so the `laravel` index would answer
+differently from Go and Rust (the second review's M2). The list is Laravel
+13.35's public builder methods, read by reflection
+(`src/authoring/builder-methods.ts`).
 
 ## Authoring syntax
 
@@ -100,14 +125,22 @@ JSON above. A name is a method name, `^[a-z][A-Za-z0-9]*$`, and appears once
   signatures are in docs/WIRE.md section 10.2), or delete the extension and
   run `udo gen` to scaffold a fresh one (it holds nothing else on Go and
   Rust unless appends were written there).
-- A name that is not a method name (`not_archived`, `Published`) or appears
-  twice was accepted, and ignored, before; validation now refuses it.
+- A name that is not a method name (`not_archived`, `Published`), appears
+  twice, or is a method of Laravel's builder (`latest`) was accepted, and
+  ignored, before; validation now refuses it.
+- An existing PHP scope of a declared name that takes arguments is not
+  called: the index keeps every row and logs it rather than fail.
 
 ## Tests
 
 - `tests/generate/index-scopes.test.ts`: each backend applies every scope on
-  index only and before the search, stubs one per scope in a new extension,
-  and the schema refuses a bad or repeated name.
+  index only and before the search, grouped (Go through `query.Scope`), logs
+  an unwritten one, stubs one per scope in a new extension, and validation
+  refuses a bad, repeated or builder-method name; `udo check`'s scope report
+  on each backend.
+- `tests/wire.test.ts`: the Supplier fixture's `listed` scope keeps every row
+  but is written with an OR, and two seeded rows (another tenant's, a
+  soft-deleted one) are exactly what an ungrouped OR would let in.
 - `tests/authoring/reads-knobs.test.ts`: the Booking twins declare a scope in
   all four formats and give byte-identical JSON.
 - Live, on PostgreSQL and MariaDB: the Berth wire fixture's `charted` scope is
@@ -116,4 +149,10 @@ JSON above. A name is a method name, `^[a-z][A-Za-z0-9]*$`, and appears once
   only, while show still answers the uncharted one; the Booking fixture's
   `upcoming` scope is left unwritten under an extension that predates it, and
   the Go and Rust apps still build (`gofmt`, `go vet`, `cargo clippy -D
-  warnings`) and list every row.
+  warnings`) and list every row. The Supplier fixture's `listed` scope is
+  written with an OR in each suite, and the exchange `scopes: a scope written
+  with an OR keeps other tenants' and soft-deleted rows out` holds on every
+  backend. Go logs Booking's unwritten scope once over two requests
+  (`TestUdoUnwrittenScope`); the PHP suite's Mooring fixture misspells one
+  scope and gives another an argument, and the index keeps every row, logs
+  each once, and `udo check` names both.

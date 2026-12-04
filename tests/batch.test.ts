@@ -1,0 +1,252 @@
+import { describe, expect, it } from 'vitest';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { UdoDocument } from '../src/types.js';
+import { planAndGenerate } from '../src/generate/index.js';
+import {
+  dependencyOrder,
+  DependencyCycleError,
+  expandUdoPaths,
+  loadUdos,
+  pendingSchemaChange,
+  planAndGenerateMany,
+} from '../src/generate/batch.js';
+
+const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const TSX = join(repo, 'node_modules', '.bin', 'tsx');
+const CLI = join(repo, 'src', 'cli.ts');
+
+function cli(args: string[], cwd: string) {
+  return spawnSync(TSX, [CLI, ...args], { cwd, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1', FORCE_COLOR: '0' } });
+}
+
+const doc = (resource: string, fields: UdoDocument['fields'] = {}, extra: Partial<UdoDocument> = {}): UdoDocument => ({
+  udoVersion: 1,
+  resource,
+  fields: { name: { type: 'string', required: true, max: 100 }, ...fields },
+  ...extra,
+});
+const fk = (table: string, nullable = false) => ({
+  type: 'foreignId' as const,
+  references: `${table}.id`,
+  ...(nullable ? { nullable: true } : { required: true }),
+});
+
+/** Customer <- Order <- OrderLine, plus a Tag with a belongsToMany to Customer. */
+const customer = doc('Customer', {}, { relationships: { tags: { type: 'belongsToMany', model: 'Tag', pivot: 'customer_tag' } } });
+const order = doc('Order', { customer_id: fk('customers') });
+const line = doc('OrderLine', { order_id: fk('orders'), parent_id: fk('order_lines', true) });
+const tag = doc('Tag', {}, { relationships: { customers: { type: 'belongsToMany', model: 'Customer', pivot: 'customer_tag' } } });
+
+function project(): string {
+  return mkdtempSync(join(tmpdir(), 'udo-batch-'));
+}
+
+function writeUdos(root: string, docs: UdoDocument[]): void {
+  mkdirSync(join(root, 'udo'), { recursive: true });
+  for (const d of docs) writeFileSync(join(root, 'udo', `${d.resource}.udo.json`), JSON.stringify(d, null, 2));
+}
+
+const T0 = new Date(2026, 3, 1, 9, 0, 0);
+const stamp = (seconds: number) => {
+  const t = new Date(T0.getTime() + seconds * 1000);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${t.getFullYear()}_${p(t.getMonth() + 1)}_${p(t.getDate())}_${p(t.getHours())}${p(t.getMinutes())}${p(t.getSeconds())}`;
+};
+
+describe('dependencyOrder', () => {
+  it('puts parents first, breaks ties by name, and ignores self and outside references', () => {
+    const items = [line, tag, order, customer, doc('Audit', { user_id: fk('users') })].map((d) => ({ doc: d }));
+    expect(dependencyOrder(items).map((i) => i.doc.resource)).toEqual(['Audit', 'Customer', 'Order', 'OrderLine', 'Tag']);
+    // Stable whatever the input order.
+    expect(dependencyOrder([...items].reverse()).map((i) => i.doc.resource)).toEqual([
+      'Audit',
+      'Customer',
+      'Order',
+      'OrderLine',
+      'Tag',
+    ]);
+  });
+
+  it('follows a declared table name and includes type-only descriptions as targets', () => {
+    const user = doc('User', {}, { typeOnly: true, table: 'accounts' });
+    const post = doc('Post', { author_id: fk('accounts') });
+    expect(dependencyOrder([{ doc: post }, { doc: user }]).map((i) => i.doc.resource)).toEqual(['User', 'Post']);
+  });
+
+  it('names a cycle and says how to break it', () => {
+    const a = doc('Alpha', { beta_id: fk('betas') });
+    const b = doc('Beta', { gamma_id: fk('gammas') });
+    const c = doc('Gamma', { alpha_id: fk('alphas') });
+    let error: unknown;
+    try {
+      dependencyOrder([a, b, c, customer].map((d) => ({ doc: d })));
+    } catch (e) {
+      error = e;
+    }
+    expect(error).toBeInstanceOf(DependencyCycleError);
+    expect((error as DependencyCycleError).cycle).toEqual(['Alpha', 'Beta', 'Gamma', 'Alpha']);
+    expect((error as Error).message).toContain('Foreign keys form a cycle: Alpha -> Beta -> Gamma -> Alpha');
+    expect((error as Error).message).toContain('make one of those foreign keys nullable');
+  });
+});
+
+describe('planAndGenerateMany', () => {
+  it('dates the create migrations a second apart in dependency order, and the pivot after both ends', async () => {
+    const root = project();
+    await planAndGenerateMany([tag, line, order, customer], { out: root, now: () => T0 });
+    const migrations = readdirSync(join(root, 'database/migrations')).sort();
+    expect(migrations).toEqual([
+      `${stamp(0)}_create_customers_table.php`,
+      `${stamp(1)}_create_orders_table.php`,
+      `${stamp(2)}_create_order_lines_table.php`,
+      `${stamp(3)}_create_tags_table.php`,
+      `${stamp(4)}_create_customer_tag_table.php`,
+    ]);
+  });
+
+  it('spends no second on a resource whose create migration already exists', async () => {
+    const root = project();
+    await planAndGenerate(order, { out: root, now: () => new Date(2025, 0, 1, 0, 0, 0) });
+    await planAndGenerateMany([customer, order, line].map((d) => ({ path: null, doc: d })), { out: root, now: () => T0 });
+    const migrations = readdirSync(join(root, 'database/migrations')).sort();
+    expect(migrations).toEqual([
+      '2025_01_01_000000_create_orders_table.php',
+      `${stamp(0)}_create_customers_table.php`,
+      `${stamp(1)}_create_order_lines_table.php`,
+    ]);
+  });
+
+  it('plans the frontend manifests once, after every resource', async () => {
+    const root = project();
+    const plan = await planAndGenerateMany([customer, order, line], { out: root, now: () => T0 });
+    const all = [...plan.resources.flatMap((r) => r.actions), ...plan.finalize];
+    for (const artifact of ['manifest', 'urpc-manifest', 'model-types']) {
+      expect(all.filter((a) => a.artifact === artifact)).toHaveLength(1);
+    }
+    expect(plan.finalize.every((a) => a.kind === 'WRITE')).toBe(true);
+    expect(readFileSync(join(root, 'resources/js/udo/index.ts'), 'utf8')).toContain('OrderLine');
+  });
+
+  it('drops the pending-pivot notice once a later resource of the batch writes the pivot', async () => {
+    const root = project();
+    const plan = await planAndGenerateMany([customer, tag], { out: root, now: () => T0 });
+    expect(plan.resources.flatMap((r) => r.actions).some((a) => a.kind === 'SKIP-PIVOT-PENDING')).toBe(false);
+  });
+
+  it('writes what the single-file runs write, apart from the migration stamps', async () => {
+    const batchRoot = project();
+    const singleRoot = project();
+    await planAndGenerateMany([customer, order, line, tag], { out: batchRoot, now: () => T0 });
+    let t = 0;
+    for (const d of [customer, order, line, tag]) {
+      await planAndGenerate(d, { out: singleRoot, now: () => new Date(T0.getTime() + t++ * 1000) });
+    }
+    const files = (root: string): Map<string, string> => {
+      const out = new Map<string, string>();
+      const walk = (dir: string) => {
+        for (const entry of readdirSync(dir, { withFileTypes: true })) {
+          const path = join(dir, entry.name);
+          if (entry.isDirectory()) walk(path);
+          else out.set(relative(root, path).replace(/^(database\/migrations\/)\d{4}_\d{2}_\d{2}_\d{6}_/, '$1'), readFileSync(path, 'utf8'));
+        }
+      };
+      walk(root);
+      return out;
+    };
+    const batch = files(batchRoot);
+    const single = files(singleRoot);
+    expect([...batch.keys()].sort()).toEqual([...single.keys()].sort());
+    for (const [path, contents] of batch) expect(contents, path).toBe(single.get(path));
+  });
+});
+
+describe('expandUdoPaths and loadUdos', () => {
+  it('reads only the top level of a directory, skipping snapshots, config and files no reader claims', () => {
+    const root = project();
+    writeUdos(root, [customer, order]);
+    mkdirSync(join(root, 'udo/.snapshots'));
+    writeFileSync(join(root, 'udo/.snapshots/Customer.snapshot.json'), '{}');
+    writeFileSync(join(root, 'udo/config.json'), '{}');
+    writeFileSync(join(root, 'udo/README.md'), '# not a UDO');
+    mkdirSync(join(root, 'udo/nested'));
+    writeFileSync(join(root, 'udo/nested/Tag.udo.json'), JSON.stringify(tag));
+    const found = expandUdoPaths([join(root, 'udo')]);
+    expect(found.problems).toEqual([]);
+    expect(found.files.map((f) => relative(root, f))).toEqual(['udo/Customer.udo.json', 'udo/Order.udo.json']);
+  });
+
+  it('expands a glob in the last segment and takes several paths, each file once', () => {
+    const root = project();
+    writeUdos(root, [customer, order, tag]);
+    const found = expandUdoPaths([join(root, 'udo/C*.udo.json'), join(root, 'udo/Tag.udo.json'), join(root, 'udo/Customer.udo.json')]);
+    expect(found.files.map((f) => relative(root, f))).toEqual(['udo/Customer.udo.json', 'udo/Tag.udo.json']);
+    expect(expandUdoPaths([join(root, 'udo/Z*.udo.json')]).problems[0]!.message).toContain('no UDO file matches');
+  });
+
+  it('collects every invalid file and duplicate resource before anything is generated', () => {
+    const root = project();
+    writeUdos(root, [customer]);
+    writeFileSync(join(root, 'udo/Broken.udo.json'), '{ "udoVersion": 1, "resource": "Broken", "fields": { "x": { "type": "strng" } } }');
+    writeFileSync(join(root, 'udo/Copy.udo.json'), JSON.stringify(customer));
+    const loaded = loadUdos([join(root, 'udo')]);
+    expect(loaded.problems.map((p) => [p.file?.endsWith('.udo.json'), p.path, p.stage])).toEqual([
+      [true, '/fields/x/type', 'schema'],
+      [true, '/resource', 'schema'],
+    ]);
+    expect(loaded.problems[0]!.hint).toBe('Use "string".');
+  });
+});
+
+describe('udo gen <dir> (CLI)', () => {
+  it('generates a directory in order, then aborts a batch with an invalid file without writing anything', () => {
+    const root = project();
+    writeUdos(root, [order, customer]);
+    writeFileSync(join(root, 'udo/README.md'), 'notes');
+    const ok = cli(['gen', 'udo/'], root);
+    expect(ok.status, ok.stderr).toBe(0);
+    expect(ok.stdout).toMatch(/Customer \(udo\/Customer\.udo\.json\)[\s\S]*Order \(udo\/Order\.udo\.json\)/);
+    expect(ok.stdout).toMatch(/2 resources: \d+ written, \d+ unchanged, \d+ skipped/);
+
+    const fresh = project();
+    writeUdos(fresh, [order, customer]);
+    writeFileSync(join(fresh, 'udo/Bad.udo.json'), '{ "udoVersion": 1, "resource": "Bad", "fields": {}, "colour": 1 }');
+    const bad = cli(['gen', 'udo'], fresh);
+    expect(bad.status).toBe(1);
+    expect(bad.stderr).toContain('nothing was written');
+    expect(bad.stderr).toContain("udo/Bad.udo.json (schema): (root): must NOT have additional properties (unknown property: 'colour')");
+    expect(existsSync(join(fresh, 'database'))).toBe(false);
+    expect(existsSync(join(fresh, 'app'))).toBe(false);
+  }, 60_000);
+
+  it('a cycle stops the batch with the advice', () => {
+    const root = project();
+    writeUdos(root, [doc('Alpha', { beta_id: fk('betas') }), doc('Beta', { alpha_id: fk('alphas') })]);
+    const result = cli(['gen', 'udo'], root);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Foreign keys form a cycle: Alpha -> Beta -> Alpha');
+    expect(existsSync(join(root, 'database'))).toBe(false);
+  }, 30_000);
+
+  it('migrate over a directory diffs each resource and skips one with no snapshot yet', () => {
+    const root = project();
+    writeUdos(root, [customer, order]);
+    expect(cli(['gen', 'udo'], root).status).toBe(0);
+    writeUdos(root, [doc('Customer', { email: { type: 'string', nullable: true } }), order, line]);
+    const gen = cli(['gen', 'udo/Customer.udo.json'], root);
+    expect(gen.stdout).toContain("Customer: the UDO's columns differ from its snapshot (add email)");
+    const result = cli(['migrate', 'udo', '--json'], root);
+    expect(result.status, result.stderr).toBe(0);
+    const report = JSON.parse(result.stdout);
+    expect(report.command).toBe('migrate');
+    expect(report.changes).toEqual([{ resource: 'Customer', added: [{ name: 'email', type: 'string' }], renamed: [], removed: [], changed: [] }]);
+    expect(report.files.map((f: { artifact: string }) => f.artifact)).toEqual(['migration-alter', 'snapshot']);
+    expect(report.warnings.map((w: { message: string }) => w.message)).toContain(
+      'OrderLine: no snapshot yet, so nothing to diff; `udo gen` writes its create migration.',
+    );
+    expect(pendingSchemaChange(root, doc('Customer', { email: { type: 'string', nullable: true } }))).toBeNull();
+  }, 60_000);
+});

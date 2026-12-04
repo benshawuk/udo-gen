@@ -1,7 +1,8 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { loadProjectConfig, type ProjectConfig } from '../config.js';
-import { isUdoFile, parseUdoFile } from '../parse.js';
+import { loadProjectConfig, resolveFrontendSettings, type ProjectConfig } from '../config.js';
+import { formatDiagnostic, plainDiagnostic, type Diagnostic } from '../diagnostics.js';
+import { dependencyOrder, DependencyCycleError, loadUdos, pendingSchemaChange, udoFilesInDirectory } from './batch.js';
 import type { UdoDocument } from '../types.js';
 import { checkedArtifact, type PlannedAction } from './adapter.js';
 import { createEmitHelpers, planStages, resolveRun, type ArtifactActions, type GenOptions } from './index.js';
@@ -42,6 +43,8 @@ export interface CheckReport {
   stale: StaleFile[];
   /** Relations to a model no checked UDO describes, and names that collide in the combined file. */
   errors: string[];
+  /** `errors` again, each with its UDO file, JSON path and fix. */
+  errorDiagnostics: Diagnostic[];
   /**
    * What `udo gen` would say about the pivots without failing the check: a
    * pivot migration waiting for a table, one it will not write until the
@@ -55,9 +58,14 @@ export interface CheckReport {
 
 /** Bad input: an unreadable config, an unparsable UDO, an unknown backend or target. Exit 2. */
 export class CheckInputError extends Error {
-  constructor(readonly problems: string[]) {
+  readonly diagnostics: Diagnostic[];
+  constructor(
+    readonly problems: string[],
+    diagnostics?: Diagnostic[],
+  ) {
     super(problems.join('\n'));
     this.name = 'CheckInputError';
+    this.diagnostics = diagnostics ?? problems.map((p) => plainDiagnostic('check', p));
   }
 }
 
@@ -66,52 +74,35 @@ export function udoPathsIn(path: string): { files: string[]; directory: boolean 
   const absolute = resolve(path);
   if (!existsSync(absolute)) throw new CheckInputError([`${path}: no such file or directory`]);
   if (!statSync(absolute).isDirectory()) return { files: [absolute], directory: false };
-  const files = readdirSync(absolute)
-    .filter((name) => name !== '.snapshots' && name !== 'config.json' && isUdoFile(name))
-    .map((name) => join(absolute, name))
-    .filter((file) => statSync(file).isFile())
-    .sort();
-  return { files, directory: true };
+  return { files: udoFilesInDirectory(absolute), directory: true };
 }
 
 /** The clock `udo check` plans with: fixed, so nothing it compares can depend on the time. */
 const CHECK_CLOCK = () => new Date(Date.UTC(2000, 0, 1, 0, 0, 0));
 
+const diagnosticText = (d: Diagnostic): string => formatDiagnostic(d);
+
 export async function checkProject(paths: string[], options: CheckOptions): Promise<CheckReport> {
   // Every file is parsed first, and any failure is reported before anything is compared.
-  const files: string[] = [];
-  let directoryGiven = false;
-  const inputProblems: string[] = [];
-  for (const path of paths) {
-    try {
-      const found = udoPathsIn(path);
-      files.push(...found.files);
-      directoryGiven ||= found.directory;
-    } catch (e) {
-      inputProblems.push(...(e instanceof CheckInputError ? e.problems : [String(e)]));
-    }
-  }
-  const docs: { path: string; doc: UdoDocument }[] = [];
-  for (const file of files) {
-    const result = parseUdoFile(file);
-    if (result.ok) docs.push({ path: file, doc: result.document });
-    else inputProblems.push(...result.errors.map((error) => `${file} (${result.stage}): ${error}`));
-  }
-  const seen = new Map<string, string>();
-  for (const { path, doc } of docs) {
-    const other = seen.get(doc.resource);
-    if (other !== undefined) inputProblems.push(`${path}: ${doc.resource} is also described by ${other}`);
-    seen.set(doc.resource, path);
+  const loaded = loadUdos(paths);
+  const directoryGiven = loaded.directory;
+  const inputDiagnostics: Diagnostic[] = [...loaded.problems];
+  let docs: { path: string; doc: UdoDocument }[] = loaded.docs.map((d) => ({ path: d.path!, doc: d.doc }));
+  try {
+    docs = dependencyOrder(docs);
+  } catch (e) {
+    if (!(e instanceof DependencyCycleError)) throw e;
+    inputDiagnostics.push(plainDiagnostic('order', e.message, { hint: 'Make one foreign key in the cycle nullable and add it later with udo migrate.' }));
   }
 
   let config: ProjectConfig;
   try {
     config = options.config ?? loadProjectConfig(resolve(options.out));
   } catch (e) {
-    inputProblems.push(e instanceof Error ? e.message : String(e));
-    throw new CheckInputError(inputProblems);
+    inputDiagnostics.push(plainDiagnostic('config', e instanceof Error ? e.message : String(e)));
+    throw new CheckInputError(inputDiagnostics.map(diagnosticText), inputDiagnostics);
   }
-  if (inputProblems.length > 0) throw new CheckInputError(inputProblems);
+  if (inputDiagnostics.length > 0) throw new CheckInputError(inputDiagnostics.map(diagnosticText), inputDiagnostics);
 
   const genOptions: GenOptions = { ...options, config, dryRun: true, now: CHECK_CLOCK };
   const helpers = createEmitHelpers(true);
@@ -161,7 +152,7 @@ export async function checkProject(paths: string[], options: CheckOptions): Prom
   }
 
   const root = resolve(options.out);
-  const udoDir = join(root, options.frontendRoot ?? 'resources/js', 'udo');
+  const udoDir = join(root, resolveFrontendSettings(options, config).frontendRoot, 'udo');
   const described = new Set(docs.map((d) => d.doc.resource));
   const full = new Set(docs.filter((d) => d.doc.typeOnly !== true).map((d) => d.doc.resource));
   if (directoryGiven) {
@@ -195,12 +186,23 @@ export async function checkProject(paths: string[], options: CheckOptions): Prom
   }
 
   const errors: string[] = [];
-  for (const { doc } of docs) {
+  const errorDiagnostics: Diagnostic[] = [];
+  const fail = (message: string, file: string | null, path: string | null, hint: string) => {
+    errors.push(message);
+    errorDiagnostics.push(plainDiagnostic('check', message, { file, path, hint }));
+  };
+  const fileOf = new Map(docs.map((d) => [d.doc.resource, d.path]));
+  for (const { path, doc } of docs) {
     for (const rel of buildModelTypes(doc).relations) {
       for (const target of rel.targets) {
         if (!described.has(target)) {
-          errors.push(
+          const where =
+            rel.kind === 'belongsTo' && doc.fields[rel.declaredAs] ? `/fields/${rel.declaredAs}` : `/relationships/${rel.declaredAs}`;
+          fail(
             `${doc.resource}: relation \`${rel.key}\` targets \`${target}\`, which no checked UDO describes: generate its UDO or describe it type-only.`,
+            path,
+            where,
+            `Add a UDO for ${target} (or a type-only one, \`"typeOnly": true\`, for a model the app owns) and check the whole directory.`,
           );
         }
       }
@@ -210,8 +212,19 @@ export async function checkProject(paths: string[], options: CheckOptions): Prom
     for (const suffix of ['Related', 'Relations']) {
       const base = name.endsWith(suffix) ? name.slice(0, -suffix.length) : null;
       if (base && described.has(base)) {
-        errors.push(`${name}: its name collides with ${base}'s \`${name}\` in the combined model-types file; rename one.`);
+        fail(
+          `${name}: its name collides with ${base}'s \`${name}\` in the combined model-types file; rename one.`,
+          fileOf.get(name) ?? null,
+          '/resource',
+          `Rename ${name} or ${base}.`,
+        );
       }
+    }
+  }
+  if (options.frontendOnly !== true) {
+    for (const { doc } of docs) {
+      const pending = pendingSchemaChange(root, doc);
+      if (pending && !warnings.includes(pending)) warnings.push(pending);
     }
   }
 
@@ -219,6 +232,7 @@ export async function checkProject(paths: string[], options: CheckOptions): Prom
     documents: docs.map((d) => ({ path: d.path, resource: d.doc.resource })),
     stale,
     errors,
+    errorDiagnostics,
     warnings,
     exitCode: stale.length > 0 || errors.length > 0 ? 1 : 0,
   };

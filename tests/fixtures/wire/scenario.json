@@ -158,7 +158,9 @@
     { "id": 8, "organisation_id": 3, "name": "Dock 10 Ltd", "email": null, "deleted_at": null },
     { "id": 9, "organisation_id": 3, "name": "Pier 0x", "email": null, "deleted_at": null },
     { "id": 10, "organisation_id": 3, "name": "Glass Works", "email": null, "deleted_at": null },
-    { "id": 11, "organisation_id": 3, "name": "Tools\\Spares", "email": null, "deleted_at": null }
+    { "id": 11, "organisation_id": 3, "name": "Tools\\Spares", "email": null, "deleted_at": null },
+    { "id": 12, "organisation_id": 4, "name": "Harbour Moorings Elsewhere", "email": "sales@moorings.example", "deleted_at": null },
+    { "id": 13, "organisation_id": 3, "name": "Harbour Moorings Binned", "email": "yard@moorings.example", "deleted_at": "2026-02-21 00:00:00" }
   ],
   "berths": [
     { "id": 1, "name": "North Quay", "group": "Inner basin", "length_m": 120, "pontoon": "P1", "buoy": null },

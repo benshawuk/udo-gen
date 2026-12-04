@@ -216,7 +216,7 @@ describe('read wire fixtures: search and unpaginated', () => {
 
   it('declares what the exchanges rely on', () => {
     const c = buildControllerBaseContext(supplier);
-    expect([c.search, c.pageSize, c.paginate, c.defaultSortColumn]).toEqual([['name', 'email'], 2, true, 'name']);
+    expect([c.search, c.pageSize, c.paginate, c.defaultSortColumn, c.scopes]).toEqual([['name', 'email'], 2, true, 'name', ['listed']]);
     const b = buildControllerBaseContext(berth);
     expect([b.search, b.paginate, b.defaultSortColumn, b.scopes]).toEqual([['name', 'group'], false, 'name', ['charted']]);
   });
@@ -225,6 +225,9 @@ describe('read wire fixtures: search and unpaginated', () => {
     expect(byName('search: ?q= matches any search column, ignoring case').response.body).toEqual(page('harbour', 1, 'hArBoUr'));
     expect(byName('search: the term is kept in every page link').response.body).toEqual(page('harbour', 2));
     expect(byName('search: % and _ in the term match only themselves').response.body).toEqual(page('0%_', 1));
+    expect(byName('search: % in the term matches only itself').response.body).toEqual(page('0%', 1));
+    expect(byName('search: _ in the term matches only itself').response.body).toEqual(page('0_', 1));
+    expect(byName('search: a term with a NUL inside lists everything').response.body).toEqual(page('', 1));
     expect(byName('search: a plus is a space and the term is trimmed').response.body).toEqual(page('quay traders', 1));
     expect(byName('search: accents are significant').response.body).toEqual(page('cafe', 1));
     expect(byName('search: a term with an accent matches it').response.body).toEqual(page('café', 1));
@@ -239,10 +242,11 @@ describe('read wire fixtures: search and unpaginated', () => {
     expect(links.first).toBe(`${path}?q=0%25_&page=1`);
   });
 
-  // SQL's LIKE, with or without the term's \\, % and _ escaped: an exchange
-  // that tests the escaping must answer differently without it.
-  const like = (text: string, term: string, escaped: boolean) => {
-    const body = escaped ? term.replace(/[\\%_]/g, (c) => `\\${c}`) : term;
+  // SQL's LIKE, with the term's \\, % and _ escaped but for those `bare`
+  // names: an exchange that tests the escaping must answer differently
+  // without it.
+  const like = (text: string, term: string, bare: string) => {
+    const body = term.replace(/[\\%_]/g, (c) => (bare.includes(c) ? c : `\\${c}`));
     let source = '';
     for (let i = 0; i < body.length; i++) {
       const c = body[i]!;
@@ -253,21 +257,42 @@ describe('read wire fixtures: search and unpaginated', () => {
     }
     return new RegExp(`^.*${source}.*$`, 's').test(text.toLowerCase());
   };
-  const found = (term: string, escaped: boolean) =>
+  const found = (term: string, bare: string) =>
     seeded.suppliers
       .filter((r) => r.organisation_id === scenario.tenantId && r.deleted_at === null)
-      .filter((r) => ['name', 'email'].some((c) => typeof r[c] === 'string' && like(r[c] as string, term.toLowerCase(), escaped)))
+      .filter((r) => ['name', 'email'].some((c) => typeof r[c] === 'string' && like(r[c] as string, term.toLowerCase(), bare)))
       .map((r) => r.name);
 
-  it('seeds rows only an unescaped pattern would match, so the escaping exchanges can fail', () => {
-    for (const [exchange, term] of [
+  it('seeds rows only an unescaped pattern would match, so the escaping exchanges fail with any one character unescaped', () => {
+    const escaping = [
       ['search: % and _ in the term match only themselves', '0%_'],
+      ['search: % in the term matches only itself', '0%'],
+      ['search: _ in the term matches only itself', '0_'],
       ['search: a backslash in the term matches only itself', 's\\s'],
-    ] as const) {
-      const sent = (byName(exchange).response.body as { data: { name: string }[] }).data.map((r) => r.name);
-      expect(found(term, true)).toEqual(sent);
-      expect(found(term, false), exchange).not.toEqual(sent);
+    ] as const;
+    const sent = (exchange: string) => (byName(exchange).response.body as { data: { name: string }[] }).data.map((r) => r.name);
+    for (const [exchange, term] of escaping) expect(found(term, ''), exchange).toEqual(sent(exchange));
+    for (const bare of ['\\', '%', '_', '\\%_']) {
+      expect(
+        escaping.some(([exchange, term]) => JSON.stringify(found(term, bare)) !== JSON.stringify(sent(exchange))),
+        `an exchange fails with ${bare} unescaped`,
+      ).toBe(true);
     }
+  });
+
+  it("keeps other tenants' and soft-deleted rows out of a scope written with an OR, which an ungrouped OR would let in", () => {
+    // The listed scope: name <> '' or email is not null. Ungrouped, its OR
+    // would pass any row with an email, whatever the tenant or deletion.
+    const term = 'moorings';
+    const matches = (r: Row) => ['name', 'email'].some((c) => typeof r[c] === 'string' && (r[c] as string).toLowerCase().includes(term));
+    const grouped = seeded.suppliers.filter((r) => r.organisation_id === scenario.tenantId && r.deleted_at === null && matches(r));
+    const ungrouped = seeded.suppliers.filter(
+      (r) => (r.organisation_id === scenario.tenantId && r.deleted_at === null && r.name !== '') || (r.email !== null && matches(r)),
+    );
+    const exchange = byName("scopes: a scope written with an OR keeps other tenants' and soft-deleted rows out");
+    expect(exchange.response.body).toEqual(page(term, 1));
+    expect((exchange.response.body as { data: unknown[] }).data).toEqual(grouped);
+    expect(ungrouped.filter(matches).map((r) => r.id)).toEqual([12, 13]);
   });
 
   it('keeps a scoped-out row addressable by show', () => {
@@ -285,6 +310,24 @@ describe('read wire fixtures: search and unpaginated', () => {
     const created = byName('exclusive: a store that fills one column is created');
     expect(created.response.body).toEqual({ data: encodeResource(berth, { id: 4, ...(created.request.body as Row), group: null, length_m: null, pontoon: null }) });
     expect(berth.exclusive).toEqual([{ columns: ['pontoon', 'buoy'], required: true }]);
+  });
+
+  it('judges an update against the stored row, a column left out keeping its stored value', () => {
+    const stored = seeded.berths.find((r) => r.id === 1)!;
+    expect([stored.pontoon, stored.buoy]).toEqual(['P1', null]);
+    const required = (c: string, o: string) => `The ${c} field is required when none of ${o} are present.`;
+    expect(byName('exclusive: an update that fills the other column while the row holds one fails on it').response.body).toEqual(
+      encodeValidationError({ buoy: ['The buoy field prohibits pontoon from being present.'] }),
+    );
+    expect(byName('exclusive: an update that empties the only filled column of a required group fails on it').response.body).toEqual(
+      encodeValidationError({ pontoon: [required('pontoon', 'buoy')] }),
+    );
+    expect(byName('exclusive: an update that changes the column the row holds passes').response.body).toEqual({
+      data: encodeResource(berth, { ...stored, pontoon: 'P7' }),
+    });
+    expect(byName('exclusive: an update moves the value by sending the old column as null').response.body).toEqual({
+      data: encodeResource(berth, { ...stored, pontoon: null, buoy: 'B9' }),
+    });
   });
 
   it('answers an unpaginated collection whole, sorted, with no links or meta', () => {

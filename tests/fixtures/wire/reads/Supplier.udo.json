@@ -2,12 +2,15 @@
   // The search wire fixture (docs/WIRE.md section 10.1): ?q= over two text
   // columns, combined with the tenant scope, soft deletes, the default sort
   // and pagination (page size 2, so the term must survive into the links).
+  // Its listed scope, which each live suite writes by hand, keeps every row
+  // but is written with an OR, so only a backend that groups a scope's
+  // conditions keeps other tenants' and soft-deleted rows out (section 10.2).
   "$schema": "../../../../schema/udo-v1.schema.json",
   "udoVersion": 1,
   "resource": "Supplier",
   "softDeletes": true,
   "timestamps": false,
-  "controller": { "mode": "auto", "search": ["name", "email"], "defaultSort": "name", "pageSize": 2 },
+  "controller": { "mode": "auto", "scopes": ["listed"], "search": ["name", "email"], "defaultSort": "name", "pageSize": 2 },
   "fields": {
     "organisation_id": { "type": "foreignId", "required": true, "references": "organisations.id" },
     "name": { "type": "string", "required": true, "max": 120 },

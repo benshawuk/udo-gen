@@ -743,7 +743,7 @@ describe('what a re-dating says, by kind and by database (review 4, I1)', () => 
     const message = await planAndGenerate(customer, { out: root, now: at(0), backend }).catch((e: Error) => e.message);
     expect(message).toMatch(sqliteRefusal);
     expect(message).toContain(said);
-    expect(message).toMatch(/Give \S+create_orders_table\S* a stamp after \S+create_regions_table\S* by hand .* then run udo gen again: it dates the customers create migration between them/);
+    expect(message).toMatch(/Give \S+create_orders_table\S* a stamp at least two seconds after \S+create_regions_table\S* by hand .* then run udo gen again: it dates the customers create migration between them/);
     expect(filesOf(root, ext)).toEqual(before);
   });
 
@@ -772,7 +772,7 @@ describe('review 4 minors', () => {
     writeFileSync(join(dir(root), '2026_04_01_090002_create_invoices.php'), handWritten('.php', { php: "        Schema::create(self::TABLE, fn (Blueprint $table) => $table->id());", go: '', rs: '' }));
     const message = await planAndGenerate(doc('Customer', { region_id: fk('regions') }), { out: root, now: at(0), backend: 'laravel' }).catch((e: Error) => e.message);
     expect(message).not.toMatch(/after the new customers create migration/);
-    expect(message).toMatch(/give database\/migrations\/\S+_create_orders_table\.php a stamp after database\/migrations\/\S+_create_regions_table\.php by hand .*then run udo gen again: it dates the customers create migration between them/);
+    expect(message).toMatch(/give database\/migrations\/\S+_create_orders_table\.php a stamp at least two seconds after database\/migrations\/\S+_create_regions_table\.php by hand .*then run udo gen again: it dates the customers create migration between them/);
   });
 
   it('M2: a PHP up() that calls its own methods is read through them; one it cannot see is unreadable', () => {

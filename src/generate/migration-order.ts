@@ -190,8 +190,8 @@ function helperCreates(whole: Lexed, up: Lexed, ext: string): { at: number; tabl
 
 /**
  * The UDO a create migration's header says udo-gen wrote it for: the header
- * comment of `udo gen`'s create migration on each backend (the PHP one
- * before 0.x named the UDO's file instead). Null for anything else: a
+ * comment of `udo gen`'s create migration on each backend (an older PHP one
+ * named the UDO's file instead). Null for anything else: a
  * framework or hand-written migration, an alter, a pivot.
  */
 export function createdForOf(source: string, ext: string, lexed: Lexed = lex(source, ext)): string | null {
@@ -609,7 +609,7 @@ export function notOwnHint(table: string, file: string, backend: string): string
     `If ${table} is a table the app or its framework already has (a new app's users, sessions, jobs or cache tables included), describe the UDO "typeOnly": true ` +
     '(frontend types only), and add any column it lacks with a migration of your own that alters the table, never a second create. ' +
     `To give the resource a table of its own instead, set its "table" to another name (a job board's Job: "table": "job_posts"). ` +
-    `Only if ${file} is a migration of yours that has not run anywhere, and you want udo gen to write ${table}'s create migration: ` +
+    `Only if ${file} is a migration of yours that has not run anywhere, and you want udo gen to write the create migration of ${table}: ` +
     `delete it${registry} (moving any other table it creates into a migration of its own) and run udo gen again.`
   );
 }
@@ -816,7 +816,7 @@ export function placeCreateMigration(o: PlaceOptions): CreatePlacement {
   const between = `and after ${parents.map((p) => rel(p.creator)).join(', ')}, which ${parents.length === 1 ? 'creates a table' : 'create tables'} it references, and no second is free between them`;
   /** The by-hand fix: the waiting migrations re-dated after the parents, so udo gen finds a free second between. */
   const byHand =
-    `give ${moved.size === 1 ? `${rel([...moved][0]!)} a stamp` : `${[...moved].map(rel).join(', ')} stamps (in that order)`} after ` +
+    `give ${moved.size === 1 ? `${rel([...moved][0]!)} a stamp` : `${[...moved].map(rel).join(', ')} stamps (in that order)`} at least two seconds after ` +
     `${parents.length === 1 ? rel(parents[0]!.creator) : `${parents.map((p) => rel(p.creator)).join(' and ')}`} by hand ` +
     `(keep the rest of each name${o.backend === 'laravel-go' ? ', and rename its Name in database/migrations/migrations.go with it' : ''})`;
   const foreign = [...moved].filter((m) => !m.generated || m.dir !== o.dir);

@@ -39,8 +39,12 @@ describe('named scopes on laravel', () => {
     );
     expect(apply).toContain('$query->scopes([$scope]);');
     expect(apply).toContain("} elseif (! isset($logged[$model::class][$scope])) {");
-    expect(apply).toContain("Log::warning('udo: a named scope is not written, so the index keeps every row', [");
-    expect(php).toContain('use Illuminate\\Support\\Facades\\Log;');
+    expect(apply).toContain(
+      "\\Illuminate\\Support\\Facades\\Log::warning('udo: a named scope is not written, so the index keeps every row', [",
+    );
+    // Written in full, so a resource named Log or Builder still compiles.
+    expect(php).not.toContain('use Illuminate\\Support\\Facades\\Log;');
+    expect(php).not.toContain('use Illuminate\\Database\\Eloquent\\Builder;');
     expect(php.slice(php.indexOf('public function show'))).not.toContain('applyScopes');
     expect(await renderControllerBase({ ...doc, controller: { mode: 'auto' } })).not.toContain('Log');
   });

@@ -428,6 +428,11 @@ export function modelTypeProblems(doc: UdoDocument): string[] {
         : `/resource: '${doc.resource}' is a shared export of the combined model-types file; choose another name`,
     );
   }
+  if (doc.resource === 'Request' && doc.typeOnly !== true) {
+    problems.push(
+      "/resource: 'Request' would name the laravel controller's bound model $request, the same as its form request parameter; choose another name",
+    );
+  }
   for (const [name, field] of Object.entries(doc.fields)) {
     if (field.cast === 'hashed' && field.hidden !== true) {
       problems.push(

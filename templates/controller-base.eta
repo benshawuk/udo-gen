@@ -4,15 +4,10 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Generated;
 
-use App\Http\Controllers\Controller;
 <% if (it.emitWrites !== false) { %>use App\Http\Requests\<%= it.resource %>Request;
 <% } %>use App\Http\Resources\<%= it.resource %>Resource;
 use App\Models\<%= it.resource %>;
-<% if ((it.scopes || []).length > 0) { %>use Illuminate\Database\Eloquent\Builder;
-<% } %><% if (it.emitWrites !== false) { %>use Illuminate\Http\JsonResponse;
-<% } %>use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
-<% if ((it.scopes || []).length > 0) { %>use Illuminate\Support\Facades\Log;
-<% } %>
+
 /**
  * DO NOT EDIT.
  *
@@ -27,9 +22,9 @@ use App\Models\<%= it.resource %>;
  * destroy is generated and only index and show are routed<% if (it.writes === 'custom') { %>. Write endpoints
  * belong in the extension class, which registers its own routes<% } %>.
 <% } %> */
-abstract class <%= it.resource %>ControllerBase extends Controller
+abstract class <%= it.resource %>ControllerBase extends \App\Http\Controllers\Controller
 {
-    public function index(): AnonymousResourceCollection
+    public function index(): \Illuminate\Http\Resources\Json\AnonymousResourceCollection
     {
         $query = <%= it.resource %>::query();
 <% if (it.ownedBy) { %>        $query->where('<%= it.ownedBy %>', auth()->id());
@@ -74,10 +69,10 @@ abstract class <%= it.resource %>ControllerBase extends Controller
      * not written yet, misspelt, or needing arguments keeps every row and is
      * logged once.
      *
-     * @param  Builder<<%= it.resource %>>  $query
+     * @param  \Illuminate\Database\Eloquent\Builder<<%= it.resource %>>  $query
      * @param  list<string>  $scopes
      */
-    protected function applyScopes(Builder $query, array $scopes): void
+    protected function applyScopes(\Illuminate\Database\Eloquent\Builder $query, array $scopes): void
     {
         static $logged = [];
         $model = $query->getModel();
@@ -87,7 +82,7 @@ abstract class <%= it.resource %>ControllerBase extends Controller
                 $query->scopes([$scope]);
             } elseif (! isset($logged[$model::class][$scope])) {
                 $logged[$model::class][$scope] = true;
-                Log::warning('udo: a named scope is not written, so the index keeps every row', [
+                \Illuminate\Support\Facades\Log::warning('udo: a named scope is not written, so the index keeps every row', [
                     'resource' => class_basename($model),
                     'scope' => $scope,
                     'write' => 'public function scope'.ucfirst($scope).'(Builder $query): void',
@@ -96,7 +91,7 @@ abstract class <%= it.resource %>ControllerBase extends Controller
         }
     }
 
-<% } %><% if (it.emitWrites !== false) { %>    public function store(<%= it.resource %>Request $request): JsonResponse
+<% } %><% if (it.emitWrites !== false) { %>    public function store(<%= it.resource %>Request $request): \Illuminate\Http\JsonResponse
     {
 <% if (it.ownedBy) { %>        $data = $request->validated();
         $data['<%= it.ownedBy %>'] = auth()->id();
@@ -128,7 +123,7 @@ abstract class <%= it.resource %>ControllerBase extends Controller
         return new <%= it.resource %>Resource($<%= it.modelVar %>->fresh());
     }
 
-    public function destroy(<%= it.resource %> $<%= it.modelVar %>): JsonResponse
+    public function destroy(<%= it.resource %> $<%= it.modelVar %>): \Illuminate\Http\JsonResponse
     {
 <% if (it.ownedBy) { %>        $this->authorizeOwnership($<%= it.modelVar %>);
 

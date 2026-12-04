@@ -529,14 +529,9 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Generated;
 
-use App\Http\Controllers\Controller;
 use App\Http\Requests\ArticleRequest;
 use App\Http\Resources\ArticleResource;
 use App\Models\Article;
-use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
-use Illuminate\Support\Facades\Log;
 
 /**
  * DO NOT EDIT.
@@ -548,9 +543,9 @@ use Illuminate\Support\Facades\Log;
  * App\Http\Controllers\ArticleController (the extension class
  * that extends this one).
  */
-abstract class ArticleControllerBase extends Controller
+abstract class ArticleControllerBase extends \App\Http\Controllers\Controller
 {
-    public function index(): AnonymousResourceCollection
+    public function index(): \Illuminate\Http\Resources\Json\AnonymousResourceCollection
     {
         $query = Article::query();
         $this->applyScopes($query, ['published']);
@@ -593,10 +588,10 @@ abstract class ArticleControllerBase extends Controller
      * not written yet, misspelt, or needing arguments keeps every row and is
      * logged once.
      *
-     * @param  Builder<Article>  $query
+     * @param  \Illuminate\Database\Eloquent\Builder<Article>  $query
      * @param  list<string>  $scopes
      */
-    protected function applyScopes(Builder $query, array $scopes): void
+    protected function applyScopes(\Illuminate\Database\Eloquent\Builder $query, array $scopes): void
     {
         static $logged = [];
         $model = $query->getModel();
@@ -606,7 +601,7 @@ abstract class ArticleControllerBase extends Controller
                 $query->scopes([$scope]);
             } elseif (! isset($logged[$model::class][$scope])) {
                 $logged[$model::class][$scope] = true;
-                Log::warning('udo: a named scope is not written, so the index keeps every row', [
+                \Illuminate\Support\Facades\Log::warning('udo: a named scope is not written, so the index keeps every row', [
                     'resource' => class_basename($model),
                     'scope' => $scope,
                     'write' => 'public function scope'.ucfirst($scope).'(Builder $query): void',
@@ -615,7 +610,7 @@ abstract class ArticleControllerBase extends Controller
         }
     }
 
-    public function store(ArticleRequest $request): JsonResponse
+    public function store(ArticleRequest $request): \Illuminate\Http\JsonResponse
     {
         $record = Article::create($request->validated());
         $record->refresh();
@@ -639,7 +634,7 @@ abstract class ArticleControllerBase extends Controller
         return new ArticleResource($article->fresh());
     }
 
-    public function destroy(Article $article): JsonResponse
+    public function destroy(Article $article): \Illuminate\Http\JsonResponse
     {
         $article->delete();
 
@@ -654,12 +649,9 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Generated;
 
-use App\Http\Controllers\Controller;
 use App\Http\Requests\CommentRequest;
 use App\Http\Resources\CommentResource;
 use App\Models\Comment;
-use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
 /**
  * DO NOT EDIT.
@@ -671,16 +663,16 @@ use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
  * App\Http\Controllers\CommentController (the extension class
  * that extends this one).
  */
-abstract class CommentControllerBase extends Controller
+abstract class CommentControllerBase extends \App\Http\Controllers\Controller
 {
-    public function index(): AnonymousResourceCollection
+    public function index(): \Illuminate\Http\Resources\Json\AnonymousResourceCollection
     {
         $query = Comment::query();
 
         return CommentResource::collection($query->paginate(25));
     }
 
-    public function store(CommentRequest $request): JsonResponse
+    public function store(CommentRequest $request): \Illuminate\Http\JsonResponse
     {
         $record = Comment::create($request->validated());
         $record->refresh();
@@ -702,7 +694,7 @@ abstract class CommentControllerBase extends Controller
         return new CommentResource($comment->fresh());
     }
 
-    public function destroy(Comment $comment): JsonResponse
+    public function destroy(Comment $comment): \Illuminate\Http\JsonResponse
     {
         $comment->delete();
 
@@ -717,12 +709,9 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Generated;
 
-use App\Http\Controllers\Controller;
 use App\Http\Requests\CompanyRequest;
 use App\Http\Resources\CompanyResource;
 use App\Models\Company;
-use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
 /**
  * DO NOT EDIT.
@@ -734,16 +723,16 @@ use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
  * App\Http\Controllers\CompanyController (the extension class
  * that extends this one).
  */
-abstract class CompanyControllerBase extends Controller
+abstract class CompanyControllerBase extends \App\Http\Controllers\Controller
 {
-    public function index(): AnonymousResourceCollection
+    public function index(): \Illuminate\Http\Resources\Json\AnonymousResourceCollection
     {
         $query = Company::query();
 
         return CompanyResource::collection($query->paginate(25));
     }
 
-    public function store(CompanyRequest $request): JsonResponse
+    public function store(CompanyRequest $request): \Illuminate\Http\JsonResponse
     {
         $record = Company::create($request->validated());
         $record->refresh();
@@ -765,7 +754,7 @@ abstract class CompanyControllerBase extends Controller
         return new CompanyResource($company->fresh());
     }
 
-    public function destroy(Company $company): JsonResponse
+    public function destroy(Company $company): \Illuminate\Http\JsonResponse
     {
         $company->delete();
 
@@ -780,12 +769,9 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Generated;
 
-use App\Http\Controllers\Controller;
 use App\Http\Requests\EventRequest;
 use App\Http\Resources\EventResource;
 use App\Models\Event;
-use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
 /**
  * DO NOT EDIT.
@@ -797,16 +783,16 @@ use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
  * App\Http\Controllers\EventController (the extension class
  * that extends this one).
  */
-abstract class EventControllerBase extends Controller
+abstract class EventControllerBase extends \App\Http\Controllers\Controller
 {
-    public function index(): AnonymousResourceCollection
+    public function index(): \Illuminate\Http\Resources\Json\AnonymousResourceCollection
     {
         $query = Event::query();
 
         return EventResource::collection($query->paginate(25));
     }
 
-    public function store(EventRequest $request): JsonResponse
+    public function store(EventRequest $request): \Illuminate\Http\JsonResponse
     {
         $record = Event::create($request->validated());
         $record->refresh();
@@ -828,7 +814,7 @@ abstract class EventControllerBase extends Controller
         return new EventResource($event->fresh());
     }
 
-    public function destroy(Event $event): JsonResponse
+    public function destroy(Event $event): \Illuminate\Http\JsonResponse
     {
         $event->delete();
 
@@ -843,12 +829,9 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Generated;
 
-use App\Http\Controllers\Controller;
 use App\Http\Requests\ImageRequest;
 use App\Http\Resources\ImageResource;
 use App\Models\Image;
-use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
 /**
  * DO NOT EDIT.
@@ -860,16 +843,16 @@ use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
  * App\Http\Controllers\ImageController (the extension class
  * that extends this one).
  */
-abstract class ImageControllerBase extends Controller
+abstract class ImageControllerBase extends \App\Http\Controllers\Controller
 {
-    public function index(): AnonymousResourceCollection
+    public function index(): \Illuminate\Http\Resources\Json\AnonymousResourceCollection
     {
         $query = Image::query();
 
         return ImageResource::collection($query->paginate(25));
     }
 
-    public function store(ImageRequest $request): JsonResponse
+    public function store(ImageRequest $request): \Illuminate\Http\JsonResponse
     {
         $record = Image::create($request->validated());
         $record->refresh();
@@ -891,7 +874,7 @@ abstract class ImageControllerBase extends Controller
         return new ImageResource($image->fresh());
     }
 
-    public function destroy(Image $image): JsonResponse
+    public function destroy(Image $image): \Illuminate\Http\JsonResponse
     {
         $image->delete();
 
@@ -906,10 +889,8 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Generated;
 
-use App\Http\Controllers\Controller;
 use App\Http\Resources\LedgerResource;
 use App\Models\Ledger;
-use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
 /**
  * DO NOT EDIT.
@@ -924,9 +905,9 @@ use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
  * The UDO declares `writes: "readonly"`, so no store, update or
  * destroy is generated and only index and show are routed.
  */
-abstract class LedgerControllerBase extends Controller
+abstract class LedgerControllerBase extends \App\Http\Controllers\Controller
 {
-    public function index(): AnonymousResourceCollection
+    public function index(): \Illuminate\Http\Resources\Json\AnonymousResourceCollection
     {
         $query = Ledger::query();
         $query->orderBy('recorded_at', 'desc');
@@ -947,12 +928,9 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Generated;
 
-use App\Http\Controllers\Controller;
 use App\Http\Requests\OrderRequest;
 use App\Http\Resources\OrderResource;
 use App\Models\Order;
-use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
 /**
  * DO NOT EDIT.
@@ -964,9 +942,9 @@ use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
  * App\Http\Controllers\OrderController (the extension class
  * that extends this one).
  */
-abstract class OrderControllerBase extends Controller
+abstract class OrderControllerBase extends \App\Http\Controllers\Controller
 {
-    public function index(): AnonymousResourceCollection
+    public function index(): \Illuminate\Http\Resources\Json\AnonymousResourceCollection
     {
         $query = Order::query();
         $query->with(['customer']);
@@ -1001,7 +979,7 @@ abstract class OrderControllerBase extends Controller
         return OrderResource::collection($page);
     }
 
-    public function store(OrderRequest $request): JsonResponse
+    public function store(OrderRequest $request): \Illuminate\Http\JsonResponse
     {
         $record = Order::create($request->validated());
         $record->refresh();
@@ -1025,7 +1003,7 @@ abstract class OrderControllerBase extends Controller
         return new OrderResource($order->fresh());
     }
 
-    public function destroy(Order $order): JsonResponse
+    public function destroy(Order $order): \Illuminate\Http\JsonResponse
     {
         $order->delete();
 
@@ -1040,12 +1018,9 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Generated;
 
-use App\Http\Controllers\Controller;
 use App\Http\Requests\PersonRequest;
 use App\Http\Resources\PersonResource;
 use App\Models\Person;
-use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
 /**
  * DO NOT EDIT.
@@ -1057,16 +1032,16 @@ use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
  * App\Http\Controllers\PersonController (the extension class
  * that extends this one).
  */
-abstract class PersonControllerBase extends Controller
+abstract class PersonControllerBase extends \App\Http\Controllers\Controller
 {
-    public function index(): AnonymousResourceCollection
+    public function index(): \Illuminate\Http\Resources\Json\AnonymousResourceCollection
     {
         $query = Person::query();
 
         return PersonResource::collection($query->paginate(25));
     }
 
-    public function store(PersonRequest $request): JsonResponse
+    public function store(PersonRequest $request): \Illuminate\Http\JsonResponse
     {
         $record = Person::create($request->validated());
         $record->refresh();
@@ -1088,7 +1063,7 @@ abstract class PersonControllerBase extends Controller
         return new PersonResource($person->fresh());
     }
 
-    public function destroy(Person $person): JsonResponse
+    public function destroy(Person $person): \Illuminate\Http\JsonResponse
     {
         $person->delete();
 
@@ -1103,12 +1078,9 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Generated;
 
-use App\Http\Controllers\Controller;
 use App\Http\Requests\ProductRequest;
 use App\Http\Resources\ProductResource;
 use App\Models\Product;
-use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
 /**
  * DO NOT EDIT.
@@ -1120,9 +1092,9 @@ use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
  * App\Http\Controllers\ProductController (the extension class
  * that extends this one).
  */
-abstract class ProductControllerBase extends Controller
+abstract class ProductControllerBase extends \App\Http\Controllers\Controller
 {
-    public function index(): AnonymousResourceCollection
+    public function index(): \Illuminate\Http\Resources\Json\AnonymousResourceCollection
     {
         $query = Product::query();
         $query->with(['category']);
@@ -1131,7 +1103,7 @@ abstract class ProductControllerBase extends Controller
         return ProductResource::collection($query->paginate(50));
     }
 
-    public function store(ProductRequest $request): JsonResponse
+    public function store(ProductRequest $request): \Illuminate\Http\JsonResponse
     {
         $record = Product::create($request->validated());
         $record->refresh();
@@ -1155,7 +1127,7 @@ abstract class ProductControllerBase extends Controller
         return new ProductResource($product->fresh());
     }
 
-    public function destroy(Product $product): JsonResponse
+    public function destroy(Product $product): \Illuminate\Http\JsonResponse
     {
         $product->delete();
 
@@ -1170,12 +1142,9 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Generated;
 
-use App\Http\Controllers\Controller;
 use App\Http\Requests\ProfileRequest;
 use App\Http\Resources\ProfileResource;
 use App\Models\Profile;
-use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
 /**
  * DO NOT EDIT.
@@ -1187,16 +1156,16 @@ use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
  * App\Http\Controllers\ProfileController (the extension class
  * that extends this one).
  */
-abstract class ProfileControllerBase extends Controller
+abstract class ProfileControllerBase extends \App\Http\Controllers\Controller
 {
-    public function index(): AnonymousResourceCollection
+    public function index(): \Illuminate\Http\Resources\Json\AnonymousResourceCollection
     {
         $query = Profile::query();
 
         return ProfileResource::collection($query->paginate(25));
     }
 
-    public function store(ProfileRequest $request): JsonResponse
+    public function store(ProfileRequest $request): \Illuminate\Http\JsonResponse
     {
         $record = Profile::create($request->validated());
         $record->refresh();
@@ -1218,7 +1187,7 @@ abstract class ProfileControllerBase extends Controller
         return new ProfileResource($profile->fresh());
     }
 
-    public function destroy(Profile $profile): JsonResponse
+    public function destroy(Profile $profile): \Illuminate\Http\JsonResponse
     {
         $profile->delete();
 
@@ -1233,12 +1202,9 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Generated;
 
-use App\Http\Controllers\Controller;
 use App\Http\Requests\ProjectRequest;
 use App\Http\Resources\ProjectResource;
 use App\Models\Project;
-use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
 /**
  * DO NOT EDIT.
@@ -1250,9 +1216,9 @@ use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
  * App\Http\Controllers\ProjectController (the extension class
  * that extends this one).
  */
-abstract class ProjectControllerBase extends Controller
+abstract class ProjectControllerBase extends \App\Http\Controllers\Controller
 {
-    public function index(): AnonymousResourceCollection
+    public function index(): \Illuminate\Http\Resources\Json\AnonymousResourceCollection
     {
         $query = Project::query();
         $query->where('owner_id', auth()->id());
@@ -1262,7 +1228,7 @@ abstract class ProjectControllerBase extends Controller
         return ProjectResource::collection($query->paginate(2));
     }
 
-    public function store(ProjectRequest $request): JsonResponse
+    public function store(ProjectRequest $request): \Illuminate\Http\JsonResponse
     {
         $data = $request->validated();
         $data['owner_id'] = auth()->id();
@@ -1293,7 +1259,7 @@ abstract class ProjectControllerBase extends Controller
         return new ProjectResource($project->fresh());
     }
 
-    public function destroy(Project $project): JsonResponse
+    public function destroy(Project $project): \Illuminate\Http\JsonResponse
     {
         $this->authorizeOwnership($project);
 
@@ -1319,12 +1285,9 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Generated;
 
-use App\Http\Controllers\Controller;
 use App\Http\Requests\TagRequest;
 use App\Http\Resources\TagResource;
 use App\Models\Tag;
-use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
 /**
  * DO NOT EDIT.
@@ -1336,16 +1299,16 @@ use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
  * App\Http\Controllers\TagController (the extension class
  * that extends this one).
  */
-abstract class TagControllerBase extends Controller
+abstract class TagControllerBase extends \App\Http\Controllers\Controller
 {
-    public function index(): AnonymousResourceCollection
+    public function index(): \Illuminate\Http\Resources\Json\AnonymousResourceCollection
     {
         $query = Tag::query();
 
         return TagResource::collection($query->paginate(25));
     }
 
-    public function store(TagRequest $request): JsonResponse
+    public function store(TagRequest $request): \Illuminate\Http\JsonResponse
     {
         $record = Tag::create($request->validated());
         $record->refresh();
@@ -1367,7 +1330,7 @@ abstract class TagControllerBase extends Controller
         return new TagResource($tag->fresh());
     }
 
-    public function destroy(Tag $tag): JsonResponse
+    public function destroy(Tag $tag): \Illuminate\Http\JsonResponse
     {
         $tag->delete();
 
@@ -3894,15 +3857,14 @@ declare(strict_types=1);
 namespace Database\Factories;
 
 use App\Models\Article;
-use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
- * @extends Factory<Article>
+ * @extends \Illuminate\Database\Eloquent\Factories\Factory<Article>
  *
  * Auto-generated from the Article UDO by udo-gen.
  * Override defaults at the call site (e.g. ::factory()->state(['code' => '1234'])).
  */
-class ArticleFactory extends Factory
+class ArticleFactory extends \Illuminate\Database\Eloquent\Factories\Factory
 {
     /** @var class-string<\Illuminate\Database\Eloquent\Model> */
     protected $model = Article::class;
@@ -3937,15 +3899,14 @@ declare(strict_types=1);
 namespace Database\Factories;
 
 use App\Models\Comment;
-use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
- * @extends Factory<Comment>
+ * @extends \Illuminate\Database\Eloquent\Factories\Factory<Comment>
  *
  * Auto-generated from the Comment UDO by udo-gen.
  * Override defaults at the call site (e.g. ::factory()->state(['code' => '1234'])).
  */
-class CommentFactory extends Factory
+class CommentFactory extends \Illuminate\Database\Eloquent\Factories\Factory
 {
     /** @var class-string<\Illuminate\Database\Eloquent\Model> */
     protected $model = Comment::class;
@@ -3974,15 +3935,14 @@ declare(strict_types=1);
 namespace Database\Factories;
 
 use App\Models\Company;
-use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
- * @extends Factory<Company>
+ * @extends \Illuminate\Database\Eloquent\Factories\Factory<Company>
  *
  * Auto-generated from the Company UDO by udo-gen.
  * Override defaults at the call site (e.g. ::factory()->state(['code' => '1234'])).
  */
-class CompanyFactory extends Factory
+class CompanyFactory extends \Illuminate\Database\Eloquent\Factories\Factory
 {
     /** @var class-string<\Illuminate\Database\Eloquent\Model> */
     protected $model = Company::class;
@@ -4011,15 +3971,14 @@ declare(strict_types=1);
 namespace Database\Factories;
 
 use App\Models\Event;
-use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
- * @extends Factory<Event>
+ * @extends \Illuminate\Database\Eloquent\Factories\Factory<Event>
  *
  * Auto-generated from the Event UDO by udo-gen.
  * Override defaults at the call site (e.g. ::factory()->state(['code' => '1234'])).
  */
-class EventFactory extends Factory
+class EventFactory extends \Illuminate\Database\Eloquent\Factories\Factory
 {
     /** @var class-string<\Illuminate\Database\Eloquent\Model> */
     protected $model = Event::class;
@@ -4052,15 +4011,14 @@ declare(strict_types=1);
 namespace Database\Factories;
 
 use App\Models\Image;
-use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
- * @extends Factory<Image>
+ * @extends \Illuminate\Database\Eloquent\Factories\Factory<Image>
  *
  * Auto-generated from the Image UDO by udo-gen.
  * Override defaults at the call site (e.g. ::factory()->state(['code' => '1234'])).
  */
-class ImageFactory extends Factory
+class ImageFactory extends \Illuminate\Database\Eloquent\Factories\Factory
 {
     /** @var class-string<\Illuminate\Database\Eloquent\Model> */
     protected $model = Image::class;
@@ -4088,15 +4046,14 @@ declare(strict_types=1);
 namespace Database\Factories;
 
 use App\Models\Ledger;
-use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
- * @extends Factory<Ledger>
+ * @extends \Illuminate\Database\Eloquent\Factories\Factory<Ledger>
  *
  * Auto-generated from the Ledger UDO by udo-gen.
  * Override defaults at the call site (e.g. ::factory()->state(['code' => '1234'])).
  */
-class LedgerFactory extends Factory
+class LedgerFactory extends \Illuminate\Database\Eloquent\Factories\Factory
 {
     /** @var class-string<\Illuminate\Database\Eloquent\Model> */
     protected $model = Ledger::class;
@@ -4123,15 +4080,14 @@ declare(strict_types=1);
 namespace Database\Factories;
 
 use App\Models\Order;
-use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
- * @extends Factory<Order>
+ * @extends \Illuminate\Database\Eloquent\Factories\Factory<Order>
  *
  * Auto-generated from the Order UDO by udo-gen.
  * Override defaults at the call site (e.g. ::factory()->state(['code' => '1234'])).
  */
-class OrderFactory extends Factory
+class OrderFactory extends \Illuminate\Database\Eloquent\Factories\Factory
 {
     /** @var class-string<\Illuminate\Database\Eloquent\Model> */
     protected $model = Order::class;
@@ -4165,15 +4121,14 @@ declare(strict_types=1);
 namespace Database\Factories;
 
 use App\Models\Person;
-use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
- * @extends Factory<Person>
+ * @extends \Illuminate\Database\Eloquent\Factories\Factory<Person>
  *
  * Auto-generated from the Person UDO by udo-gen.
  * Override defaults at the call site (e.g. ::factory()->state(['code' => '1234'])).
  */
-class PersonFactory extends Factory
+class PersonFactory extends \Illuminate\Database\Eloquent\Factories\Factory
 {
     /** @var class-string<\Illuminate\Database\Eloquent\Model> */
     protected $model = Person::class;
@@ -4201,15 +4156,14 @@ declare(strict_types=1);
 namespace Database\Factories;
 
 use App\Models\Product;
-use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
- * @extends Factory<Product>
+ * @extends \Illuminate\Database\Eloquent\Factories\Factory<Product>
  *
  * Auto-generated from the Product UDO by udo-gen.
  * Override defaults at the call site (e.g. ::factory()->state(['code' => '1234'])).
  */
-class ProductFactory extends Factory
+class ProductFactory extends \Illuminate\Database\Eloquent\Factories\Factory
 {
     /** @var class-string<\Illuminate\Database\Eloquent\Model> */
     protected $model = Product::class;
@@ -4240,15 +4194,14 @@ declare(strict_types=1);
 namespace Database\Factories;
 
 use App\Models\Profile;
-use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
- * @extends Factory<Profile>
+ * @extends \Illuminate\Database\Eloquent\Factories\Factory<Profile>
  *
  * Auto-generated from the Profile UDO by udo-gen.
  * Override defaults at the call site (e.g. ::factory()->state(['code' => '1234'])).
  */
-class ProfileFactory extends Factory
+class ProfileFactory extends \Illuminate\Database\Eloquent\Factories\Factory
 {
     /** @var class-string<\Illuminate\Database\Eloquent\Model> */
     protected $model = Profile::class;
@@ -4277,15 +4230,14 @@ declare(strict_types=1);
 namespace Database\Factories;
 
 use App\Models\Project;
-use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
- * @extends Factory<Project>
+ * @extends \Illuminate\Database\Eloquent\Factories\Factory<Project>
  *
  * Auto-generated from the Project UDO by udo-gen.
  * Override defaults at the call site (e.g. ::factory()->state(['code' => '1234'])).
  */
-class ProjectFactory extends Factory
+class ProjectFactory extends \Illuminate\Database\Eloquent\Factories\Factory
 {
     /** @var class-string<\Illuminate\Database\Eloquent\Model> */
     protected $model = Project::class;
@@ -4323,15 +4275,14 @@ declare(strict_types=1);
 namespace Database\Factories;
 
 use App\Models\Tag;
-use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
- * @extends Factory<Tag>
+ * @extends \Illuminate\Database\Eloquent\Factories\Factory<Tag>
  *
  * Auto-generated from the Tag UDO by udo-gen.
  * Override defaults at the call site (e.g. ::factory()->state(['code' => '1234'])).
  */
-class TagFactory extends Factory
+class TagFactory extends \Illuminate\Database\Eloquent\Factories\Factory
 {
     /** @var class-string<\Illuminate\Database\Eloquent\Model> */
     protected $model = Tag::class;
@@ -4356,15 +4307,14 @@ declare(strict_types=1);
 namespace Database\Factories;
 
 use App\Models\VerificationCode;
-use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
- * @extends Factory<VerificationCode>
+ * @extends \Illuminate\Database\Eloquent\Factories\Factory<VerificationCode>
  *
  * Auto-generated from the VerificationCode UDO by udo-gen.
  * Override defaults at the call site (e.g. ::factory()->state(['code' => '1234'])).
  */
-class VerificationCodeFactory extends Factory
+class VerificationCodeFactory extends \Illuminate\Database\Eloquent\Factories\Factory
 {
     /** @var class-string<\Illuminate\Database\Eloquent\Model> */
     protected $model = VerificationCode::class;

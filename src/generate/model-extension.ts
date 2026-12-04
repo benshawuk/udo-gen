@@ -12,12 +12,19 @@ export interface ModelExtensionContext {
   resource: string;
   /** A stub local scope per named index scope, for a new extension. */
   scopes: { name: string; title: string }[];
+  /**
+   * How the scope stubs name Eloquent's builder: imported as `Builder`,
+   * unless the model is itself called `Builder`, when the import would
+   * clash with the class and the name is written in full.
+   */
+  builder: string;
 }
 
 export async function renderModelExtension(doc: UdoDocument): Promise<string> {
   const ctx: ModelExtensionContext = {
     resource: doc.resource,
     scopes: indexScopes(doc).map((name) => ({ name, title: scopeTitle(name) })),
+    builder: doc.resource === 'Builder' ? '\\Illuminate\\Database\\Eloquent\\Builder' : 'Builder',
   };
   const rendered = await eta.renderAsync('model-extension', ctx);
   if (typeof rendered !== 'string') {

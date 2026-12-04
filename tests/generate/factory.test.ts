@@ -84,8 +84,8 @@ describe('renderFactory', () => {
       fields: { title: { type: 'string' } },
     });
     expect(output).toContain('namespace Database\\Factories;');
-    expect(output).toContain('class ProductFactory extends Factory');
-    expect(output).toContain('@extends Factory<Product>');
+    expect(output).toContain('class ProductFactory extends \\Illuminate\\Database\\Eloquent\\Factories\\Factory');
+    expect(output).toContain('@extends \\Illuminate\\Database\\Eloquent\\Factories\\Factory<Product>');
     expect(output).toContain('protected $model = Product::class;');
   });
 });

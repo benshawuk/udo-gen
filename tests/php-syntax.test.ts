@@ -102,6 +102,34 @@ describe('PHP syntax validity of generated artifacts', () => {
     });
   }
 
+  // A resource may share its name with a class the generated files would
+  // otherwise import (Eloquent's Builder, the Log facade, the base
+  // Controller, the response types, the factory base). Each name is written
+  // in full where it would clash, so every file still compiles.
+  for (const resource of ['Log', 'Builder', 'Controller', 'JsonResponse', 'AnonymousResourceCollection', 'Factory']) {
+    conditional(`a resource named ${resource} with named scopes generates valid PHP`, async () => {
+      const doc: UdoDocument = {
+        udoVersion: 1,
+        resource,
+        softDeletes: true,
+        controller: { mode: 'auto', scopes: ['recent'], search: ['title'] },
+        exclusive: [{ columns: ['pontoon', 'buoy'] }],
+        fields: {
+          title: { type: 'string', required: true },
+          pontoon: { type: 'string', nullable: true },
+          buoy: { type: 'string', nullable: true },
+        },
+      };
+      assertValidPhp(`${resource}Base`, await renderModelBase(doc));
+      assertValidPhp(resource, await renderModelExtension(doc));
+      assertValidPhp(`${resource}Request`, await renderFormRequest(doc));
+      assertValidPhp(`${resource}Resource`, await renderTransformer(doc));
+      assertValidPhp(`${resource}Factory`, await renderFactory(doc));
+      assertValidPhp(`${resource}ControllerBase`, await renderControllerBase(doc));
+      assertValidPhp(`${resource}Controller`, await renderControllerExtension(doc));
+    });
+  }
+
   conditional('ALTER migration is valid PHP', async () => {
     const snap: UdoDocument = {
       udoVersion: 1,

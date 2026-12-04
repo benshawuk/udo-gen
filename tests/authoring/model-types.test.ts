@@ -378,6 +378,12 @@ describe('model types: schema and semantic checks', () => {
     }
   });
 
+  it('rejects a resource named Request, whose bound model would clash with the form request parameter', () => {
+    expect(errorsOf({ ...base(), resource: 'Request' })).toEqual([
+      "/resource: 'Request' would name the laravel controller's bound model $request, the same as its form request parameter; choose another name",
+    ]);
+  });
+
   it('rejects a relation name that would override an Eloquent Model method, in any case', () => {
     expect(errorsOf(base({ relationships: { query: { type: 'hasMany', model: 'Thing' } } }))).toEqual([
       "/relationships/query: the relation name 'query' would override Eloquent's own Model::query(); choose another name",

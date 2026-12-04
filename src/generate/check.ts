@@ -14,7 +14,9 @@ import {
   checkGoRegistry,
   describeOrderProblem,
   migrationExtension,
+  changedByHandHint,
   notOwnCreate,
+  ownChangedByHand,
   notOwnHint,
   MIGRATIONS_DIR,
   orderProblemHint,
@@ -309,11 +311,16 @@ export async function checkProject(paths: string[], options: CheckOptions): Prom
           // Made by a migration udo gen did not write for this UDO (the
           // framework's, a hand-written one): gen leaves it as it is.
           const why = notOwnCreate(creator, doc.resource, table);
+          if (why === null) continue;
           const file = `${relDir(creator)}/${creator.name}`;
-          const said =
-            `${doc.resource}: its table ${table} is created by ${file}, which is not its create migration from udo gen (${why}), ` +
-            `so udo gen leaves that migration as it is and the table has the columns it makes, which need not be the UDO's. ${notOwnHint(table, file, backend)}`;
-          if (why !== null && !warnings.includes(said)) warnings.push(said);
+          const udoFile = path ? relativeTo(root, path) : undefined;
+          const said = ownChangedByHand(creator, doc.resource)
+            ? `${doc.resource}: its create migration ${file} has been changed by hand since udo gen wrote it (${why}). ${changedByHandHint(table, file)}`
+            : `${doc.resource}: its table ${table} is created by ${file}, which is not its create migration from udo gen (${why}), ` +
+              `so udo gen leaves that migration as it is and the table has the columns it makes, which need not be the UDO's. ` +
+              `If ${doc.resource} is meant to serve ${table} through an API of its own, make sure ${file} (or a migration of yours that alters ${table}) ` +
+              `makes every column ${udoFile ?? 'the UDO'} lists; this warning then stays as a reminder. Otherwise, i${notOwnHint(table, file, backend, udoFile).slice(1)}`;
+          if (!warnings.includes(said)) warnings.push(said);
           continue;
         }
         fail(

@@ -252,3 +252,101 @@ describe('framework helpers make tables udo-gen can see (review 4, I2)', () => {
     expect(check.warnings.map((w: { message: string }) => w.message).join('\n')).toMatch(/Job: its table jobs is created by .*create_jobs_table.*"table" to another name/);
   }, 90_000);
 });
+
+describe('review 5 follow-ups', () => {
+  /** A drop of another table added to up() by hand, before the table's create, per backend. */
+  const handEdit: Record<string, [RegExp, string]> = {
+    '.php': [/(\n\s*)Schema::create\('tags'/, "$1Schema::dropIfExists('legacy_tags');$1Schema::create('tags'"],
+    '.go': [/(\n\t)return schema\.Create\(ctx, "tags"/, '$1if err := schema.DropIfExists(ctx, "legacy_tags"); err != nil {$1\treturn err$1}$1return schema.Create(ctx, "tags"'],
+    '.rs': [/(\n\s*)tx\.schema\(\)\n(\s*)\.create\("tags"/, '$1tx.schema().drop_if_exists("legacy_tags").await?;$1tx.schema()\n$2.create("tags"'],
+  };
+  const tag = doc('Tag');
+
+  it.each(BACKENDS)("%s: I1, the resource's own create migration changed by hand is skipped with a warning, not refused, and --force leaves it", async (backend, ext) => {
+    const root = newProject(backend);
+    await planAndGenerate(tag, { out: root, now: NOW, backend });
+    const name = Object.keys(migrationsOf(root)).find((f) => f.endsWith(`_create_tags_table${ext}`))!;
+    const path = join(root, 'database/migrations', name);
+    const [pattern, replacement] = handEdit[ext]!;
+    const edited = readFileSync(path, 'utf8').replace(pattern, replacement);
+    expect(edited).toMatch(/legacy_tags/);
+    writeFileSync(path, edited);
+
+    for (const force of [false, true]) {
+      const actions = await planAndGenerate(tag, { out: root, now: NOW, backend, force });
+      const migration = actions.find((a) => a.path === path)!;
+      expect(migration.kind).toBe('SKIP-MIGRATION-PRESENT');
+      expect(migration.warning).toContain(`database/migrations/${name}`);
+      expect(migration.warning).toMatch(/changed by hand/);
+      expect(migration.warning).toMatch(/will not re-emit it under --force/);
+      expect(migration.warning).not.toMatch(/typeOnly/);
+      expect(readFileSync(path, 'utf8')).toBe(edited);
+    }
+  });
+
+  it('I1: on the CLI a batch with the hand-edited create migration generates, and check warns without the typeOnly hint', () => {
+    const root = newProject('laravel');
+    writeFileSync(join(root, 'udo/Tag.udo.json'), JSON.stringify(tag, null, 2));
+    expect(cli(['gen', 'udo/'], root).status).toBe(0);
+    const name = Object.keys(migrationsOf(root)).find((f) => f.endsWith('_create_tags_table.php'))!;
+    const path = join(root, 'database/migrations', name);
+    const [pattern, replacement] = handEdit['.php']!;
+    writeFileSync(path, readFileSync(path, 'utf8').replace(pattern, replacement));
+    writeFileSync(join(root, 'udo/Product.udo.json'), JSON.stringify(doc('Product'), null, 2));
+    const gen = cli(['gen', 'udo/', '--json'], root);
+    expect(gen.status).toBe(0);
+    const report = JSON.parse(gen.stdout);
+    expect(report.warnings.map((w: { message: string }) => w.message).join('\n')).toMatch(new RegExp(`${name}.*changed by hand`));
+    expect(Object.keys(migrationsOf(root)).some((f) => f.endsWith('_create_products_table.php'))).toBe(true);
+    const check = JSON.parse(cli(['check', 'udo/', '--json'], root).stdout);
+    const said = check.warnings.map((w: { message: string }) => w.message).join('\n');
+    expect(said).toMatch(/Tag: its create migration .*changed by hand/);
+    expect(said).not.toMatch(/typeOnly/);
+  }, 120_000);
+
+  it('M1: gen --json names the UDO file and gives the way out as the hint when a migration is refused', () => {
+    const root = newProject('laravel');
+    writeFileSync(join(root, 'udo/Job.udo.json'), JSON.stringify(doc('Job'), null, 2));
+    writeFileSync(join(root, 'udo/Session.udo.json'), JSON.stringify(doc('Session'), null, 2));
+    for (const [args, resource, says] of [
+      [['gen', 'udo/Job.udo.json', '--json'], 'Job', /create_jobs_table\.php creates jobs, but udo-gen did not write it/],
+      [['gen', 'udo/', '--json'], 'Job', /create_jobs_table\.php creates jobs/],
+      [['gen', 'udo/Session.udo.json', '--json'], 'Session', /create_users_table\.php already creates sessions/],
+    ] as const) {
+      const run = cli([...args], root);
+      expect(run.status).toBe(1);
+      const error = JSON.parse(run.stdout).errors[0];
+      expect(error.file).toBe(`udo/${resource}.udo.json`);
+      expect(error.message).toMatch(says);
+      expect(error.hint).toMatch(/"typeOnly": true/);
+      expect(error.hint).toMatch(/Nothing was written\.$/);
+      expect(error.message).not.toMatch(/typeOnly/);
+    }
+  }, 120_000);
+
+  it.each(BACKENDS)('%s: M2, a table made under another file name: check warns instead of failing to run, and --force still refuses, saying so', async (backend, ext) => {
+    const root = newProject(backend);
+    writeFileSync(join(root, 'udo/Session.udo.json'), JSON.stringify(doc('Session'), null, 2));
+    const forced = await planAndGenerate(doc('Session'), { out: root, now: NOW, backend, force: true }).catch((e: Error) => e.message);
+    expect(forced).toMatch(new RegExp(`create_users_table\\${ext} already creates sessions`));
+    expect(forced).toMatch(/--force does not change that/);
+    const check = cli(['check', 'udo/', '--json'], root);
+    expect(check.status).not.toBe(2);
+    const report = JSON.parse(check.stdout);
+    expect(report.warnings.map((w: { message: string }) => w.message).join('\n')).toMatch(
+      new RegExp(`Session: its table sessions is created by .*create_users_table\\${ext}.*"typeOnly": true \\(frontend types only: set it in udo/Session\\.udo\\.json\\)`),
+    );
+  }, 120_000);
+
+  it('M3: check on a full UDO over a framework table says what to change, in which file', () => {
+    const root = newProject('laravel');
+    writeFileSync(join(root, 'udo/Member.udo.json'), JSON.stringify(doc('Member', {}, { table: 'users' }), null, 2));
+    expect(cli(['gen', 'udo/', '--force'], root).status).toBe(0);
+    const check = cli(['check', 'udo/', '--json'], root);
+    expect(check.status).toBe(0);
+    const said = JSON.parse(check.stdout).warnings.map((w: { message: string }) => w.message).join('\n');
+    expect(said).toMatch(/Member: its table users is created by .*create_users_table\.php/);
+    expect(said).toMatch(/If Member is meant to serve users through an API of its own, make sure .*makes every column udo\/Member\.udo\.json lists/);
+    expect(said).toMatch(/set it in udo\/Member\.udo\.json/);
+  }, 120_000);
+});

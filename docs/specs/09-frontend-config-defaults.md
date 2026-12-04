@@ -1,6 +1,9 @@
 # 09 - Frontend defaults in project config
 
-Status: specced (small). The flag half of the field note item is fixed.
+Status: built. `resolveFrontendSettings` in `src/config.ts` resolves the four
+settings for `udo gen`, `udo check` and `planAndGenerate`; tests:
+`tests/frontend-config.test.ts`. `--resource-page-runtime` and
+`--no-resource-page-runtime` were added as the flag twins of the new setting.
 
 ## Problem
 

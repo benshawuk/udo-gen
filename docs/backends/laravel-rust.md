@@ -8,6 +8,15 @@ The generated API answers the HTTP contract in [`docs/WIRE.md`](../WIRE.md), so 
 the URPC client and the `react` and `autoform` frontends work against it unchanged. It was
 checked live on PostgreSQL 17 and MariaDB 11.8 (see [Verification](#verification)).
 
+## Project setup
+
+`udo init` sets an app up (`udo/config.json`, the agent instructions and skill).
+PostgreSQL needs nothing more; MySQL and MariaDB need laravel-rust's
+`database-mysql` feature in `Cargo.toml`, which `udo init --database mariadb`
+(or a `mysql://`/`mariadb://` `DATABASE_URL` in `.env`) adds. RUDO files need
+nothing in the app: the evaluator builds them on its own (see
+[`docs/authoring/rudo.md`](../authoring/rudo.md)).
+
 ## What it writes
 
 Machine-owned files are rewritten on every `udo gen`; the developer owns the scaffold-once files,

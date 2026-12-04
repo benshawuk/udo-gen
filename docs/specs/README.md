@@ -24,8 +24,8 @@ the recommended default unless Ben has ruled otherwise.
 | 05 | Input readers as registered adapters; PHP only for PUDO | (Ben) | specced, needs ruling R5.1 | [05-input-readers.md](05-input-readers.md) |
 | 06 | `controller: custom` versus `writes: custom` | small thing 2 | specced, needs ruling R6.1 | [06-controller-and-writes-knobs.md](06-controller-and-writes-knobs.md) |
 | 07 | Factories: nullable `date`/`time`, exclusive column groups | friction 5 (residual) | specced, needs rulings R7.1, R7.2 | [07-factory-and-exclusive-columns.md](07-factory-and-exclusive-columns.md) |
-| 08 | `udo gen <dir>` in foreign-key order | "went well" workaround | specced, needs ruling R8.1 | [08-batch-gen.md](08-batch-gen.md) |
-| 09 | Frontend defaults in `udo/config.json` | friction 6 (residual) | specced | [09-frontend-config-defaults.md](09-frontend-config-defaults.md) |
+| 08 | `udo gen <dir>` in foreign-key order | "went well" workaround | built on R8.1's recommended default (top level only): `gen`, `validate`, `migrate` and `check` take a directory, a glob or several paths; `gen` and `migrate` run in foreign-key order with one clock second per new migration, manifests once | [08-batch-gen.md](08-batch-gen.md) |
+| 09 | Frontend defaults in `udo/config.json` | friction 6 (residual) | built: `frontend.target`, `root`, `reactPage`, `resourcePageRuntime`, flag over config over default, on every backend | [09-frontend-config-defaults.md](09-frontend-config-defaults.md) |
 | 10 | `created_at`/`updated_at` typed `InstantString` | friction 4 (residual) | absorbed by model-types; done in its chunk 1 | [10-timestamp-shape-types.md](10-timestamp-shape-types.md) |
 | - | Model types: relations, related form, resource fields, type-only descriptions, `udo check` | (Ben) | built: all five chunks (schema, authoring, TS generator, `udo check`, golden; PHP, Go and Rust resources with live contracts; acceptance) on the recommended defaults of R-MT.1 to R-MT.6, and pivot columns with their migration (spec 01), so the pivot gap is closed | [model-types.md](model-types.md) |
 

@@ -34,7 +34,7 @@ describe('skills/udo-author/SKILL.md', () => {
   });
 
   it('has no em or en dashes', () => {
-    expect(SKILL).not.toMatch(/[–—]/);
+    expect(SKILL).not.toMatch(/[\u2013\u2014]/);
   });
 
   const dir = mkdtempSync(join(tmpdir(), 'udo-skill-'));

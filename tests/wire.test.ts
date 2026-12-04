@@ -152,7 +152,7 @@ describe('wire fixtures', () => {
 
   it('every exchange is well formed', () => {
     for (const e of exchanges) {
-      expect(/^\/api\/(projects|matters|invoices)(\/|\?|$)/.test(e.request.path)).toBe(true);
+      expect(/^\/api\/(projects|matters|invoices|suppliers|berths)(\/|\?|$)/.test(e.request.path)).toBe(true);
       expect(e.response.body !== undefined || e.response.bodyShape === 'message').toBe(true);
     }
   });
@@ -184,5 +184,61 @@ describe('route-key wire fixtures', () => {
     expect(issued.reference).toBe(`scc-2026-${String(last + 1).padStart(4, '0')}`);
     const update = byName('route key: update ignores a sent reference');
     expect((update.response.body as { data: { reference: string } }).data.reference).toBe(seeded.matters[0]!.reference);
+  });
+});
+
+describe('read wire fixtures: search and unpaginated', () => {
+  const load = (name: string) => {
+    const result = parseUdoFile(join(dir, 'reads', name));
+    if (!result.ok) throw new Error(result.errors.join('; '));
+    return result.document;
+  };
+  const supplier = load('Supplier.udo.json');
+  const berth = load('Berth.udo.json');
+  const seeded = JSON.parse(readFileSync(join(dir, 'scenario.json'), 'utf8')) as { suppliers: Row[]; berths: Row[] };
+  const byNameColumn = (a: Row, b: Row) => (String(a.name) < String(b.name) ? -1 : 1);
+  // The reference search: any search column contains the term, ignoring case
+  // (the fixture's names fold alike in every locale), never accents.
+  const matches = (row: Row, columns: string[], term: string) =>
+    term === '' || columns.some((c) => typeof row[c] === 'string' && (row[c] as string).toLowerCase().includes(term.toLowerCase()));
+  const suppliers = (term: string) =>
+    seeded.suppliers
+      .filter((r) => r.organisation_id === scenario.tenantId && r.deleted_at === null && matches(r, ['name', 'email'], term))
+      .sort(byNameColumn);
+  const path = `${scenario.baseUrl}/api/suppliers`;
+  const page = (term: string, p: number, sent = term) => {
+    const rows = suppliers(term);
+    return encodePage(
+      rows.slice((p - 1) * 2, p * 2).map((r) => encodeResource(supplier, r)),
+      { path, page: p, perPage: 2, total: rows.length, ...(sent === '' ? {} : { q: sent }) },
+    );
+  };
+
+  it('declares what the exchanges rely on', () => {
+    const c = buildControllerBaseContext(supplier);
+    expect([c.search, c.pageSize, c.paginate, c.defaultSortColumn]).toEqual([['name', 'email'], 2, true, 'name']);
+    const b = buildControllerBaseContext(berth);
+    expect([b.search, b.paginate, b.defaultSortColumn]).toEqual([['name'], false, 'name']);
+  });
+
+  it('searches any column, ignoring case, inside the tenant and soft-delete scopes, with the term in every link', () => {
+    expect(byName('search: ?q= matches any search column, ignoring case').response.body).toEqual(page('harbour', 1, 'hArBoUr'));
+    expect(byName('search: the term is kept in every page link').response.body).toEqual(page('harbour', 2));
+    expect(byName('search: % and _ in the term match only themselves').response.body).toEqual(page('0%_', 1));
+    expect(byName('search: a plus is a space and the term is trimmed').response.body).toEqual(page('quay traders', 1));
+    expect(byName('search: accents are significant').response.body).toEqual(page('cafe', 1));
+    expect(byName('search: a term with an accent matches it').response.body).toEqual(page('café', 1));
+    expect(byName('search: a blank term lists everything').response.body).toEqual(page('', 1));
+    // The links encode as rawurlencode does: the % of the term is %25.
+    const links = (byName('search: % and _ in the term match only themselves').response.body as { links: { first: string } }).links;
+    expect(links.first).toBe(`${path}?q=0%25_&page=1`);
+  });
+
+  it('answers an unpaginated collection whole, sorted, with no links or meta', () => {
+    const all = [...seeded.berths].sort(byNameColumn).map((r) => encodeResource(berth, r));
+    expect(byName('unpaginated: index answers the whole collection with no links or meta').response.body).toEqual({ data: all });
+    expect(byName('unpaginated: search narrows the whole collection').response.body).toEqual({
+      data: all.filter((r) => String(r.name).toLowerCase().includes('quay')),
+    });
   });
 });

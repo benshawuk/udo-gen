@@ -146,5 +146,19 @@
     { "id": 3, "organisation_id": 4, "reference": "abc-2026-0050", "title": "Another tenant's", "opened_on": null, "created_at": "2026-02-01 00:00:00", "updated_at": "2026-02-01 00:00:00", "deleted_at": null },
     { "id": 4, "organisation_id": 3, "reference": "scc-2026-0009", "title": "Slipway licence", "opened_on": "2026-01-15", "created_at": "2026-02-01 00:00:00", "updated_at": "2026-02-01 00:00:00", "deleted_at": null }
   ],
-  "invoices": [{ "id": 1, "number": "inv-2025-0002", "amount": "120.5", "created_at": "2026-02-01 00:00:00", "updated_at": "2026-02-01 00:00:00" }]
+  "invoices": [{ "id": 1, "number": "inv-2025-0002", "amount": "120.5", "created_at": "2026-02-01 00:00:00", "updated_at": "2026-02-01 00:00:00" }],
+  "suppliers": [
+    { "id": 1, "organisation_id": 3, "name": "Bay Harbour Supplies", "email": "orders@bay.example", "deleted_at": null },
+    { "id": 2, "organisation_id": 3, "name": "Quay Traders", "email": null, "deleted_at": null },
+    { "id": 3, "organisation_id": 3, "name": "HARBOUR MASTER", "email": "master@port.example", "deleted_at": null },
+    { "id": 4, "organisation_id": 3, "name": "Café Ropes", "email": null, "deleted_at": null },
+    { "id": 5, "organisation_id": 3, "name": "Rigging 100%_Co", "email": "rig@harbour.example", "deleted_at": null },
+    { "id": 6, "organisation_id": 3, "name": "Harbour Binned", "email": null, "deleted_at": "2026-02-20 00:00:00" },
+    { "id": 7, "organisation_id": 4, "name": "Harbour Elsewhere", "email": null, "deleted_at": null }
+  ],
+  "berths": [
+    { "id": 1, "name": "North Quay", "length_m": 120 },
+    { "id": 2, "name": "East Wall", "length_m": null },
+    { "id": 3, "name": "South Quay", "length_m": 80 }
+  ]
 }

@@ -941,5 +941,472 @@
       "status": 404,
       "bodyShape": "message"
     }
+  },
+  {
+    "name": "search: ?q= matches any search column, ignoring case",
+    "request": {
+      "method": "GET",
+      "path": "/api/suppliers?q=hArBoUr"
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "data": [
+          {
+            "id": 1,
+            "organisation_id": 3,
+            "name": "Bay Harbour Supplies",
+            "email": "orders@bay.example"
+          },
+          {
+            "id": 3,
+            "organisation_id": 3,
+            "name": "HARBOUR MASTER",
+            "email": "master@port.example"
+          }
+        ],
+        "links": {
+          "first": "http://localhost/api/suppliers?q=hArBoUr&page=1",
+          "last": "http://localhost/api/suppliers?q=hArBoUr&page=2",
+          "prev": null,
+          "next": "http://localhost/api/suppliers?q=hArBoUr&page=2"
+        },
+        "meta": {
+          "current_page": 1,
+          "from": 1,
+          "last_page": 2,
+          "links": [
+            {
+              "url": null,
+              "label": "&laquo; Previous",
+              "page": null,
+              "active": false
+            },
+            {
+              "url": "http://localhost/api/suppliers?q=hArBoUr&page=1",
+              "label": "1",
+              "page": 1,
+              "active": true
+            },
+            {
+              "url": "http://localhost/api/suppliers?q=hArBoUr&page=2",
+              "label": "2",
+              "page": 2,
+              "active": false
+            },
+            {
+              "url": "http://localhost/api/suppliers?q=hArBoUr&page=2",
+              "label": "Next &raquo;",
+              "page": 2,
+              "active": false
+            }
+          ],
+          "path": "http://localhost/api/suppliers",
+          "per_page": 2,
+          "to": 2,
+          "total": 3
+        }
+      }
+    }
+  },
+  {
+    "name": "search: the term is kept in every page link",
+    "request": {
+      "method": "GET",
+      "path": "/api/suppliers?q=harbour&page=2"
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "data": [
+          {
+            "id": 5,
+            "organisation_id": 3,
+            "name": "Rigging 100%_Co",
+            "email": "rig@harbour.example"
+          }
+        ],
+        "links": {
+          "first": "http://localhost/api/suppliers?q=harbour&page=1",
+          "last": "http://localhost/api/suppliers?q=harbour&page=2",
+          "prev": "http://localhost/api/suppliers?q=harbour&page=1",
+          "next": null
+        },
+        "meta": {
+          "current_page": 2,
+          "from": 3,
+          "last_page": 2,
+          "links": [
+            {
+              "url": "http://localhost/api/suppliers?q=harbour&page=1",
+              "label": "&laquo; Previous",
+              "page": 1,
+              "active": false
+            },
+            {
+              "url": "http://localhost/api/suppliers?q=harbour&page=1",
+              "label": "1",
+              "page": 1,
+              "active": false
+            },
+            {
+              "url": "http://localhost/api/suppliers?q=harbour&page=2",
+              "label": "2",
+              "page": 2,
+              "active": true
+            },
+            {
+              "url": null,
+              "label": "Next &raquo;",
+              "page": null,
+              "active": false
+            }
+          ],
+          "path": "http://localhost/api/suppliers",
+          "per_page": 2,
+          "to": 3,
+          "total": 3
+        }
+      }
+    }
+  },
+  {
+    "name": "search: % and _ in the term match only themselves",
+    "request": {
+      "method": "GET",
+      "path": "/api/suppliers?q=0%25_"
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "data": [
+          {
+            "id": 5,
+            "organisation_id": 3,
+            "name": "Rigging 100%_Co",
+            "email": "rig@harbour.example"
+          }
+        ],
+        "links": {
+          "first": "http://localhost/api/suppliers?q=0%25_&page=1",
+          "last": "http://localhost/api/suppliers?q=0%25_&page=1",
+          "prev": null,
+          "next": null
+        },
+        "meta": {
+          "current_page": 1,
+          "from": 1,
+          "last_page": 1,
+          "links": [
+            {
+              "url": null,
+              "label": "&laquo; Previous",
+              "page": null,
+              "active": false
+            },
+            {
+              "url": "http://localhost/api/suppliers?q=0%25_&page=1",
+              "label": "1",
+              "page": 1,
+              "active": true
+            },
+            {
+              "url": null,
+              "label": "Next &raquo;",
+              "page": null,
+              "active": false
+            }
+          ],
+          "path": "http://localhost/api/suppliers",
+          "per_page": 2,
+          "to": 1,
+          "total": 1
+        }
+      }
+    }
+  },
+  {
+    "name": "search: a plus is a space and the term is trimmed",
+    "request": {
+      "method": "GET",
+      "path": "/api/suppliers?q=+quay+traders+"
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "data": [
+          {
+            "id": 2,
+            "organisation_id": 3,
+            "name": "Quay Traders",
+            "email": null
+          }
+        ],
+        "links": {
+          "first": "http://localhost/api/suppliers?q=quay%20traders&page=1",
+          "last": "http://localhost/api/suppliers?q=quay%20traders&page=1",
+          "prev": null,
+          "next": null
+        },
+        "meta": {
+          "current_page": 1,
+          "from": 1,
+          "last_page": 1,
+          "links": [
+            {
+              "url": null,
+              "label": "&laquo; Previous",
+              "page": null,
+              "active": false
+            },
+            {
+              "url": "http://localhost/api/suppliers?q=quay%20traders&page=1",
+              "label": "1",
+              "page": 1,
+              "active": true
+            },
+            {
+              "url": null,
+              "label": "Next &raquo;",
+              "page": null,
+              "active": false
+            }
+          ],
+          "path": "http://localhost/api/suppliers",
+          "per_page": 2,
+          "to": 1,
+          "total": 1
+        }
+      }
+    }
+  },
+  {
+    "name": "search: accents are significant",
+    "request": {
+      "method": "GET",
+      "path": "/api/suppliers?q=cafe"
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "data": [],
+        "links": {
+          "first": "http://localhost/api/suppliers?q=cafe&page=1",
+          "last": "http://localhost/api/suppliers?q=cafe&page=1",
+          "prev": null,
+          "next": null
+        },
+        "meta": {
+          "current_page": 1,
+          "from": null,
+          "last_page": 1,
+          "links": [
+            {
+              "url": null,
+              "label": "&laquo; Previous",
+              "page": null,
+              "active": false
+            },
+            {
+              "url": "http://localhost/api/suppliers?q=cafe&page=1",
+              "label": "1",
+              "page": 1,
+              "active": true
+            },
+            {
+              "url": null,
+              "label": "Next &raquo;",
+              "page": null,
+              "active": false
+            }
+          ],
+          "path": "http://localhost/api/suppliers",
+          "per_page": 2,
+          "to": null,
+          "total": 0
+        }
+      }
+    }
+  },
+  {
+    "name": "search: a term with an accent matches it",
+    "request": {
+      "method": "GET",
+      "path": "/api/suppliers?q=caf%C3%A9"
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "data": [
+          {
+            "id": 4,
+            "organisation_id": 3,
+            "name": "Café Ropes",
+            "email": null
+          }
+        ],
+        "links": {
+          "first": "http://localhost/api/suppliers?q=caf%C3%A9&page=1",
+          "last": "http://localhost/api/suppliers?q=caf%C3%A9&page=1",
+          "prev": null,
+          "next": null
+        },
+        "meta": {
+          "current_page": 1,
+          "from": 1,
+          "last_page": 1,
+          "links": [
+            {
+              "url": null,
+              "label": "&laquo; Previous",
+              "page": null,
+              "active": false
+            },
+            {
+              "url": "http://localhost/api/suppliers?q=caf%C3%A9&page=1",
+              "label": "1",
+              "page": 1,
+              "active": true
+            },
+            {
+              "url": null,
+              "label": "Next &raquo;",
+              "page": null,
+              "active": false
+            }
+          ],
+          "path": "http://localhost/api/suppliers",
+          "per_page": 2,
+          "to": 1,
+          "total": 1
+        }
+      }
+    }
+  },
+  {
+    "name": "search: a blank term lists everything",
+    "request": {
+      "method": "GET",
+      "path": "/api/suppliers?q=%20%20"
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "data": [
+          {
+            "id": 1,
+            "organisation_id": 3,
+            "name": "Bay Harbour Supplies",
+            "email": "orders@bay.example"
+          },
+          {
+            "id": 4,
+            "organisation_id": 3,
+            "name": "Café Ropes",
+            "email": null
+          }
+        ],
+        "links": {
+          "first": "http://localhost/api/suppliers?page=1",
+          "last": "http://localhost/api/suppliers?page=3",
+          "prev": null,
+          "next": "http://localhost/api/suppliers?page=2"
+        },
+        "meta": {
+          "current_page": 1,
+          "from": 1,
+          "last_page": 3,
+          "links": [
+            {
+              "url": null,
+              "label": "&laquo; Previous",
+              "page": null,
+              "active": false
+            },
+            {
+              "url": "http://localhost/api/suppliers?page=1",
+              "label": "1",
+              "page": 1,
+              "active": true
+            },
+            {
+              "url": "http://localhost/api/suppliers?page=2",
+              "label": "2",
+              "page": 2,
+              "active": false
+            },
+            {
+              "url": "http://localhost/api/suppliers?page=3",
+              "label": "3",
+              "page": 3,
+              "active": false
+            },
+            {
+              "url": "http://localhost/api/suppliers?page=2",
+              "label": "Next &raquo;",
+              "page": 2,
+              "active": false
+            }
+          ],
+          "path": "http://localhost/api/suppliers",
+          "per_page": 2,
+          "to": 2,
+          "total": 5
+        }
+      }
+    }
+  },
+  {
+    "name": "unpaginated: index answers the whole collection with no links or meta",
+    "request": {
+      "method": "GET",
+      "path": "/api/berths?page=2"
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "data": [
+          {
+            "id": 2,
+            "name": "East Wall",
+            "length_m": null
+          },
+          {
+            "id": 1,
+            "name": "North Quay",
+            "length_m": 120
+          },
+          {
+            "id": 3,
+            "name": "South Quay",
+            "length_m": 80
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "unpaginated: search narrows the whole collection",
+    "request": {
+      "method": "GET",
+      "path": "/api/berths?q=QUAY"
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "data": [
+          {
+            "id": 1,
+            "name": "North Quay",
+            "length_m": 120
+          },
+          {
+            "id": 3,
+            "name": "South Quay",
+            "length_m": 80
+          }
+        ]
+      }
+    }
   }
 ]

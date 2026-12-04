@@ -1,0 +1,14 @@
+{
+  // The unpaginated wire fixture (docs/WIRE.md section 7.4): index answers
+  // the whole collection as {"data": [...]}, sorted, with no links or meta,
+  // and still searches with ?q=.
+  "$schema": "../../../../schema/udo-v1.schema.json",
+  "udoVersion": 1,
+  "resource": "Berth",
+  "timestamps": false,
+  "controller": { "mode": "auto", "paginate": false, "search": ["name"], "defaultSort": "name" },
+  "fields": {
+    "name": { "type": "string", "required": true, "max": 60 },
+    "length_m": { "type": "integer", "nullable": true }
+  }
+}

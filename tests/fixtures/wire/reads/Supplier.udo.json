@@ -1,0 +1,16 @@
+{
+  // The search wire fixture (docs/WIRE.md section 10.1): ?q= over two text
+  // columns, combined with the tenant scope, soft deletes, the default sort
+  // and pagination (page size 2, so the term must survive into the links).
+  "$schema": "../../../../schema/udo-v1.schema.json",
+  "udoVersion": 1,
+  "resource": "Supplier",
+  "softDeletes": true,
+  "timestamps": false,
+  "controller": { "mode": "auto", "search": ["name", "email"], "defaultSort": "name", "pageSize": 2 },
+  "fields": {
+    "organisation_id": { "type": "foreignId", "required": true, "references": "organisations.id" },
+    "name": { "type": "string", "required": true, "max": 120 },
+    "email": { "type": "string", "nullable": true, "max": 120 }
+  }
+}

@@ -16,6 +16,10 @@ export interface ControllerBaseContext {
   defaultSortColumn: string | null;
   defaultSortDirection: 'asc' | 'desc';
   pageSize: number;
+  /** False: index() answers the whole collection, unpaginated. */
+  paginate: boolean;
+  /** Text columns ?q= searches, in declaration order; empty for none. */
+  search: string[];
   ownedBy: string | null;
   /** Declared write policy, for the class docblock. */
   writes: WritesPolicy;
@@ -43,16 +47,20 @@ function controllerKnobs(doc: UdoDocument): {
   eagerLoad: string[];
   defaultSort: string | null;
   pageSize: number;
+  paginate: boolean;
+  search: string[];
   ownedBy: string | null;
 } {
   const controller = doc.controller ?? 'auto';
   if (controller === 'auto' || controller === 'custom') {
-    return { eagerLoad: [], defaultSort: null, pageSize: 25, ownedBy: null };
+    return { eagerLoad: [], defaultSort: null, pageSize: 25, paginate: true, search: [], ownedBy: null };
   }
   return {
     eagerLoad: [...new Set((controller.eagerLoad ?? []).map((entry) => resolveEagerLoad(doc, entry)))],
     defaultSort: controller.defaultSort ?? null,
     pageSize: controller.pageSize ?? 25,
+    paginate: controller.paginate !== false,
+    search: controller.search ?? [],
     ownedBy: controller.ownedBy ?? null,
   };
 }
@@ -78,6 +86,8 @@ export function buildControllerBaseContext(doc: UdoDocument): ControllerBaseCont
     defaultSortColumn,
     defaultSortDirection,
     pageSize: knobs.pageSize,
+    paginate: knobs.paginate,
+    search: knobs.search,
     ownedBy: knobs.ownedBy,
     writes: writesPolicy(doc),
     emitWrites: offersWrites(doc),

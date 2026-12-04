@@ -33,9 +33,28 @@ abstract class <%= it.resource %>ControllerBase extends Controller
 <% if (it.ownedBy) { %>        $query->where('<%= it.ownedBy %>', auth()->id());
 <% } %><% if (it.eagerLoad.length > 0) { %>        $query->with([<%= it.eagerLoad.map(function (r) { return "'" + r + "'"; }).join(', ') %>]);
 <% } %><% if (it.defaultSortColumn) { %>        $query->orderBy('<%= it.defaultSortColumn %>', '<%= it.defaultSortDirection %>');
+<% } %><% if (it.search.length > 0) { %>        $search = request()->query('q');
+        $searching = is_string($search) && $search !== '';
+        if ($searching) {
+            // Any search column contains the term, case folded by the
+            // database on both sides; the binary collation keeps MySQL and
+            // MariaDB from also ignoring accents, as PostgreSQL does not.
+            $like = '%' . addcslashes($search, '\\%_') . '%';
+            $collate = in_array($query->getConnection()->getDriverName(), ['mysql', 'mariadb'], true) ? ' collate utf8mb4_bin' : '';
+            $query->where(function ($where) use ($like, $collate): void {
+<% it.search.forEach(function (column, i) { %>                $where-><%= i === 0 ? 'whereRaw' : 'orWhereRaw' %>('lower(<%= column %>) like lower(?)' . $collate, [$like]);
+<% }) %>            });
+        }
 <% } %>
-        return <%= it.resource %>Resource::collection($query->paginate(<%= it.pageSize %>));
-    }
+<% if (!it.paginate) { %>        return <%= it.resource %>Resource::collection($query->get());
+<% } else if (it.search.length > 0) { %>        $page = $query->paginate(<%= it.pageSize %>);
+        if ($searching) {
+            $page->appends('q', $search);
+        }
+
+        return <%= it.resource %>Resource::collection($page);
+<% } else { %>        return <%= it.resource %>Resource::collection($query->paginate(<%= it.pageSize %>));
+<% } %>    }
 
 <% if (it.emitWrites !== false) { %>    public function store(<%= it.resource %>Request $request): JsonResponse
     {

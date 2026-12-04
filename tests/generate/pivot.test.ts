@@ -579,7 +579,7 @@ describe('pivot migrations: what the developer must be told', () => {
     const plan = pivotActions(await gen(project(), root, 'laravel', LATER));
     expect(plan.map((a) => a.kind)).toEqual(['SKIP-MIGRATION-PRESENT']);
     expect(plan[0]!.warning).toBe(
-      `Project.tags declares pivot columns role, added_on, pinned, timestamps, which no migration of project_tag adds (it is created by database/migrations/${OURS}.php), so loading the relation will fail. udo migrate does not change pivot tables yet: add them with a migration of your own.`,
+      `Project.tags declares pivot columns role, added_on, pinned, timestamps, which no migration of project_tag adds (it is created by database/migrations/${OURS}.php), so loading the relation will fail. A column added to the UDO since its snapshot is added by \`udo migrate\` (when both sides declare the pivot, by the side first by name, once both declare the column; a change made on one side only is held and reported). A column the snapshot already holds is not migrated again: add them with a migration of your own.`,
     );
     // A migration of the developer's own that adds some of them is read too.
     put(root, 'database/migrations/2026_02_01_000000_add_role_to_project_tag_table.php', "<?php\nSchema::table('project_tag', function (Blueprint $table) {\n    $table->string('role')->default('member');\n    $table->date('added_on')->nullable();\n    $table->timestamps();\n});\n");

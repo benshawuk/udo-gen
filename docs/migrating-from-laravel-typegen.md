@@ -108,8 +108,12 @@ snapshots declare, and for each:
   passed to `loadMigrationsFrom`) is named `_create_project_tag_table`, or
   creates it with any `create(` call naming it, a rename into it, or raw SQL.
   If that migration lacks a column the UDO now declares on the pivot, the
-  plan warns: `udo migrate` does not change pivot tables yet, so add the
-  column with a migration of your own;
+  plan warns. A column added to the UDO after its snapshot was taken is
+  added by `udo migrate` (when both sides declare the pivot, by the side
+  first by name, once both declare the column; a change made on one side
+  only is held and reported, and the snapshot keeps the pivot as it was). A
+  column the snapshot already holds is not migrated again, so add it with a
+  migration of your own;
 - **asks you to decide** (`SKIP-PIVOT-UNCONFIRMED`, with a warning naming
   the file or the dates) when a migration mentions the table without
   visibly creating it (`Schema::create(self::TABLE, ...)`), or when the

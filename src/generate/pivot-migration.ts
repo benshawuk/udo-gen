@@ -283,7 +283,8 @@ export async function planPivotMigrations(
       return (
         `${spec.owner}.${spec.relation} declares pivot ${missing.length === 1 ? 'column' : 'columns'} ${missing.join(', ')}, ` +
         `which no migration of ${spec.table} adds (it is created by ${rel(found.path)}), so loading the relation will fail. ` +
-        `udo migrate does not change pivot tables yet: add ${missing.length === 1 ? 'it' : 'them'} with a migration of your own.`
+        `A column added to the UDO since its snapshot is added by \`udo migrate\` (when both sides declare the pivot, by the side first by name, once both declare the column; a change made on one side only is held and reported). ` +
+        `A column the snapshot already holds is not migrated again: add ${missing.length === 1 ? 'it' : 'them'} with a migration of your own.`
       );
     };
 

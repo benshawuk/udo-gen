@@ -685,8 +685,8 @@ show, update, destroy). `unique` and `exists` still see it (section 8.1).
 ## 10. Index query
 
 The index is: the resource's rows, filtered by tenancy (9.1), soft deletes
-(9.3), ownership (9.2) and the search term (10.1), sorted, paginated (or not,
-section 7.4), with relations loaded.
+(9.3), ownership (9.2), the named scopes (10.2) and the search term (10.1),
+sorted, paginated (or not, section 7.4), with relations loaded.
 
 - `defaultSort`: one `ORDER BY` on that column, ascending, or descending with
   a leading `-`. Ties, and the order when no `defaultSort` is declared, are
@@ -695,7 +695,7 @@ section 7.4), with relations loaded.
 - `paginate: false`: no pages (section 7.4).
 - `eagerLoad`: relations loaded on index and show (section 5.3).
 - `search`: the columns `?q=` searches (section 10.1).
-- `scopes` is reserved and has no wire effect.
+- `scopes`: named scopes applied to every index query (section 10.2).
 
 ### 10.1 Search, `?q=`
 
@@ -752,6 +752,33 @@ SQLite is outside the supported pair, but a Laravel app's own feature tests
 run on it by default, so every backend searches there too: SQLite's `like`
 has no escape character unless told, and every backend adds `escape '\'`
 on SQLite only. SQLite's `lower` and `like` fold ASCII letters only.
+
+### 10.2 Named scopes
+
+A resource whose controller declares `scopes` (camelCase names, each once)
+applies every one of them to the index query, after tenancy, soft deletes and
+ownership and before the search, and to nothing else: show, update and
+destroy still find a row a scope leaves out of the list (`scopes: a named
+scope keeps a row out of the index, not out of show`).
+
+A scope's body is application logic, which the UDO does not hold. The
+developer writes it once per backend, and the generated index calls it:
+
+| Backend | The scope `published` is | Where |
+| --- | --- | --- |
+| `laravel` | the local scope `scopePublished(Builder $query): void` (or a `#[Scope]` method `published`) | the model extension, `app/Models/{Model}.php` |
+| `laravel-go` | the method `PublishedScope(r *web.Request, query *model.Builder[{Model}]) (*model.Builder[{Model}], error)` on `{Model}` | the model extension, `models/{model}.go` |
+| `laravel-rust` | the function `published_scope(request: &Request, query: Builder<Self>) -> Builder<Self>` in an `impl {Model}` block | the model extension, `src/models/{model}.rs` |
+
+A new model extension is scaffolded with a stub per scope that keeps every
+row. A scope with no body (an extension written before the scope was named,
+or a stub removed) also keeps every row: the PHP index skips it
+(`hasNamedScope`), the Go index calls the method only when the model has it,
+and the Rust index falls back to a pass-through that a function of the same
+name in an `impl {Model}` block replaces. So naming a scope never breaks a
+running app; the list narrows once the body is written. What a scope keeps is
+the developer's, so the contract is only that the index lists the rows the
+written scopes keep.
 
 ## 11. Not part of the contract
 
@@ -900,6 +927,10 @@ the fixture exchange that tests it, where there is one.
   required group, with `required_without_all` on each; one column passes, an
   update may leave the group out, and an update moves the value by sending
   the old column as `null` (the exchanges named `exclusive: ...`).
+- [ ] WIRE-42 Each named scope narrows the index and only the index, once
+  its body is written (`unpaginated: index answers the whole collection with
+  no links or meta` lists the charted berths only; `scopes: a named scope
+  keeps a row out of the index, not out of show`).
 
 **Writes**
 

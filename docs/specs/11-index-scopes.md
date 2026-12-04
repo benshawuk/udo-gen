@@ -1,6 +1,8 @@
 # 11 - Named scopes on the index
 
-Status: specced, not built. Needs ruling R11.1.
+Status: built on the recommended default of R11.1 (always applied, as hand-written
+functions), with an unwritten scope passing through rather than throwing: every backend, all
+four authoring formats, docs/WIRE.md section 10.2, WIRE-42.
 
 ## Problem
 
@@ -42,5 +44,76 @@ filtering in general (`?status=`), a separate design; and an always-applied
 scope covers the common case (`active`, `published`, `visible`) that today
 pushes resources into `controller: "custom"`.
 
-Until R11.1 is ruled, `scopes` stays reserved: accepted, documented as
-unused, and generating nothing.
+## As built
+
+R11.1's default, with one change the review of this spec asked for: a scope
+whose body is not written keeps every row instead of throwing. A thrown stub
+would turn every existing index that declares `scopes` (the Article example
+among them) into a 500 on regeneration, and an existing model extension never
+receives a scaffold-once stub, so a plain call would fail with an undefined
+method. Passing through is exactly what `scopes` did before it was generated.
+
+- `laravel`: `index()` runs `foreach ([...] as $scope) { if
+  ($query->hasNamedScope($scope)) { $query->{$scope}(); } }` after the
+  ownership scope. `hasNamedScope` sees a `scope{Name}` method or a
+  `#[Scope]` one. A new model extension gets a `scope{Name}(Builder $query):
+  void` stub with an empty body.
+- `laravel-go`: the handlers file declares an interface per scope,
+  `udo{Name}Scope`, and `udoScopes` calls the method on the model when the
+  model has it (`any(&models.X{}).(udo{Name}Scope)`), in `udoIndex` before
+  the search. A new model extension gets `func (X) {Name}Scope(r
+  *web.Request, query *model.Builder[X]) (*model.Builder[X], error)`
+  returning the query.
+- `laravel-rust`: the handlers file declares a private trait,
+  `UnwrittenScopes`, whose `{name}_scope` functions return the query, and
+  implements it for the model. The index calls `X::{name}_scope(&request,
+  query)`; Rust resolves a path to an inherent function before a trait's, so
+  a function of that name in an `impl X` block in `src/models/{x}.rs` takes
+  over without touching generated code. A new model extension gets that
+  function as a stub. `{name}` is the scope's name in snake case.
+
+The functions take the request (Go and Rust), so a scope can read the
+signed-in user or a header; the Go method can fail with an error, which the
+index answers as a 500.
+
+## Authoring syntax
+
+```jsonc
+"controller": { "mode": "auto", "scopes": ["published", "notArchived"] }
+```
+
+PUDO `Controller::auto()->scopes('published', 'notArchived')`, GUDO
+`gudo.AutoController().Scopes("published", "notArchived")`, RUDO
+`Controller::auto().scopes(["published", "notArchived"])`, each giving the
+JSON above. A name is a method name, `^[a-z][A-Za-z0-9]*$`, and appears once
+(the schema says so); `notArchived` is `scopeNotArchived` on `laravel`,
+`NotArchivedScope` on `laravel-go` and `not_archived_scope` on
+`laravel-rust`.
+
+## Backwards compatibility
+
+- A UDO that already declares `scopes` keeps working on regeneration: its
+  index behaves as before until a scope's body is written, because the
+  existing model extension (scaffold-once) has none and every backend passes
+  an unwritten scope through.
+- To get the stubs into an existing extension, add them by hand (the
+  signatures are in docs/WIRE.md section 10.2), or delete the extension and
+  run `udo gen` to scaffold a fresh one (it holds nothing else on Go and
+  Rust unless appends were written there).
+- A name that is not a method name (`not_archived`, `Published`) or appears
+  twice was accepted, and ignored, before; validation now refuses it.
+
+## Tests
+
+- `tests/generate/index-scopes.test.ts`: each backend applies every scope on
+  index only and before the search, stubs one per scope in a new extension,
+  and the schema refuses a bad or repeated name.
+- `tests/authoring/reads-knobs.test.ts`: the Booking twins declare a scope in
+  all four formats and give byte-identical JSON.
+- Live, on PostgreSQL and MariaDB: the Berth wire fixture's `charted` scope is
+  written by hand in each suite (PHP model extension, Go method, Rust
+  inherent function) and the Berth index exchanges list the charted berths
+  only, while show still answers the uncharted one; the Booking fixture's
+  `upcoming` scope is left unwritten under an extension that predates it, and
+  the Go and Rust apps still build (`gofmt`, `go vet`, `cargo clippy -D
+  warnings`) and list every row.

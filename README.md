@@ -130,6 +130,24 @@ create migration over the same filename, so the migration keeps its place in the
 run order (re-run it only if it has not been applied yet). Reach for
 `--force-scaffold` only when you genuinely want a fresh scaffold.
 
+#### Upgrading: what regeneration now changes
+
+- `search` is live and validated. It was accepted and ignored; now the index
+  filters on `?q=`, and validation refuses an empty list, a non-text, unknown,
+  dotted or repeated column, and one the API never sends (`hidden`,
+  `inResource: false`, `hashed`, encrypted).
+- `scopes` is live: each named scope narrows the index once you write it
+  (above). An existing model extension has no stub, so the index keeps every
+  row until you add the method; names must be camelCase and listed once.
+- `exclusive` groups are validated on store and update, and a column in a
+  group may no longer declare a non-null `default`.
+- Factories leave nullable `date` and `time` columns null, fill the first
+  column of each exclusive group, and draw `unique` columns from the unique
+  set.
+- PUDO's `$controller` is a typed property (`protected string $controller`):
+  a PUDO class that declares it untyped or with another type is now a PHP
+  fatal error, so declare it `protected string $controller = 'custom';`.
+
 ---
 
 ## Project config (`udo/config.json`)
@@ -279,7 +297,7 @@ To route nothing and advertise no writes, set both (`controller: "custom"`,
 `writes: "custom"` alone still routes the generated index and show, which
 `udo validate` points out. The full matrix is in docs/SPEC.md section 3.5.
 
-### Index reads: search and unpaginated collections
+### Index reads: search, scopes and unpaginated collections
 
 ```jsonc
 "controller": { "mode": "auto", "search": ["name", "email"], "defaultSort": "name" }
@@ -290,7 +308,16 @@ matches when any of them contains the term, ignoring case (accents count),
 inside the usual tenant, ownership and soft-delete scopes, and the term is
 kept in the page links. The URPC client takes it: `supplier.listPage({ q:
 'harbour', page: 2 })`. PostgreSQL and MariaDB give the same rows on every
-backend (docs/WIRE.md section 10.1).
+backend, and SQLite searches too (docs/WIRE.md section 10.1). Validation
+refuses a column the API never sends (`hidden`, `inResource: false`, `hashed`
+or encrypted): a substring search would let a reader recover it one character
+at a time.
+
+`"scopes": ["published"]` narrows every index (and only the index) through a
+scope you write once per backend: `scopePublished` on the Laravel model,
+`PublishedScope` on the Go model, `published_scope` in an `impl` block of the
+Rust model. A fresh model extension is scaffolded with a stub that keeps every
+row, and a scope with no body keeps every row too (docs/WIRE.md section 10.2).
 
 `"paginate": false` answers the whole collection as `{ "data": [...] }`, with
 no links or meta. Use it for collections bounded by the product (a team's
@@ -305,10 +332,14 @@ no `listPage`, and `listAll` is a single request.
 ```
 
 Nullable columns of which at most one holds a value (exactly one with
-`required`). The generated factories on every backend fill the first column of
-each group and leave the others null; validation does not enforce the group
-yet. Factories also leave every nullable `date`, `dateTime`, `timestamp` and
-`time` column null unless it has a default.
+`required`). Store and update enforce it on every backend with Laravel's
+`prohibits` and, on store in a required group, `required_without_all`, and the
+TS `createSchema` and `updateSchema` give the same messages (docs/WIRE.md
+section 8.7). The check reads the request: to move the value to another
+column, send the old one as `null`. The generated factories on every backend
+fill the first column of each group and leave the others null. Factories also
+leave every nullable `date`, `dateTime`, `timestamp` and `time` column null
+unless it has a default, and draw a `unique` column from Faker's unique set.
 
 ### Custom controllers and relationships
 
@@ -462,7 +493,7 @@ Most real UDOs are a fraction of this size; this one is a tour.
   "controller": {
     "mode": "auto",
     "eagerLoad": ["author", "tags"], // ->with([...]) on index() and show()
-    "scopes": ["published"],          // reserved: not generated yet (docs/specs/11)
+    "scopes": ["published"],          // $query->published() on index(), once you write scopePublished
     "search": ["title", "body"],      // ?q= searches these text columns, ignoring case
     "defaultSort": "-published_at",   // leading - = descending
     "pageSize": 25                    // paginate(N), 1 to 200; or "paginate": false for the whole set

@@ -1,6 +1,6 @@
 # 07 - Factories: nullable dates, and mutually exclusive columns
 
-Status: partly built (rulings R7.1 and R7.2 as recommended). Built: (a) on every backend's factory, and (b) the `exclusive` key in all four formats with its validation, and the factory rows of every backend. Still to build: the FormRequest `prohibits` and `required_without_all` rules with their laravel-go and laravel-rust twins (and their 422 messages in docs/WIRE.md), and the Zod refine. Note for that work: `required_without_all` is implicit in Laravel, so it must be a create-only rule, or a partial update that sends none of the group fails.
+Status: built (rulings R7.1 and R7.2 as recommended): (a) on every backend's factory, and (b) the `exclusive` key in all four formats with its validation (no default other than `null` on a group's column), the factory rows of every backend, the FormRequest `prohibits` and create-only `required_without_all` rules with their laravel-go and laravel-rust twins and their 422 messages (docs/WIRE.md section 8.7, WIRE-41), and the Zod refine. Not built: the autoform `generated.ts` mirror (autoform is being rewritten, so its output is left alone).
 
 ## Problem
 

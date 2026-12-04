@@ -291,10 +291,16 @@ not diff pivots yet.
   - `ownedBy` - a FK column tied to `auth()->id()`: index is scoped to the
     owner, store forces the column, show/update/destroy 404 for non-owners, and
     the column is excluded from the FormRequest and the TS write payloads.
-  - `scopes` - accepted by the schema and reserved; no generator uses it yet.
-    What a scope should mean (always applied, or chosen by the client with
-    `?scope=`) and where its body lives on the Go and Rust backends is open:
-    see docs/specs/11-index-scopes.md.
+  - `scopes` - named scopes (camelCase, each once) the index always applies,
+    and only the index: show, update and destroy still find a row a scope
+    hides. Each scope's body is written by hand on the model extension: a
+    local scope `scopePublished` on `laravel`, a `PublishedScope` method on
+    `laravel-go`, a `published_scope` function in an `impl` block on
+    `laravel-rust`. A new extension is scaffolded with a stub per scope that
+    keeps every row, and a scope with no body keeps every row too, so naming
+    one never breaks a running app (WIRE section 10.2,
+    docs/specs/11-index-scopes.md). PUDO `->scopes('published')`, GUDO
+    `.Scopes("published")`, RUDO `.scopes(["published"])`.
 
 PUDO has a one-line form of the two plain values: `protected string
 $controller = 'custom';` (or `'auto'`) instead of a `controller()` method. A
@@ -505,14 +511,22 @@ day, a file in a folder or a channel, never both.
 PUDO `$table->exclusive(['starts_at', 'starts_on'], required: true);`, GUDO
 `t.Exclusive("starts_at", "starts_on").Required()`, RUDO
 `t.exclusive(["starts_at", "starts_on"]).required();`. Every column must be a
-declared `nullable` field, a group has two columns or more, and a column
-belongs to one group at most.
+declared `nullable` field with no default other than `null` (a default would
+fill a second column of the group), a group has two columns or more, and a
+column belongs to one group at most.
+
+Store and update enforce the group on every backend (WIRE section 8.7): each
+column gains Laravel's `prohibits` with the group's others, and on store in a
+required group `required_without_all`, so a body that fills two columns, or
+none of a required group, is a 422 with a message on each column. The check
+reads the request, not the stored row. The TS module's `createSchema` and
+`updateSchema` run the same check with the same messages (`exclusiveGroups`).
+The database has no `CHECK` constraint (ruling R7.1).
 
 The factories of every backend fill the first column of each group (even
-though it is nullable) and leave the others null, so a factory row is always
-a valid one. Validation, the TS schemas and the database do not enforce the
-group yet (docs/specs/07-factory-and-exclusive-columns.md; no `CHECK`
-constraint, ruling R7.1).
+though it is nullable, and with a `default: null`) and leave the others null,
+so a factory row is always a valid one
+(docs/specs/07-factory-and-exclusive-columns.md).
 
 Separately, a factory leaves every nullable `date`, `dateTime`, `timestamp`
 and `time` column null unless it declares a `default`: such a column usually

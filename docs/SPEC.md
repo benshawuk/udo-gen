@@ -76,6 +76,7 @@ message saying so, as PUDO does without `php`.
 | `timestamps` | boolean | `true` | Adds `created_at` and `updated_at` |
 | `softDeletes` | boolean | `false` | Adds `deleted_at` and the `SoftDeletes` trait |
 | `indexes` | array | `[]` | Composite indexes: `{ columns (2 or more), unique?, name? }` |
+| `exclusive` | array | `[]` | Groups of nullable columns of which at most one holds a value: `{ columns (2 or more), required? }` (section 3.10) |
 | `relationships` | map | `{}` | Non-belongsTo relationships (section 3.3) |
 | `appends` | map of name to `{ type, nullable?, values?, inResource? }` | `{}` | Computed accessors serialised through Laravel `$appends`; bodies live in the model extension. `values` makes one an enum; `inResource: false` keeps it out of the resource body (it stays in the related form) |
 | `resourceFields` | map of name to a value type | `{}` | Values the API resource adds that are neither columns nor accessors (section 3.9) |
@@ -263,12 +264,54 @@ not diff pivots yet.
 - `{ mode: "auto", ... }`: `auto` plus knobs:
   - `eagerLoad` - relations passed to `with()` on index.
   - `defaultSort` - column, `-` prefix for descending.
-  - `pageSize` - 1 to 200, default 25.
+  - `pageSize` - 1 to 200, default 25. The cap stays: a page of more than
+    200 rows almost always means the whole set is wanted, which `paginate:
+    false` says honestly.
+  - `paginate` - `false` makes index answer the whole collection,
+    `{"data": [...]}` with no `links` or `meta` (WIRE section 7.4), on every
+    backend. It cannot be combined with `pageSize` (validation says so), and
+    has no ceiling: use it for collections bounded by the product (a team's
+    boards, its labels), never ones that grow with time (messages, audit
+    rows). The TS module exports `paginated` (`true` or `false`) and, when
+    false, `collectionSchema`; the URPC client then has no `listPage`, and its
+    `listAll` is the one `list` request. PUDO `Controller::auto()->unpaginated()`,
+    GUDO `.Unpaginated()`, RUDO `.unpaginated()`.
+  - `search` - text columns (`string`, `text`, `mediumText`, `longText`) that
+    index searches with `?q=`: a row matches when any of them contains the
+    term, ignoring case, inside the usual tenant, ownership and soft-delete
+    scopes, sorted and paged as ever, with the term carried into the page
+    links (WIRE section 10.1). The TS module exports `searchColumns` and a
+    `ListParams` type, which the URPC client's list calls take. Validation
+    refuses a column that is not a text field, is named twice, or is one the
+    API never sends (`hidden`, `inResource: false`, cast `hashed` or
+    `encrypted*`): a substring search lets a reader recover such a value one
+    character at a time. Columns are quoted, so `key` or `group` are fine.
+    Search also works on SQLite, the default database of a Laravel app's own
+    tests, though only ASCII letters fold case there.
   - `ownedBy` - a FK column tied to `auth()->id()`: index is scoped to the
     owner, store forces the column, show/update/destroy 404 for non-owners, and
     the column is excluded from the FormRequest and the TS write payloads.
-  - `scopes`, `search` - accepted by the schema and reserved; the v1
-    controller generator does not use them yet.
+  - `scopes` - named scopes (camelCase, each once) the index always applies,
+    and only the index: show, update and destroy still find a row a scope
+    hides. Each scope's body is written by hand on the model extension: a
+    local scope `scopePublished` on `laravel`, a `PublishedScope` method on
+    `laravel-go`, a `published_scope` function in an `impl` block on
+    `laravel-rust`. A scope's conditions are grouped and ANDed, so an OR in
+    its body cannot widen the tenant, soft-delete and ownership filters. A
+    new extension is scaffolded with a stub per scope that keeps every row,
+    and a scope with no body as the index calls it (unwritten, misspelt, of
+    another Go signature, or a PHP scope needing arguments) keeps every row
+    too and is logged once at run time, and `udo check` lists it, so naming
+    one never breaks a running app nor fails silently. A name Laravel's
+    builder also has (`latest`, `with`, `withTrashed`, ...) is accepted, as
+    the index calls the scope through `scopes()` (WIRE section 10.2,
+    docs/specs/11-index-scopes.md). PUDO
+    `->scopes('published')`, GUDO `.Scopes("published")`, RUDO
+    `.scopes(["published"])`.
+
+PUDO has a one-line form of the two plain values: `protected string
+$controller = 'custom';` (or `'auto'`) instead of a `controller()` method. A
+`controller()` method in the class wins over the property.
 
 In practice a real product ends up with a share of `controller: "custom"`
 resources: anything nested under a parent (`POST /channels/{id}/messages`),
@@ -283,6 +326,25 @@ factory, TS module and URPC client, and the controller and routes are yours.
 | `open` | full `apiResource` | `createSchema`, `updateSchema`, `Create`, `Update` |
 | `readonly` | `->only(['index', 'show'])` | none; URPC client exposes reads only |
 | `custom` | `->only(['index', 'show'])`; the extension controller registers its own writes | none from the generated stack |
+
+`writes` and `controller` are two knobs on purpose: `controller` decides
+whether anything is routed or generated server side, and `writes` shapes the
+TS and URPC surface (and trims the generated base). Every backend reads them
+alike:
+
+| | `controller: "auto"` (default) | `controller: "custom"` |
+| --- | --- | --- |
+| `writes: "open"` (default) | full CRUD routes, CRUD base and extension, TS write schemas | nothing routed or generated server side; TS write schemas still emitted |
+| `writes: "readonly"` | index and show routed, read-only base; no TS write schemas | nothing routed; no TS write schemas |
+| `writes: "custom"` | index and show routed, read-only base, the extension routes its own writes; no TS write schemas | nothing routed; no TS write schemas |
+
+"Route nothing and advertise no writes" is the pair `controller: "custom"`
+with `writes: "custom"`. A custom controller with `writes: "open"` keeps the
+generated `Create` and `Update` types, which it can accept as its payloads.
+`udo validate` prints a note for the two pairs whose effect the UDO does not
+show: `writes: "custom"` under the generated controller (index and show are
+still routed), and `writes: "readonly"` under a custom one (it only trims the
+TS write schemas).
 
 ### 3.6 Views
 
@@ -396,7 +458,7 @@ refuses it. Fields describe the columns as the API sends them; `hidden`
 columns may be listed (they stay out of every type) or left out. `appends`,
 `resourceFields`, `relationships`, `belongsTo` and `inResource` work as on a
 full UDO. It may not declare `controller`, `transformer`, `request`,
-`factory`, `writes`, `routeKey`, `reference`, `tenant`, `indexes`, `views` or
+`factory`, `writes`, `routeKey`, `reference`, `tenant`, `indexes`, `exclusive`, `views` or
 `nav`, which only drive backend or scaffold artifacts; facets that only drive
 validation or migrations (`required`, `max`, `unique`, `onDelete`, ...) are
 accepted and ignored, so dropping `typeOnly` later promotes it to a full UDO
@@ -439,6 +501,48 @@ generated resource gets their values from a hook the developer writes (being
 built per backend); with `transformer: "custom"` they describe what the
 hand-written resource must send. PUDO, GUDO and RUDO accept shorthands (a bare
 type) that normalise to this form.
+
+### 3.10 Exclusive columns
+
+`exclusive` lists groups of nullable columns of which at most one holds a
+value, or exactly one with `required: true`: a start that is an instant or a
+day, a file in a folder or a channel, never both.
+
+```jsonc
+"exclusive": [
+  { "columns": ["starts_at", "starts_on"], "required": true },
+  { "columns": ["folder_id", "channel_id"] }
+]
+```
+
+PUDO `$table->exclusive(['starts_at', 'starts_on'], required: true);`, GUDO
+`t.Exclusive("starts_at", "starts_on").Required()`, RUDO
+`t.exclusive(["starts_at", "starts_on"]).required();`. Every column must be a
+declared `nullable` field with no default other than `null` (a default would
+fill a second column of the group), a group has two columns or more, and a
+column belongs to one group at most.
+
+Store and update enforce the group on every backend (WIRE section 8.7) with
+Laravel's `prohibits` and, in a required group, `required_without_all`. Store
+checks the body: two filled columns, or none of a required group, is a 422
+with a message on each column. Update checks each column it sends against the
+row as it would be stored, a column it leaves out keeping its stored value, so
+`{"buoy": "B9"}` on a row holding a pontoon is a 422, and `{"pontoon": null,
+"buoy": "B9"}` moves the value. The TS module's `createSchema` runs the store
+check with the same messages (`exclusiveGroups`); `updateSchema` sees only the
+body, so the server is authoritative on update. A group may not hold a column
+the client never writes (`ownedBy`, the tenant key, an issued reference), a
+`binary` column, or a `hashed` or encrypted one. The database has no `CHECK`
+constraint (ruling R7.1).
+
+The factories of every backend fill the first column of each group (even
+though it is nullable, and with a `default: null`) and leave the others null,
+so a factory row is always a valid one
+(docs/specs/07-factory-and-exclusive-columns.md).
+
+Separately, a factory leaves every nullable `date`, `dateTime`, `timestamp`
+and `time` column null unless it declares a `default`: such a column usually
+means "not yet" (`completed_at`, `starts_on`).
 
 ## 4. Derivations
 

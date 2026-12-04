@@ -3,6 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Eta } from 'eta';
 import type { ProjectConfig } from '../../config.js';
+import { exclusivePeers, indexScopes, scopeSnake } from '../../utils/doc.js';
 import { snakeToPascal } from '../../utils/naming.js';
 import { describe, NUMERIC_TYPES, STRING_TYPES, type RustColumn, type RustRelation, type RustResource } from './describe.js';
 import { CALL_WIDTH, MAX_WIDTH, assign, assignCall, attribute, call, chain, fieldIdent, letChain, letClosure, str, useBlock } from './syntax.js';
@@ -235,11 +236,23 @@ export function renderModelExtension(doc: RustResource['doc'], config?: ProjectC
       '    }',
     ].join('\n');
   });
+  // A stub per named index scope, which the generated index calls in place of its pass-through.
+  const scopes = indexScopes(doc).map((name) => {
+    const fn = `${scopeSnake(name)}_scope`;
+    return [
+      `    /// The \`${name}\` scope the generated index applies (the UDO's \`controller.scopes\`): keep only`,
+      '    /// the rows the list shows. Until it filters, the index lists every row.',
+      ...signature(`    pub fn ${fn}`, ['_request: &Request', 'query: Builder<Self>'], 'Builder<Self>').map((l, j) => (j === 0 ? l : `    ${l}`)),
+      '        query',
+      '    }',
+    ].join('\n');
+  });
+  if (scopes.length > 0) ['laravel::db::Builder', 'laravel::http::Request'].forEach((i) => imports.add(i));
   return render('model-extension', {
     resource: r.resource,
     snake: r.snake,
     uses: useBlock(imports).join('\n'),
-    accessors: accessors.join('\n\n'),
+    accessors: [...accessors, ...scopes].join('\n\n'),
   });
 }
 
@@ -363,7 +376,32 @@ function derivedRules(
     const column = `${r.resource}::${c.ident}`;
     rules.push(update ? `unique(${column}, ignore = route(${str(r.param)}))` : `unique(${column})`);
   }
+  // An exclusive group's rules come last (docs/WIRE.md section 8.7), naming the group's other
+  // input fields; on update judged against the stored row too (`KeptExclusive`). Every column of
+  // a group is writable: validation refuses the server's columns and binary ones.
+  const peers = exclusivePeers(r.doc, c.name);
+  if (peers && peers.others.length > 0) {
+    const prohibits = !skip.has('prohibits');
+    const required = peers.required && !skip.has('required_without_all');
+    if (update && (prohibits || required)) {
+      const names = peers.others.map((name) => str(name)).join(', ');
+      rules.push(`KeptExclusive { others: &[${names}], prohibits: ${prohibits}, required: ${required} }`);
+    } else {
+      const others = peers.others.map((name) => r.columns.find((x) => x.name === name)!.ident).join(', ');
+      if (prohibits) rules.push(`prohibits(${others})`);
+      if (required) rules.push(`required_without_all(${others})`);
+    }
+  }
   return rules;
+}
+
+/**
+ * Whether a create field is held bare (`Option<T>`) rather than in `Sometimes`: a column of a
+ * required exclusive group, whose `required_without_all` must run when it is left out (a missing
+ * `Sometimes` field skips every rule, `required` included).
+ */
+function inRequiredGroup(r: RustResource, c: RustColumn): boolean {
+  return exclusivePeers(r.doc, c.name)?.required === true;
 }
 
 function inputStruct(r: RustResource, update: boolean, warnings: InputWarning[]): string[] {
@@ -379,10 +417,10 @@ function inputStruct(r: RustResource, update: boolean, warnings: InputWarning[])
     // The route key is fixed once created: an update drops it unread.
     if (update && c === r.routeKey) continue;
     const required = c.udo.required === true;
-    const sometimes = update || !required;
+    const sometimes = update || !(required || inRequiredGroup(r, c));
     const type = sometimes ? `Sometimes<${c.inputRust}>` : c.inputRust;
     const lead: string[] = [];
-    if (!sometimes) lead.push('required');
+    if (!sometimes && required) lead.push('required');
     else if (!c.nullable || (update && required)) lead.push(`required.message(${str(c.invalid)})`);
     const args = [...lead, ...derivedRules(r, c, update, warnings), `invalid = ${str(c.invalid)}`];
     if (c.ident !== c.name) lines.push(`    #[serde(rename = ${str(c.name)})]`);
@@ -408,7 +446,7 @@ function inputParts(r: RustResource): { imports: Set<string>; items: string; war
     c.inputImports.forEach((i) => imports.add(i));
     if (c.enumType) imports.add(`crate::models::${c.enumType.name}`);
   }
-  for (const rule of ['StrictBoolean', 'TimeOfDay', 'JsonArray']) {
+  for (const rule of ['StrictBoolean', 'TimeOfDay', 'JsonArray', 'KeptExclusive']) {
     if (body.includes(rule)) imports.add(`crate::udo::runtime::${rule}`);
   }
   const tenantRules = r.columns
@@ -768,12 +806,38 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
   const owned = (binding: string) => (r.ownedBy ? [`    wire::ensure_owned(${binding}.${r.columns.find((c) => c.name === r.ownedBy)!.ident}, user)?;`] : []);
   const validateTenant = r.tenant ? 'Some(tenant)' : 'None';
 
+  const scopeNames = indexScopes(doc);
+  const scopes = scopeNames.map((name) => `${scopeSnake(name)}_scope`);
   const visible = [
     `/// The rows this API can see${r.softDeletes ? ': not soft-deleted' : ''}${r.tenant ? `${r.softDeletes ? ',' : ':'} in the current tenant` : ''}`,
     '/// (the model\'s `TenantScope`).',
     `fn visible(${r.tenant ? 'tenant: u64' : ''}) -> Builder<${R}> {`,
     ...call('    ', 'wire::scoped', [`${R}::query()`, r.tenant ? 'Some(tenant)' : 'None'], ''),
     '}',
+    // A named scope's function in an `impl` block of the model's own (inherent) wins over this
+    // trait's, so a scope not written yet keeps every row and one written is applied.
+    ...(scopes.length === 0
+      ? []
+      : [
+          '',
+          `/// Each named scope the index applies, as it stands until a function of the same name in an`,
+          `/// \`impl ${R}\` block in \`src/models/${r.snake}.rs\` takes its place: every row kept, and logged`,
+          '/// once (docs/WIRE.md section 10.2).',
+          '#[allow(dead_code)]',
+          'trait UnwrittenScopes {',
+          ...scopes.flatMap((fn, i) => [
+            ...(i > 0 ? [''] : []),
+            ...signature(`    fn ${fn}`, ['_request: &Request', `query: Builder<${R}>`], `Builder<${R}>`).map((l, j, all) =>
+              j === 0 ? l : j === all.length - 1 ? `    ${l}` : `    ${l}`,
+            ),
+            ...call('        ', 'wire::unwritten_scope', [str(R), str(scopeNames[i]!), str(fn)], ';'),
+            '        query',
+            '    }',
+          ]),
+          '}',
+          '',
+          `impl UnwrittenScopes for ${R} {}`,
+        ]),
   ];
 
   const index = [
@@ -781,13 +845,16 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
     'pub async fn index(request: Request) -> laravel::Result<Json<Value>> {',
     ...tenantLine,
     ...userLine(true),
-    '    let page = wire::page_number(&request);',
+    ...(r.paginate ? ['    let page = wire::page_number(&request);'] : []),
+    ...(r.search.length > 0 ? ['    let term = wire::search_term(&request);'] : []),
     `    let mut query = visible(${visibleArgs});`,
     ...(r.ownedBy ? assignCall('    ', 'query', 'query', `filter(${col(r.ownedBy)}.eq(user))`) : []),
-    '    let total = query.count().await?;',
+    ...scopes.map((fn) => `    query = ${R}::${fn}(&request, query);`),
+    ...(r.search.length > 0 ? ['    if let Some(term) = &term {', ...searchFilter(r.search), '    }'] : []),
+    ...(r.paginate ? ['    let total = query.count().await?;'] : []),
     ...(r.sort ? assignCall('    ', 'query', 'query', `order_by(${R}::${r.sort.column}${r.sort.descending ? '.desc()' : ''})`) : []),
     ...eagerLines,
-    '    query = query.limit(PER_PAGE).offset(wire::page_offset(page, PER_PAGE));',
+    ...(r.paginate ? ['    query = query.limit(PER_PAGE).offset(wire::page_offset(page, PER_PAGE));'] : []),
     '    let rows = query.get().await?;',
     ...(byHand.length > 0
       ? [
@@ -807,7 +874,11 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
             '    }',
           ]
         : ['    let data = rows.iter().map(|row| Value::Object(resource(row))).collect();']),
-    '    Ok(wire::page_envelope(&request, data, total, PER_PAGE, page))',
+    !r.paginate
+      ? '    Ok(wire::collection(data))'
+      : r.search.length > 0
+        ? '    Ok(wire::searched_page(&request, data, total, PER_PAGE, page, term))'
+        : '    Ok(wire::page_envelope(&request, data, total, PER_PAGE, page))',
     '}',
   ];
   const show = [
@@ -859,12 +930,29 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
     `    Ok((StatusCode::CREATED, wire::wrap(${res('&record')})))`,
     '}',
   ];
+  // The columns of the exclusive groups, in field order, which an update reads off the stored row.
+  const grouped = r.columns.filter((c) => exclusivePeers(doc, c.name) !== null);
   const update = [
     `/// \`PUT\` and \`PATCH /api${r.path}/{${r.param}}\`: a partial update.`,
     'pub async fn update(request: Request) -> laravel::Result<Json<Value>> {',
     ...find,
     ...lookup('mut record', false),
-    ...assign('    ', `let input: Update${R}`, `wire::validate(&request, ${validateTenant}).await?`),
+    ...(grouped.length > 0
+      ? [
+          // An exclusive group is judged against the row as stored (docs/WIRE.md section 8.7);
+          // another user's row is not read, and the update answers 404 below.
+          ...(r.ownedBy
+            ? [`    let readable = wire::ensure_owned(record.${column(r.ownedBy).ident}, user).is_ok();`]
+            : []),
+          ...letChain(
+            '    ',
+            'stored',
+            `wire::Stored::new(${r.ownedBy ? 'readable' : 'true'})`,
+            grouped.map((c) => `column(${str(c.name)}, &record.${c.ident})`),
+          ),
+          ...assign('    ', `let input: Update${R}`, `wire::validate_update(&request, ${validateTenant}, stored).await?`),
+        ]
+      : assign('    ', `let input: Update${R}`, `wire::validate(&request, ${validateTenant}).await?`)),
     ...owned('record'),
     ...(hashed.length > 0
       ? [...hashLines(false), '    let mut changes = record.update().fill(input);', ...setHashed('changes', false), '    changes.await?;']
@@ -915,6 +1003,7 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
     writes: r.writes,
     uses: useBlock(imports).join('\n'),
     pageSize: r.pageSize,
+    paginate: r.paginate,
     param: r.param,
     visible: visible.join('\n'),
     actions: actions.join('\n\n'),
@@ -1095,4 +1184,23 @@ export function routeLines(doc: RustResource['doc'], config: ProjectConfig | und
     );
   }
   return lines;
+}
+
+/**
+ * The index's search condition (`wire::search`, which quotes each column for the connection's
+ * database), laid out as rustfmt lays it out: on one line when its arguments fit the call width,
+ * else one argument per line, and the column list one column per line when its items are wider
+ * than the array width (both 72 under max_width 120).
+ */
+function searchFilter(columns: string[]): string[] {
+  const items = columns.map((c) => str(c)).join(', ');
+  const args = `&[${items}], term`;
+  const line = `        query = query.filter(wire::search(${args})?);`;
+  if (args.length <= CALL_WIDTH && line.length <= MAX_WIDTH) return [line];
+  return [
+    '        query = query.filter(wire::search(',
+    ...(items.length <= CALL_WIDTH ? [`            &[${items}],`] : ['            &[', ...columns.map((c) => `                ${str(c)},`), '            ],']),
+    '            term,',
+    '        )?);',
+  ];
 }

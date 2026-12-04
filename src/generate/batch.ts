@@ -32,6 +32,8 @@ export interface LoadedUdo {
   /** Absolute path of the UDO file; null for a document handed over in code. */
   path: string | null;
   doc: UdoDocument;
+  /** What the knobs do together where the UDO does not say (documentNotes); never an error. */
+  notes?: string[];
 }
 
 /** Bad input for a batch: nothing was written. */
@@ -131,7 +133,7 @@ export function loadUdos(paths: string[]): { docs: LoadedUdo[]; directory: boole
   const docs: LoadedUdo[] = [];
   for (const file of files) {
     const result = parseUdoFile(file);
-    if (result.ok) docs.push({ path: file, doc: result.document });
+    if (result.ok) docs.push({ path: file, doc: result.document, ...(result.notes ? { notes: result.notes } : {}) });
     else problems.push(...parseFailureDiagnostics(result));
   }
   const seen = new Map<string, string>();

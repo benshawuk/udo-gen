@@ -2,14 +2,26 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Eta } from 'eta';
 import type { UdoDocument, UdoField } from '../types.js';
-import { issuedReferenceColumn } from '../utils/doc.js';
+import { exclusiveRole, issuedReferenceColumn } from '../utils/doc.js';
 import { deriveBelongsTo } from '../utils/naming.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const templateDir = resolve(here, '..', '..', 'templates');
 const eta = new Eta({ views: templateDir, autoEscape: false, autoTrim: false });
 
+/** Column types a nullable value of which a factory leaves null. */
+const TEMPORAL_TYPES = new Set(['date', 'dateTime', 'timestamp', 'time']);
+
 function fakeForField(name: string, field: UdoField): string {
+  const expression = fakeExpression(name, field);
+  // A unique column draws from Faker's unique set, as the Go and Rust
+  // factories do, so two rows never collide on its index. An enum or a boolean
+  // has too few values to draw from that way.
+  const drawable = field.default === undefined && !Array.isArray(field.values) && field.type !== 'boolean' && field.type !== 'foreignId';
+  return field.unique === true && drawable ? expression.replace('fake()->', 'fake()->unique()->') : expression;
+}
+
+function fakeExpression(name: string, field: UdoField): string {
   if (field.default !== undefined) {
     if (field.default === null) return 'null';
     if (typeof field.default === 'boolean') return field.default ? 'true' : 'false';
@@ -17,7 +29,9 @@ function fakeForField(name: string, field: UdoField): string {
     return `'${field.default.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
   }
 
-  if (field.nullable && (field.type === 'dateTime' || field.type === 'timestamp')) return 'null';
+  // A nullable moment or day is usually "not yet" (completed_at, starts_on):
+  // left empty, so a factory row is never cheerfully half-finished.
+  if (field.nullable && TEMPORAL_TYPES.has(field.type)) return 'null';
 
   // Enum: random element from list
   if (Array.isArray(field.values) && field.values.length > 0) {
@@ -143,10 +157,18 @@ export function buildFactoryContext(doc: UdoDocument): FactoryContext {
   const issued = issuedReferenceColumn(doc);
   const rows: FactoryRow[] = Object.entries(doc.fields)
     .filter(([name]) => name !== issued)
-    .map(([name, field]) => ({
-      name,
-      expression: fakeForField(name, field),
-    }));
+    .map(([name, field]) => {
+      // Of an exclusive group, the first column holds the row's one value and
+      // the others stay empty, so a factory row is always a valid one.
+      // A `default: null` is how a nullable column is often written, not a
+      // value: the filled column ignores it, as the Go and Rust factories do.
+      const role = exclusiveRole(doc, name);
+      const expression =
+        role === 'empty'
+          ? 'null'
+          : fakeForField(name, role === 'fill' ? { ...field, nullable: false, default: field.default ?? undefined } : field);
+      return { name, expression };
+    });
   return { resource: doc.resource, rows };
 }
 

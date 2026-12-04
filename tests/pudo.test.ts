@@ -318,12 +318,14 @@ class Everything extends Resource
             ->skipRules(frontend: ['max']);
         $table->string('code', 8)->format('reference')->unique()->index()->default('none')->renamedFrom('old_code');
         $table->string('slug_thing')->format('slug')->nullable()->inResource(false);
+        $table->string('alt_slug')->nullable();
         $table->string('secret')->hidden()->cast('encrypted');
         $table->enum('status', ['draft', 'live']);
         $table->decimal('price', 10, 2);
         $table->foreignId('owner_id')->references('users.id')->cascadeOnDelete()->displayField('name')->belongsTo('holder');
 
         $table->unique(['title', 'code'], 'everything_title_code');
+        $table->exclusive(['slug_thing', 'alt_slug'], required: true);
     }
 
     public function relationships(Relations $relations): void
@@ -390,7 +392,9 @@ class Everything extends Resource
 
     // Controller object knobs.
     const ctrlSchema = schema.properties.controller.oneOf.find((o: any) => o.type === 'object');
-    for (const prop of Object.keys(ctrlSchema.properties)) {
+    // paginate: false cannot sit beside the pageSize this fixture sets;
+    // tests/authoring/reads-knobs.test.ts covers unpaginated() in every format.
+    for (const prop of Object.keys(ctrlSchema.properties).filter((p) => p !== 'paginate')) {
       expect(doc.controller, `controller knob '${prop}' not expressible from PUDO`).toHaveProperty(prop);
     }
 

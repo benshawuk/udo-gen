@@ -144,6 +144,10 @@ export interface GoResource {
   scopeParents: boolean;
   defaultSort: { column: string; desc: boolean } | null;
   pageSize: number;
+  /** False: index answers the whole collection (docs/WIRE.md section 7.4). */
+  paginate: boolean;
+  /** Text columns ?q= searches (docs/WIRE.md section 10.1), in declared order. */
+  search: string[];
   writes: 'open' | 'readonly' | 'custom';
   /** The routeKey field member URLs carry instead of the id, or null. */
   routeKey: GoField | null;
@@ -153,8 +157,16 @@ export interface GoResource {
 
 function controllerKnobs(doc: UdoDocument) {
   const c = doc.controller ?? 'auto';
-  if (c === 'auto' || c === 'custom') return { eagerLoad: [] as string[], defaultSort: null, pageSize: 25 };
-  return { eagerLoad: c.eagerLoad ?? [], defaultSort: c.defaultSort ?? null, pageSize: c.pageSize ?? 25 };
+  if (c === 'auto' || c === 'custom') {
+    return { eagerLoad: [] as string[], defaultSort: null, pageSize: 25, paginate: true, search: [] as string[] };
+  }
+  return {
+    eagerLoad: c.eagerLoad ?? [],
+    defaultSort: c.defaultSort ?? null,
+    pageSize: c.pageSize ?? 25,
+    paginate: c.paginate !== false,
+    search: c.search ?? [],
+  };
 }
 
 /** The Eloquent cast each UDO type already gets, which the Go types carry. */
@@ -468,6 +480,8 @@ export function buildGoResource(
     scopeParents: tenant !== null && tenantParentValidation(doc, config),
     defaultSort,
     pageSize: knobs.pageSize,
+    paginate: knobs.paginate,
+    search: knobs.search,
     writes: doc.writes ?? 'open',
     routeKey: fields.find((f) => f.name === routeKeyColumn(doc)) ?? null,
     issue: referenceIssue(doc, config),

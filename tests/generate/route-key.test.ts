@@ -186,16 +186,16 @@ describe('TS layer', () => {
   it('exports routeKey, keeps the key out of Update and read-only in Shape', async () => {
     const ts = await renderTsModule(account);
     expect(ts).toContain("export const routeKey = 'handle' as const;");
-    expect(ts).toContain('export const updateSchema = createSchema.omit({ handle: true }).partial();');
+    expect(ts).toContain('export const updateSchema = createFields.omit({ handle: true }).partial();');
     expect(ts).toContain('  readonly handle: string;');
     expect(ts).not.toContain('displayReference');
   });
 
   it('leaves an issued reference out of Create and offers displayReference', async () => {
     const ts = await renderTsModule(matter, config);
-    const create = ts.slice(ts.indexOf('export const createSchema'), ts.indexOf('export const updateSchema'));
+    const create = ts.slice(ts.indexOf('export const createFields'), ts.indexOf('export const updateSchema'));
     expect(create).not.toMatch(/^ {2}reference: z\./m);
-    expect(ts).toContain('export const updateSchema = createSchema.partial();');
+    expect(ts).toContain('export const updateSchema = createFields.partial();');
     expect(ts).toContain('export function displayReference(reference: string): string {\n  return reference.toUpperCase();');
   });
 

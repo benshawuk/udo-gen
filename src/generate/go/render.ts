@@ -5,7 +5,8 @@ import { Eta } from 'eta';
 import type { UdoField } from '../../types.js';
 import { alignFields, alignKeyValues, goString, importBlock } from './names.js';
 import { localName, SOFT_DELETE_SCOPE, type GoField, type GoResource } from './resource.js';
-import { goLiteral, hasDefault, isNumeric, STRING_TYPES } from './types.js';
+import { goLiteral, hasDefault, isNumeric, modelPointer, STRING_TYPES } from './types.js';
+import { exclusivePeers, exclusiveRole, indexScopes, scopeTitle } from '../../utils/doc.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const templateDir = resolve(here, '..', '..', '..', 'templates', 'go');
@@ -229,8 +230,11 @@ function encodeField(f: GoField, row: string, toArray: boolean): string {
 }
 
 export function renderModelExtension(r: GoResource): string {
-  const imports = importBlock(new Set(r.appends.flatMap((a) => a.imports)), r.module);
-  return renderTemplate('model-extension.go.eta', { r, imports: imports ? `\n${imports}` : '' });
+  const scopes = indexScopes(r.doc).map((name) => ({ name, go: `${scopeTitle(name)}Scope` }));
+  const wanted = new Set(r.appends.flatMap((a) => a.imports));
+  if (scopes.length > 0) ['go.laravel.com/model', 'go.laravel.com/web'].forEach((i) => wanted.add(i));
+  const imports = importBlock(wanted, r.module);
+  return renderTemplate('model-extension.go.eta', { r, scopes, imports: imports ? `\n${imports}` : '' });
 }
 
 /* --------------------------------------------------------------- resource */
@@ -390,6 +394,8 @@ interface RuleSet {
   imports: Set<string>;
   usesTenant: boolean;
   usesID: boolean;
+  /** True when a rule reads the stored row (an exclusive group on update). */
+  usesStored: boolean;
 }
 
 const SLUG = '^[a-z0-9]+(?:-[a-z0-9]+)*$';
@@ -474,7 +480,7 @@ function goRaw(text: string): string {
  * type rule, so only the rules Go types do not carry are listed.
  */
 function fieldRules(f: GoField, r: GoResource, update: boolean): RuleSet {
-  const set: RuleSet = { rules: [], notes: [], imports: new Set(), usesTenant: false, usesID: false };
+  const set: RuleSet = { rules: [], notes: [], imports: new Set(), usesTenant: false, usesID: false, usesStored: false };
   const field = f.field;
   const skip = new Set(field.validation?.skip?.backend ?? []);
   const add = (base: string, expr: string) => {
@@ -573,12 +579,37 @@ function fieldRules(f: GoField, r: GoResource, update: boolean): RuleSet {
   if (field.type === 'uuid' || field.format === 'uuid') {
     set.rules = set.rules.map((rl) => (/^rule\.(Unique|Exists)\(/.test(rl) ? `udogen.WhenUUID(${rl})` : rl));
   }
+
+  // An exclusive group's rules come last (WIRE section 8.7), reading the
+  // group's other columns off the bound form, and on update, for a column the
+  // request leaves out, off the stored row. Every column of a group is
+  // writable: validation refuses the server's columns and binary ones.
+  const peers = exclusivePeers(r.doc, f.name);
+  const others = (peers?.others ?? []).map((name) => r.fields.find((x) => x.name === name)!);
+  if (peers && others.length > 0) {
+    const labels = goString(peers.others.map((o) => o.replace(/_/g, ' ')).join(' / '));
+    const filled = others.map((o) => (update ? `udogen.Kept(f.${o.go}, stored.${o.go})` : `udogen.Filled(f.${o.go})`)).join(', ');
+    if (update) set.usesStored = true;
+    add('prohibits', `udogen.Prohibits(${labels}, ${filled})`);
+    if (peers.required) add('required_without_all', `udogen.RequiredWithoutAll(${labels}, ${filled})`);
+  }
   return set;
 }
 
-function formFieldType(f: GoField, update: boolean): string {
+/**
+ * Whether a field's form type holds it bare (`*T`) rather than in
+ * `validation.Sometimes`: a required field on create, and on create a column
+ * of a required exclusive group, whose required_without_all must run when it
+ * is left out (a left-out Sometimes field skips every rule).
+ */
+function bare(f: GoField, r: GoResource, update: boolean): boolean {
+  if (update) return false;
+  return f.field.required === true || exclusivePeers(r.doc, f.name)?.required === true;
+}
+
+function formFieldType(f: GoField, r: GoResource, update: boolean): string {
   const inner = f.type.form === 'any' ? 'any' : `*${f.type.form}`;
-  if (!update && f.field.required) return inner;
+  if (bare(f, r, update)) return inner;
   return `validation.Sometimes[${inner}]`;
 }
 
@@ -609,11 +640,19 @@ export function renderForms(r: GoResource): string {
         ? '// field may be left out, and only the fields sent change (docs/WIRE.md 8.2).'
         : '// the required ones required (docs/WIRE.md section 8).',
     );
+    const usesStored = sets.some((s) => s.set.usesStored);
     if (fields.length === 0) {
       body.push(`type ${type} struct{}`);
     } else {
       body.push(`type ${type} struct {`);
-      body.push(...alignFields(fields.map((f) => ({ name: f.go, type: formFieldType(f, update), tag: `json:"${f.name}"` })), '\t'));
+      body.push(...alignFields(fields.map((f) => ({ name: f.go, type: formFieldType(f, r, update), tag: `json:"${f.name}"` })), '\t'));
+      if (usesStored) {
+        body.push('');
+        body.push('\t// stored is the row being updated, which udoUpdate sets before validating:');
+        body.push("\t// an exclusive group's column the request leaves out keeps its stored value");
+        body.push('\t// (docs/WIRE.md section 8.7).');
+        body.push(`\tstored *models.${r.resource}`);
+      }
       body.push('}');
     }
     body.push('');
@@ -632,6 +671,14 @@ export function renderForms(r: GoResource): string {
     } else if (usesID) {
       imports.add(`${r.module}/udogen`);
       body.push(`\tid, _ := udogen.RouteKey(r, ${goString(r.routeParam)})`);
+    }
+    if (usesStored) {
+      // Validated without the row (a handler of the app's own), the group is
+      // judged on the request alone.
+      body.push(`\tvar stored models.${r.resource}`);
+      body.push('\tif f.stored != nil {');
+      body.push('\t\tstored = *f.stored');
+      body.push('\t}');
     }
     if (!usesTenant && !usesID) body.push('\t_ = r');
     body.push('');
@@ -662,7 +709,7 @@ export function renderForms(r: GoResource): string {
       body.push(`func (f *${type}) fill(r *web.Request, m *models.${r.resource}) error {`);
       let usesR = false;
       for (const f of writable) {
-        const lines = fillField(f, f.field.required === true);
+        const lines = fillField(f, bare(f, r, false));
         if (lines.some((l) => /udogen\.(InputJSON|Hash)\(r/.test(l))) usesR = true;
         if (lines.some((l) => l.includes('udogen.'))) imports.add(`${r.module}/udogen`);
         body.push(...lines);
@@ -872,9 +919,11 @@ export function renderHandlers(r: GoResource): string {
   L.push('}');
   L.push('');
 
-  L.push(`// udoPerPage is the index page size (the UDO's pageSize).`);
-  L.push(`const udoPerPage = ${r.pageSize}`);
-  L.push('');
+  if (r.paginate) {
+    L.push(`// udoPerPage is the index page size (the UDO's pageSize).`);
+    L.push(`const udoPerPage = ${r.pageSize}`);
+    L.push('');
+  }
   L.push('// udoQuery is every row this API can see: not soft-deleted, in the current');
   L.push("// tenant, owned by the signed-in user, as the UDO declares. A row outside it");
   L.push('// answers 404 like a missing one (docs/WIRE.md section 9).');
@@ -959,41 +1008,148 @@ export function renderHandlers(r: GoResource): string {
     ? `.${r.defaultSort.desc ? 'OrderByDesc' : 'OrderBy'}(${goString(r.defaultSort.column)})`
     : '';
   const withQuery = (q: string) => (eager.length > 0 ? `udoWith(r, ${q})` : q);
-  L.push(`// udoIndex lists ${r.table} a page at a time, as Laravel's paginated resource`);
-  L.push('// collection does (docs/WIRE.md section 7).');
-  L.push('func udoIndex(r *web.Request) *web.Response {');
-  L.push('\tpage := udogen.Page(r)');
-  L.push('\tquery, fail := udoQuery(r)');
-  L.push('\tif fail != nil {');
-  L.push('\t\treturn fail');
-  L.push('\t}');
-  L.push('\ttotal, err := query.Count(r)');
-  L.push('\tif err != nil {');
-  L.push('\t\treturn udogen.Fail(err)');
-  L.push('\t}');
-  L.push('\titems := [][]byte{}');
-  L.push('\tif offset, ok := udogen.Offset(page, udoPerPage); ok {');
-  L.push('\t\tquery, _ = udoQuery(r)');
-  L.push(`\t\trows, err := ${withQuery('query')}${order}.Limit(udoPerPage).Offset(offset).Get(r)`);
-  L.push('\t\tif err != nil {');
-  L.push('\t\t\treturn udogen.Fail(err)');
-  L.push('\t\t}');
-  L.push('\t\tfor i := range rows {');
-  if (hooks) {
-    L.push(`\t\t\titem, err := ${fn}(r, &rows[i], true)`);
-    L.push('\t\t\tif err != nil {');
-    L.push('\t\t\t\treturn udogen.Fail(err)');
-    L.push('\t\t\t}');
-    L.push('\t\t\titems = append(items, item)');
-  } else {
-    L.push(`\t\t\titems = append(items, ${fn}(&rows[i], true))`);
+  const scopes = indexScopes(r.doc);
+  if (scopes.length > 0) {
+    for (const scope of scopes) {
+      L.push(`// udo${scopeTitle(scope)}Scope is the method the ${scope} scope of ${r.resource} is written as.`);
+      L.push(`type udo${scopeTitle(scope)}Scope interface {`);
+      L.push(`	${scopeTitle(scope)}Scope(r *web.Request, query *model.Builder[${M}]) (*model.Builder[${M}], error)`);
+      L.push('}');
+      L.push('');
+    }
+    L.push(`// udoScopes applies the UDO's named scopes to the index query: each is a`);
+    L.push(`// method on ${r.resource} (models/${r.modelFile}.go), its conditions grouped in`);
+    L.push('// parentheses and ANDed, so an OrWhere in its body cannot widen the tenant,');
+    L.push('// soft-delete and ownership filters. One not written yet, or written with');
+    L.push('// another signature, keeps every row and is logged once (docs/WIRE.md 10.2).');
+    L.push(`func udoScopes(r *web.Request, query *model.Builder[${M}]) (*model.Builder[${M}], error) {`);
+    L.push(`	row := any(&${M}{})`);
+    L.push('	var err error');
+    for (const scope of scopes) {
+      const title = scopeTitle(scope);
+      L.push(`	if scope, ok := row.(udo${title}Scope); ok {`);
+      L.push(`		query = query.Scope(func(q *model.Builder[${M}]) *model.Builder[${M}] {`);
+      L.push(`			scoped, failed := scope.${title}Scope(r, q)`);
+      L.push('			if failed != nil {');
+      L.push('				err = failed');
+      L.push('');
+      L.push('				return q');
+      L.push('			}');
+      L.push('');
+      L.push('			return scoped');
+      L.push('		})');
+      L.push('		if err != nil {');
+      L.push('			return nil, err');
+      L.push('		}');
+      L.push('	} else {');
+      L.push(
+        `		udogen.UnwrittenScope(${goString(r.resource)}, ${goString(scope)}, ${goString(`func (${r.resource}) ${title}Scope(r *web.Request, query *model.Builder[${r.resource}]) (*model.Builder[${r.resource}], error)`)})`,
+      );
+      L.push('	}');
+    }
+    L.push('');
+    L.push('	return query, nil');
+    L.push('}');
+    L.push('');
   }
-  L.push('\t\t}');
-  L.push('\t}');
-  L.push('');
-  L.push('\treturn udogen.Respond(http.StatusOK, udogen.Paginate(r, items, int64(total), page, udoPerPage))');
-  L.push('}');
-  L.push('');
+  const scopeLines = (indent: string, declare: boolean): string[] =>
+    scopes.length === 0
+      ? []
+      : declare
+        ? [`${indent}query, err := udoScopes(r, query)`, `${indent}if err != nil {`, `${indent}	return udogen.Fail(err)`, `${indent}}`]
+        : [`${indent}if query, err = udoScopes(r, query); err != nil {`, `${indent}	return udogen.Fail(err)`, `${indent}}`];
+  const searched = r.search.length > 0;
+  if (searched) {
+    L.push(`// udoSearch narrows query to the rows whose ${r.search.join(', ')} contains the`);
+    L.push('// ?q= term, ignoring case (docs/WIRE.md section 10.1).');
+    L.push(`func udoSearch(r *web.Request, query *model.Builder[${M}], term string) *model.Builder[${M}] {`);
+    L.push('\td := db.From(r).Dialect()');
+    L.push('\tpattern := udogen.SearchPattern(term)');
+    L.push('');
+    L.push(`\treturn query.WhereGroup(func(q *model.Builder[${M}]) *model.Builder[${M}] {`);
+    L.push('\t\treturn q.');
+    r.search.forEach((column, i) => {
+      const end = i === r.search.length - 1 ? '' : '.';
+      L.push(`\t\t\t${i === 0 ? 'WhereRaw' : 'OrWhereRaw'}(udogen.SearchMatch(d, ${goString(column)}), pattern)${end}`);
+    });
+    L.push('\t})');
+    L.push('}');
+    L.push('');
+  }
+  // The rows index reads: udoQuery, then the search when there is a term.
+  const scoped = [
+    '\tquery, fail := udoQuery(r)',
+    '\tif fail != nil {',
+    '\t\treturn fail',
+    '\t}',
+    ...scopeLines('\t', true),
+    ...(searched ? ['\tif searching {', '\t\tquery = udoSearch(r, query, term)', '\t}'] : []),
+  ];
+  const encodeRows = (indent: string) =>
+    hooks
+      ? [
+          `${indent}item, err := ${fn}(r, &rows[i], true)`,
+          `${indent}if err != nil {`,
+          `${indent}\treturn udogen.Fail(err)`,
+          `${indent}}`,
+          `${indent}items = append(items, item)`,
+        ]
+      : [`${indent}items = append(items, ${fn}(&rows[i], true))`];
+  if (!r.paginate) {
+    L.push(`// udoIndex lists every ${r.table} row at once, as Laravel's resource collection`);
+    L.push('// of an unpaginated query does: {"data": [...]} (docs/WIRE.md section 7.4).');
+    L.push('func udoIndex(r *web.Request) *web.Response {');
+    if (searched) L.push('\tterm, searching := udogen.SearchTerm(r)');
+    L.push(...scoped);
+    L.push(`\trows, err := ${withQuery('query')}${order}.Get(r)`);
+    L.push('\tif err != nil {');
+    L.push('\t\treturn udogen.Fail(err)');
+    L.push('\t}');
+    L.push('\titems := make([][]byte, 0, len(rows))');
+    L.push('\tfor i := range rows {');
+    L.push(...encodeRows('\t\t'));
+    L.push('\t}');
+    L.push('');
+    L.push('\treturn udogen.Respond(http.StatusOK, udogen.NewObject().Raw("data", udogen.List(items)).Bytes())');
+    L.push('}');
+    L.push('');
+  } else {
+    L.push(`// udoIndex lists ${r.table} a page at a time, as Laravel's paginated resource`);
+    L.push('// collection does (docs/WIRE.md section 7).');
+    L.push('func udoIndex(r *web.Request) *web.Response {');
+    L.push('\tpage := udogen.Page(r)');
+    if (searched) L.push('\tterm, searching := udogen.SearchTerm(r)');
+    L.push(...scoped);
+    L.push('\ttotal, err := query.Count(r)');
+    L.push('\tif err != nil {');
+    L.push('\t\treturn udogen.Fail(err)');
+    L.push('\t}');
+    L.push('\titems := [][]byte{}');
+    L.push('\tif offset, ok := udogen.Offset(page, udoPerPage); ok {');
+    L.push('\t\tquery, _ = udoQuery(r)');
+    L.push(...scopeLines('\t\t', false));
+    if (searched) {
+      L.push('\t\tif searching {');
+      L.push('\t\t\tquery = udoSearch(r, query, term)');
+      L.push('\t\t}');
+    }
+    L.push(`\t\trows, err := ${withQuery('query')}${order}.Limit(udoPerPage).Offset(offset).Get(r)`);
+    L.push('\t\tif err != nil {');
+    L.push('\t\t\treturn udogen.Fail(err)');
+    L.push('\t\t}');
+    L.push('\t\tfor i := range rows {');
+    L.push(...encodeRows('\t\t\t'));
+    L.push('\t\t}');
+    L.push('\t}');
+    L.push('');
+    L.push(
+      searched
+        ? '\treturn udogen.Respond(http.StatusOK, udogen.PaginateSearch(r, items, int64(total), page, udoPerPage, term))'
+        : '\treturn udogen.Respond(http.StatusOK, udogen.Paginate(r, items, int64(total), page, udoPerPage))',
+    );
+    L.push('}');
+    L.push('');
+  }
 
   L.push(`// udoShow answers one ${r.resource}, with its eager-loaded relations.`);
   L.push('func udoShow(r *web.Request) *web.Response {');
@@ -1094,10 +1250,17 @@ export function renderHandlers(r: GoResource): string {
     L.push('\tif fail != nil {');
     L.push('\t\treturn fail');
     L.push('\t}');
-    L.push(`\tform, err := r.Validate[${names.update}]()`);
-    L.push('\tif err != nil {');
-    L.push('\t\treturn udogen.Invalid(err)');
-    L.push('\t}');
+    if ((r.doc.exclusive ?? []).length > 0) {
+      L.push(`\tform := ${names.update}{stored: &row}`);
+      L.push('\tif err := r.ValidateInto(&form); err != nil {');
+      L.push('\t\treturn udogen.Invalid(err)');
+      L.push('\t}');
+    } else {
+      L.push(`\tform, err := r.Validate[${names.update}]()`);
+      L.push('\tif err != nil {');
+      L.push('\t\treturn udogen.Invalid(err)');
+      L.push('\t}');
+    }
     L.push('\tvalues, err := form.values(r)');
     L.push('\tif err != nil {');
     L.push('\t\treturn udogen.Fail(err)');
@@ -1119,7 +1282,7 @@ export function renderHandlers(r: GoResource): string {
       L.push('\tif err := model.Update(r, &row, db.Values{"deleted_at": udogen.Now(r)}); err != nil {');
     } else {
       L.push('\tif err := model.Delete(r, &row); err != nil {');
-      if (!r.issue) imports.delete('go.laravel.com/db');
+      if (!r.issue && r.search.length === 0) imports.delete('go.laravel.com/db');
     }
     L.push('\t\treturn udogen.Fail(err)');
     L.push('\t}');
@@ -1261,7 +1424,10 @@ export function renderFactory(r: GoResource, factories: Set<string>): string {
   const unset: string[] = [];
   const body: string[] = [];
   for (const f of r.fields) {
-    if (f.field.nullable || hasDefault(f.field)) continue;
+    // The first column of an exclusive group holds the row's one value, so it
+    // is filled even though it is nullable; the others stay empty (nil).
+    const fill = exclusiveRole(r.doc, f.name) === 'fill' && !hasDefault(f.field);
+    if (!fill && (f.field.nullable || hasDefault(f.field))) continue;
     if (f.field.type === 'foreignId') {
       const rel = r.relations.find((x) => x.foreignKey === f.name);
       if (rel && rel.model !== r.resource && factories.has(rel.model)) parents.push(`.For(${goString(rel.loadName)}, ${rel.model})`);
@@ -1275,6 +1441,10 @@ export function renderFactory(r: GoResource, factories: Set<string>): string {
     } else if (f.cast === 'encrypted') {
       imports.add('go.laravel.com/crypt');
       value = `crypt.NewEncrypted(${value})`;
+    }
+    if (fill && modelPointer(f.field)) {
+      imports.add(`${r.module}/udogen`);
+      value = `udogen.Ptr(${value})`;
     }
     body.push(`\tm.${f.go} = ${value}`);
   }
@@ -1306,27 +1476,33 @@ function fakeValue(f: GoField, imports: Set<string>, r: GoResource): string {
     imports.add(`${r.module}/udogen`);
     return `udogen.Clip(${expr}, ${n})`;
   };
+  // A unique column draws from the faker's unique set, as the PHP and Rust
+  // factories do, so two rows never collide on its index.
+  const unique = field.unique === true;
+  const faker = unique ? 'fake.Unique()' : 'fake';
   switch (field.format) {
     case 'email':
       return clip('fake.Unique().Email()', max);
     case 'url':
-      return clip('fake.URL()', max);
+      return clip(`${faker}.URL()`, max);
     case 'uuid':
       return 'fake.UUID()';
     case 'slug':
-      return clip('fake.Slug()', max);
+      return clip(`${faker}.Slug()`, max);
     case 'ipAddress':
       return 'fake.IPv4()';
     case 'phone':
-      return clip('fake.PhoneNumber()', max);
+      return clip(`${faker}.PhoneNumber()`, max);
   }
   switch (field.type) {
     case 'string':
-      if (typeof field.length === 'number') return `fake.Alphanumeric(${field.length})`;
+      if (typeof field.length === 'number') return `${faker}.Alphanumeric(${field.length})`;
+      if (unique) return clip('fake.Unique().Slug()', max);
       return clip('fake.Sentence()', Math.min(max ?? 255, 50));
     case 'text':
     case 'mediumText':
     case 'longText':
+      if (unique) return clip('fake.Unique().Slug()', max);
       return clip('fake.Paragraph()', max);
     case 'uuid':
       return 'fake.UUID()';
@@ -1357,7 +1533,7 @@ function fakeValue(f: GoField, imports: Set<string>, r: GoResource): string {
       return '[]byte(fake.Alphanumeric(16))';
     default:
       if (isNumeric(field.type)) {
-        return `int64(fake.Number(${Math.ceil(field.min ?? 1)}, ${Math.floor(field.max ?? 1000)}))`;
+        return `int64(${faker}.Number(${Math.ceil(field.min ?? 1)}, ${Math.floor(field.max ?? 1000)}))`;
       }
       return 'fake.Word()';
   }

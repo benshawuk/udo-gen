@@ -20,6 +20,7 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"math/big"
 	"net/http"
@@ -29,6 +30,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"go.laravel.com/auth"
 	"go.laravel.com/crypt"
@@ -585,8 +587,19 @@ func Offset(page, perPage int) (int, bool) {
 // Paginate builds the body of JsonResource::collection($paginator) for a
 // length-aware paginator (WIRE section 7): data, links, then meta.
 func Paginate(r *web.Request, items [][]byte, total int64, page, perPage int) []byte {
+	return PaginateSearch(r, items, total, page, perPage, "")
+}
+
+// PaginateSearch is Paginate for a searched index: a non-empty term is
+// carried into every page link before the page, as Laravel's
+// $paginator->appends('q', $term) does (WIRE section 10.1).
+func PaginateSearch(r *web.Request, items [][]byte, total int64, page, perPage int, term string) []byte {
 	path := r.Root() + r.URL.Path
-	url := func(n int) []byte { return String(path + "?page=" + strconv.Itoa(n)) }
+	query := "?"
+	if term != "" {
+		query = "?q=" + rawURLEncode(term) + "&"
+	}
+	url := func(n int) []byte { return String(path + query + "page=" + strconv.Itoa(n)) }
 	last := int((total + int64(perPage) - 1) / int64(perPage))
 	if last < 1 {
 		last = 1
@@ -630,6 +643,142 @@ func Paginate(r *web.Request, items [][]byte, total int64, page, perPage int) []
 			Raw("total", Int(total)).
 			Bytes()).
 		Bytes()
+}
+
+// Ptr returns a pointer to a copy of value, for a factory filling a nullable
+// column.
+func Ptr[T any](value T) *T { return &value }
+
+// rawURLEncode is PHP's rawurlencode (RFC 3986), which Laravel's page links
+// encode their query with: every byte but A-Z a-z 0-9 - _ . ~ as %XX.
+func rawURLEncode(text string) string {
+	var out strings.Builder
+	for i := 0; i < len(text); i++ {
+		c := text[i]
+		if 'A' <= c && c <= 'Z' || 'a' <= c && c <= 'z' || '0' <= c && c <= '9' || c == '-' || c == '_' || c == '.' || c == '~' {
+			out.WriteByte(c)
+		} else {
+			fmt.Fprintf(&out, "%%%02X", c)
+		}
+	}
+
+	return out.String()
+}
+
+// SearchTerm reads ?q= as Laravel leaves it after TrimStrings and
+// ConvertEmptyStringsToNull (WIRE section 10.1). It reports false when there
+// is no term, which searches nothing.
+func SearchTerm(r *web.Request) (string, bool) {
+	return queryTerm(r.URL.RawQuery)
+}
+
+// queryTerm is the search term of a raw query string, read as PHP reads it:
+// each component decoded as urldecode does, a key's leading spaces dropped,
+// the last q or q[...] key deciding (an array is no term), then trimmed as
+// Str::trim trims. It reports false when there is none, it is an array, it is
+// not valid UTF-8, it is blank once trimmed, or it holds a NUL.
+func queryTerm(query string) (string, bool) {
+	term, found := "", false
+	for _, pair := range strings.Split(query, "&") {
+		key, value, _ := strings.Cut(pair, "=")
+		key = strings.TrimLeft(phpDecode(key), " ")
+		switch {
+		case key == "q":
+			term, found = phpDecode(value), true
+		case strings.HasPrefix(key, "q[") && strings.Contains(key[2:], "]"):
+			term, found = "", false
+		}
+	}
+	if !found || !utf8.ValidString(term) {
+		return "", false
+	}
+	term = strings.TrimFunc(term, trimmed)
+	// A NUL inside the term is no term: PostgreSQL refuses it in text.
+	if strings.ContainsRune(term, 0) {
+		return "", false
+	}
+
+	return term, term != ""
+}
+
+// phpDecode decodes a query string component as PHP's urldecode does: a + is
+// a space, % and two hex digits are that byte, and any other % stands for
+// itself.
+func phpDecode(text string) string {
+	var out strings.Builder
+	for i := 0; i < len(text); i++ {
+		switch c := text[i]; {
+		case c == '+':
+			out.WriteByte(' ')
+		case c == '%' && i+2 < len(text) && isHex(text[i+1]) && isHex(text[i+2]):
+			b, _ := strconv.ParseUint(text[i+1:i+3], 16, 8)
+			out.WriteByte(byte(b))
+			i += 2
+		default:
+			out.WriteByte(c)
+		}
+	}
+
+	return out.String()
+}
+
+func isHex(c byte) bool {
+	return '0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F'
+}
+
+// trimmed is what Laravel's Str::trim strips from both ends of input:
+// whitespace and the invisible characters of Str::INVISIBLE_CHARACTERS
+// (zero-width spaces, joiners, marks, fillers).
+func trimmed(c rune) bool {
+	switch {
+	case c == 0x00, 0x09 <= c && c <= 0x0d, c == 0x20, c == 0x85, c == 0xa0, c == 0xad, c == 0x34f,
+		c == 0x61c, c == 0x115f, c == 0x1160, c == 0x1680, c == 0x17b4, c == 0x17b5, c == 0x180e,
+		0x2000 <= c && c <= 0x200f, c == 0x2028, c == 0x2029, c == 0x202f, c == 0x205f,
+		0x2060 <= c && c <= 0x2065, 0x206a <= c && c <= 0x206f, c == 0x2800, c == 0x3000, c == 0x3164,
+		c == 0xfeff, c == 0xffa0, c == 0x1d159, 0x1d173 <= c && c <= 0x1d17a, c == 0xe0020:
+		return true
+	}
+
+	return false
+}
+
+// unwrittenScopes holds each named scope UnwrittenScope has logged.
+var unwrittenScopes sync.Map
+
+// UnwrittenScope logs, once per process, that the index of resource skips its
+// named scope because the model has no method of the signature the index
+// calls, so the index keeps every row the scope would leave out (WIRE section
+// 10.2). A misspelt name or a method of another signature (no request, or no
+// error) is skipped the same way.
+func UnwrittenScope(resource, scope, signature string) {
+	if _, logged := unwrittenScopes.LoadOrStore(resource+"."+scope, true); logged {
+		return
+	}
+	slog.Warn("udo: a named scope is not written, so the index keeps every row",
+		"resource", resource, "scope", scope, "write", signature)
+}
+
+// SearchPattern is the LIKE pattern that finds term anywhere in a column, its
+// \, % and _ escaped so they match only themselves.
+func SearchPattern(term string) string {
+	return "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(term) + "%"
+}
+
+// SearchMatch is the condition a search column matches SearchPattern by: the
+// column quoted for the database, both sides lower-cased by it, and compared
+// byte for byte on MySQL and MariaDB, whose default collations would also
+// ignore accents, which PostgreSQL does not. SQLite has no escape character
+// unless told.
+func SearchMatch(d db.Dialect, column string) string {
+	match := "lower(" + d.Quote(column) + ") like lower(?)"
+	switch d {
+	case db.MySQL, db.MariaDB:
+		match += " collate utf8mb4_bin"
+	case db.SQLite:
+		match += ` escape '\'`
+	}
+
+	return match
 }
 
 // window is Laravel's UrlWindow with three links on each side, 0 marking a
@@ -681,6 +830,100 @@ func (n notNull) Validate(_ context.Context, f validation.Field) error {
 }
 
 func (notNull) Implicit() bool { return true }
+
+// Filled reports whether a form field holds a value Laravel's required rule
+// accepts: sent, not null, not a blank string, not an empty list or object.
+// A string is blank as PHP's trim() reads it (ASCII whitespace and NUL), so a
+// stored no-break space is filled here as on laravel. An exclusive group's
+// rules read it for the group's other columns.
+func Filled(value any) bool {
+	if optional, ok := value.(interface{ OptionalValue() (any, bool) }); ok {
+		inner, present := optional.OptionalValue()
+		if !present {
+			return false
+		}
+		value = inner
+	}
+	v := reflect.ValueOf(value)
+	for v.IsValid() && (v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface) {
+		if v.IsNil() {
+			return false
+		}
+		v = v.Elem()
+	}
+	switch {
+	case !v.IsValid():
+		return false
+	case v.Kind() == reflect.String:
+		return strings.Trim(v.String(), " \t\n\r\x00\x0B") != ""
+	case v.Kind() == reflect.Slice || v.Kind() == reflect.Map:
+		return v.Len() > 0
+	}
+
+	return true
+}
+
+// Kept reports whether a column of an exclusive group holds a value once an
+// update is applied (WIRE section 8.7): the value the request sends, as
+// Filled reads it, or, when the request leaves the column out, the stored
+// one, a json column's as Laravel's array cast reads it.
+func Kept(sent, stored any) bool {
+	if optional, ok := sent.(interface{ OptionalValue() (any, bool) }); ok {
+		if _, present := optional.OptionalValue(); present {
+			return Filled(sent)
+		}
+	}
+	if raw, ok := stored.(JSON); ok {
+		var value any
+		if len(raw) == 0 || json.Unmarshal(raw, &value) != nil {
+			return false
+		}
+
+		return Filled(value)
+	}
+
+	return Filled(stored)
+}
+
+// Prohibits is Laravel's prohibits rule for a column of an exclusive group
+// (WIRE section 8.7): a filled field fails when any other column of the group
+// is filled too. others names those columns for the message, as Laravel
+// lists them ("starts on / ends on"), and filled says which of them are.
+func Prohibits(others string, filled ...bool) validation.Rule {
+	return exclusiveRule{rule: "prohibits", key: "other", others: others, filled: filled}
+}
+
+// RequiredWithoutAll is Laravel's required_without_all rule for a column of
+// a required exclusive group (WIRE section 8.7): the field must be filled when
+// none of the group's other columns is. Like Laravel's, it runs on a missing
+// or null field; on update a column the request leaves out is not checked.
+func RequiredWithoutAll(others string, filled ...bool) validation.Rule {
+	return exclusiveRule{rule: "required_without_all", key: "values", others: others, filled: filled, implicit: true}
+}
+
+type exclusiveRule struct {
+	rule, key, others string
+	filled            []bool
+	implicit          bool
+}
+
+func (e exclusiveRule) Validate(_ context.Context, f validation.Field) error {
+	another := false
+	for _, filled := range e.filled {
+		another = another || filled
+	}
+	failed := another && !f.Empty()
+	if e.implicit {
+		failed = !another && f.Empty()
+	}
+	if failed {
+		return &validation.Failure{Rule: e.rule, Replace: map[string]string{e.key: e.others}}
+	}
+
+	return nil
+}
+
+func (e exclusiveRule) Implicit() bool { return e.implicit }
 
 // Array is Laravel's array rule for a json column: a JSON object or list.
 var Array validation.Rule = arrayRule{}

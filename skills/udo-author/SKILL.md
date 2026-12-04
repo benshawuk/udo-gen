@@ -60,8 +60,9 @@ File name = resource name, PascalCase. Keep a project to one format unless told 
 | `tenant` | omit to inherit `tenant.key` from `udo/config.json`; `false` opts out |
 | `appends`, `resourceFields` | computed values the API sends (below) |
 | `typeOnly: true` | frontend types only, for a model the app owns (below) |
-| `controller` | `"auto"` (default), `"custom"` (nothing generated, no routes), or `{ "mode": "auto", "eagerLoad": [..], "defaultSort": "-created_at", "pageSize": 50, "ownedBy": "user_id" }`; `search` and `scopes` are accepted but reserved (nothing uses them yet) |
-| `writes` | `"open"` (default), `"readonly"` or `"custom"` (index and show only) |
+| `controller` | `"auto"` (default), `"custom"` (nothing generated, no routes), or `{ "mode": "auto", "eagerLoad": [..], "defaultSort": "-created_at", "pageSize": 50, "ownedBy": "user_id", "search": [..], "scopes": [..] }`, or `"paginate": false` instead of `pageSize` (below) |
+| `exclusive` | `[{ "columns": ["ship_to", "collect_from"], "required": false }]`: at most one of the columns holds a value (exactly one with `required`) (below) |
+| `writes` | `"open"` (default), `"readonly"` or `"custom"` (index and show only; `controller: "custom"` as well to route nothing, `udo validate` notes the pair) |
 | `transformer`, `request` | `"custom"` to own the API resource or the validation |
 | `factory` | `false` for no factory |
 | `indexes` | composite only: `[{ "columns": ["status", "placed_on"], "unique": false }]` |
@@ -143,6 +144,26 @@ when tenant-scoped). A client-chosen key instead: a `string` field with `require
   user, sets the column on create (never from the request), and answers 404 for another user's row.
 - Who the tenant and user are is backend code (table below).
 
+### Index reads and exclusive columns
+
+- `"search": ["number", "name"]`: `GET /api/{table}?q=term` keeps the rows where any of those
+  text columns (`string`, `text`, `mediumText`, `longText`) contains the term, ignoring case.
+  Never a `hidden`, `inResource: false`, `hashed` or encrypted column. The URPC client takes it:
+  `order.listPage({ q: 'ord-2026', page: 2 })`.
+- `"scopes": ["visible"]`: each named scope narrows every index (only the index) through a
+  function you write once in the model (table below); a new model extension gets a stub that
+  keeps every row. A scope not written keeps every row too, logs a warning once, and `udo check`
+  warns about it (it still exits 0). camelCase, each listed once.
+- `"paginate": false`: the index answers the whole collection as `{ "data": [...] }` (no links,
+  no meta; never with `pageSize`). Only for collections bounded by the product (a team's tags,
+  its labels), never ones that grow with time (orders, messages).
+- `"exclusive": [{ "columns": ["ship_to", "collect_from"] }]`: at most one of the columns holds a
+  value, `"required": true` for exactly one. Store and update enforce it on every backend
+  (update against the stored row: to move the value, send the old column as `null` with the
+  new one). Every column is `nullable: true` with no default, in one group only, and one the
+  client writes (not `ownedBy`, the tenant key, a reference, `binary`, `hashed` or encrypted).
+  Factories fill the first column of each group.
+
 ### Computed values, hidden data, type-only models
 
 - `"appends": { "is_late": { "type": "boolean" } }`: a model accessor you write; the type flows
@@ -159,9 +180,10 @@ when tenant-scoped). A client-chosen key instead: a `string` field with `require
   may declare `fields`, `relationships`, `appends`, `resourceFields`, but not `controller`,
   `routeKey`, `tenant`, `indexes`, `views` and the other backend keys.
 
-## One model, four formats
+## Four formats
 
-Each block below is the same document (a test holds them equal).
+Each block of a model below is the same document in each format (a test holds them equal).
+`Order` is a full resource; `Tag`, after it, a short list the index sends whole.
 
 ```jsonc
 // udo/Order.udo.json
@@ -178,8 +200,11 @@ Each block below is the same document (a test holds them equal).
     "status": { "type": "string", "values": ["draft", "placed", "shipped"], "required": true, "default": "draft" },
     "placed_on": { "type": "date", "nullable": true },
     "total": { "type": "decimal", "precision": 10, "scale": 2, "min": 0, "required": true },
+    "ship_to": { "type": "text", "nullable": true },
+    "collect_from": { "type": "string", "nullable": true, "max": 80 },
     "internal_note": { "type": "text", "nullable": true, "hidden": true }
   },
+  "exclusive": [{ "columns": ["ship_to", "collect_from"] }],
   "relationships": {
     "tags": {
       "type": "belongsToMany",
@@ -189,7 +214,13 @@ Each block below is the same document (a test holds them equal).
   },
   "appends": { "is_late": { "type": "boolean" } },
   "resourceFields": { "can_cancel": { "type": "boolean" } },
-  "controller": { "mode": "auto", "eagerLoad": ["customer", "tags"], "defaultSort": "-created_at" }
+  "controller": {
+    "mode": "auto",
+    "eagerLoad": ["customer", "tags"],
+    "defaultSort": "-created_at",
+    "search": ["number"],
+    "scopes": ["visible"]
+  }
 }
 ```
 
@@ -217,7 +248,11 @@ class Order extends Resource
         $table->enum('status', ['draft', 'placed', 'shipped'])->required()->default('draft');
         $table->date('placed_on')->nullable();
         $table->decimal('total', precision: 10, scale: 2)->required()->min(0);
+        $table->text('ship_to')->nullable();
+        $table->string('collect_from')->nullable()->max(80);
         $table->text('internal_note')->nullable()->hidden();
+
+        $table->exclusive(['ship_to', 'collect_from']);
     }
 
     public function relationships(Relations $relations): void
@@ -229,7 +264,8 @@ class Order extends Resource
 
     public function controller(): string|Controller
     {
-        return Controller::auto()->eagerLoad('customer', 'tags')->defaultSort('-created_at');
+        return Controller::auto()->eagerLoad('customer', 'tags')->defaultSort('-created_at')
+            ->search('number')->scopes('visible');
     }
 }
 ```
@@ -253,13 +289,18 @@ func Order(r *gudo.Resource) {
 	t.Enum("status", "draft", "placed", "shipped").Required().Default("draft")
 	t.Date("placed_on").Nullable()
 	t.Decimal("total", 10, 2).Required().Min(0)
+	t.Text("ship_to").Nullable()
+	t.String("collect_from").Nullable().Max(80)
 	t.Text("internal_note").Nullable().Hidden()
+
+	t.Exclusive("ship_to", "collect_from")
 
 	r.Relations().BelongsToMany("tags", "Tag").Pivot("order_tag").
 		PivotColumns(func(t *gudo.Blueprint) { t.Date("added_on").Nullable() }).
 		PivotTimestamps()
 
-	r.Controller(gudo.AutoController().EagerLoad("customer", "tags").DefaultSort("-created_at"))
+	r.Controller(gudo.AutoController().EagerLoad("customer", "tags").DefaultSort("-created_at").
+		Search("number").Scopes("visible"))
 }
 ```
 
@@ -280,7 +321,11 @@ pub fn define() -> Resource {
             t.enumeration("status", ["draft", "placed", "shipped"]).required().default("draft");
             t.date("placed_on").nullable();
             t.decimal("total").precision(10).scale(2).required().min(0);
+            t.text("ship_to").nullable();
+            t.string("collect_from").nullable().max(80);
             t.text("internal_note").nullable().hidden();
+
+            t.exclusive(["ship_to", "collect_from"]);
         })
         .relationships(|r| {
             r.belongs_to_many("tags", "Tag")
@@ -290,7 +335,87 @@ pub fn define() -> Resource {
                 })
                 .pivot_timestamps();
         })
-        .controller(Controller::auto().eager_load(["customer", "tags"]).default_sort("-created_at"))
+        .controller(
+            Controller::auto()
+                .eager_load(["customer", "tags"])
+                .default_sort("-created_at")
+                .search(["number"])
+                .scopes(["visible"]),
+        )
+}
+```
+
+```jsonc
+// udo/Tag.udo.json
+{
+  "$schema": "../node_modules/udo-gen/schema/udo-v1.schema.json",
+  "udoVersion": 1,
+  "resource": "Tag",
+  "routeKey": "slug",
+  "fields": {
+    "name": { "type": "string", "required": true, "max": 60 },
+    "slug": { "type": "string", "format": "slug", "required": true, "unique": true }
+  },
+  "controller": { "mode": "auto", "defaultSort": "name", "search": ["name"], "paginate": false }
+}
+```
+
+```php
+<?php
+// udo/Tag.pudo.php
+
+use Pudo\Blueprint;
+use Pudo\Controller;
+use Pudo\Resource;
+
+class Tag extends Resource
+{
+    protected ?string $routeKey = 'slug';
+
+    public function fields(Blueprint $table): void
+    {
+        $table->string('name')->required()->max(60);
+        $table->string('slug')->format('slug')->required()->unique();
+    }
+
+    public function controller(): string|Controller
+    {
+        return Controller::auto()->defaultSort('name')->search('name')->unpaginated();
+    }
+}
+```
+
+```go
+//go:build udo
+
+// udo/Tag.gudo.go
+package udo
+
+import "github.com/benshawuk/udo-gen/go/gudo"
+
+func Tag(r *gudo.Resource) {
+	r.RouteKey("slug")
+
+	t := r.Fields()
+	t.String("name").Required().Max(60)
+	t.String("slug").Format("slug").Required().Unique()
+
+	r.Controller(gudo.AutoController().DefaultSort("name").Search("name").Unpaginated())
+}
+```
+
+```rust
+// udo/Tag.rudo.rs
+use rudo::prelude::*;
+
+pub fn define() -> Resource {
+    Resource::new()
+        .route_key("slug")
+        .fields(|t| {
+            t.string("name").required().max(60);
+            t.string("slug").format("slug").required().unique();
+        })
+        .controller(Controller::auto().default_sort("name").search(["name"]).unpaginated())
 }
 ```
 
@@ -307,7 +432,8 @@ its table (`order_items`), `{pkg}` the table without underscores (`orderitems`).
 
 | Need | Laravel (PHP) | Laravel Go | Laravel Rust |
 | --- | --- | --- | --- |
-| Model methods, scopes, `appends` values | `app/Models/{R}.php` (accessor) | `models/{model}.go` (method; gen prints it) | `src/models/{snake}.rs` (`impl {R}`; stub scaffolded) |
+| Model methods, `appends` values | `app/Models/{R}.php` (accessor) | `models/{model}.go` (method; gen prints it) | `src/models/{snake}.rs` (`impl {R}`; stub scaffolded) |
+| A named index scope (`scopes: ["visible"]`) | `app/Models/{R}.php`: `public function scopeVisible(Builder $query): void` | `models/{model}.go`: `func ({R}) VisibleScope(r *web.Request, query *model.Builder[{R}]) (*model.Builder[{R}], error)` | `src/models/{snake}.rs`, in `impl {R}`: `pub fn visible_scope(request: &Request, query: Builder<Self>) -> Builder<Self>` |
 | Change one CRUD action | `app/Http/Controllers/{R}Controller.php` (override the method) | `handlers/{pkg}/{pkg}.go` (`Override.Store = ...` in `init`) | `src/http/handlers/{table}.rs` (a fn of the same name) |
 | `resourceFields` values | `app/Http/Resources/{R}Resource.php` | `handlers/{pkg}/fields.go` | `src/http/handlers/{table}_fields.rs` |
 | Current user, tenant, API auth | tenancy trait (`tenant.trait`), Laravel auth | `udogen/hooks/hooks.go` | `src/udo/hooks.rs`, `rust.guard` in config |
@@ -344,10 +470,10 @@ directory's parent when that is a project).
 | Command | Does | Useful flags |
 | --- | --- | --- |
 | `udo init` | set a project up (idempotent) | `--backend laravel\|laravel-go\|laravel-rust`, `--frontend-root`, `--database postgres\|mysql\|mariadb`, `--react-page`, `--dry-run`, `--json` |
-| `udo validate udo/` | parse and validate, writes nothing | |
+| `udo validate udo/` | parse and validate, writes nothing; prints notes on the `controller` and `writes` pair | |
 | `udo gen udo/` | write everything, foreign-key order, one migration second per new table | `--dry-run`, `--force` (re-emit generated files incl. the create migration), `--force-scaffold` (overwrites your code), `--backend`, `--target`, `--frontend-root`, `--[no-]react-page` |
 | `udo migrate udo/` | diff each UDO with its snapshot, write the change migrations | `--dry-run` |
-| `udo check udo/` | exit 1 if any regenerated file is stale, 0 if fresh | `--frontend-only` |
+| `udo check udo/` | exit 1 if any regenerated file is stale, 0 if fresh; warns about a named scope not written yet | `--frontend-only` |
 | `udo gen-preview <file> -a <artifact>` | print one artifact (no `--json`) | `--backend` |
 
 Exit codes: 0 ok, 1 invalid UDO or stale files, 2 bad usage or config.
@@ -373,6 +499,11 @@ line, stage, message, hint }] }` (`init` gives each file `what` instead of `reas
 | `no migration in database/migrations creates its table` (check) | restore the deleted create migration, or `udo gen` the resource |
 | `migrations.go lists ...` / `is not listed in migrations.All` (check, Go) | keep one entry per migration file, Named as the file |
 | `relation ... targets X, which no checked UDO describes` (check) | add a UDO for X, or a `typeOnly` one for a model the app owns |
+| `/controller/search/0: 'x' is hidden` (or hashed, encrypted, `inResource: false`, not text) | search only text columns the API sends; remove it from `search` |
+| `/controller: paginate: false returns the whole collection, so it takes no pageSize` | remove one of them |
+| `/exclusive/0/columns/1: 'x' must be nullable: true` (or `may not declare a default`, `is already in exclusive group`) | make the column `nullable: true` with no default, in one group only |
+| `the tenant key 'team_id' is set by the server ... cannot be in an exclusive group` | take the tenant key out of the group |
+| `the named scope 'x' has no scopeX method` (check; `XScope` on Go, `x_scope` on Rust) | write the method the warning names in the model; until then the index keeps every row |
 | `the UDO's columns differ from its snapshot` | `udo migrate udo/`, then the backend migrate |
 | `No snapshot found for X` | `udo gen` the resource first |
 | `STALE <file>` (check) | `udo gen udo/`; if the file was hand-edited, move the change into the UDO or a scaffold-once file |
@@ -392,5 +523,5 @@ line, stage, message, hint }] }` (`init` gives each file `what` instead of `reas
 ## Not a UDO
 
 Dashboards, wizards, auth flows, webhooks, reports and one-off endpoints are code. A UDO is for
-a stored resource with a CRUD API. Behaviour on an existing model (a scope, an accessor) goes in
+a stored resource with a CRUD API. Behaviour on an existing model (a scope's body, an accessor) goes in
 its scaffold-once file, not the UDO.

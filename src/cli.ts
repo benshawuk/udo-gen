@@ -7,7 +7,7 @@ import { NO_MIDDLEWARE_WARNING as LARAVEL_NO_MIDDLEWARE } from './generate/route
 import { parseUdoFile } from './parse.js';
 import { documentWarnings } from './authoring/result.js';
 import { loadProjectConfig, publicApiWarning, resolveFrontendSettings, type ProjectConfig } from './config.js';
-import { createEmitHelpers, planAndGenerate, planMigration, type PlannedAction } from './generate/index.js';
+import { createEmitHelpers, planAndGenerate, planMigration, UdoDocumentError, type PlannedAction } from './generate/index.js';
 import {
   backendNames,
   frontendNames,
@@ -97,7 +97,7 @@ interface Report {
   backend?: string;
   root?: string;
   /** The resources the command covered, in the order it handled them. */
-  resources?: { resource: string; file: string | null }[];
+  resources?: { resource: string; file: string | null; notes?: string[] }[];
   files: FileReport[];
   warnings: WarningReport[];
   errors: Diagnostic[];
@@ -233,16 +233,17 @@ program
     // Each file is reported on its own, valid or not, so one run lists every problem.
     for (const problem of loaded.problems.filter((p) => p.file === null)) out.errors([problem]);
     const failedFiles = new Set(loaded.problems.filter((p) => p.file !== null).map((p) => p.file));
-    for (const { path, doc } of loaded.docs) {
+    for (const { path, doc, notes } of loaded.docs) {
       const file = path ? displayPath(path) : null;
       if (file !== null && failedFiles.has(file)) continue;
       docs.push({ path, doc });
-      out.report.resources.push({ resource: doc.resource, file });
+      out.report.resources.push({ resource: doc.resource, file, ...(notes && notes.length > 0 ? { notes } : {}) });
       out.log(`${kleur.green('✓')} ${kleur.bold(doc.resource)} - valid (${path})`);
       const fieldCount = Object.keys(doc.fields).length;
       const relCount = Object.keys(doc.relationships ?? {}).length;
       out.log(`  ${kleur.dim(`${fieldCount} field(s), ${relCount} relationship(s)`)}`);
       for (const warning of documentWarnings(doc)) out.warn(warning, { resource: doc.resource, ...(file ? { file } : {}) });
+      for (const note of notes ?? []) out.log(`  ${kleur.dim(note)}`);
     }
     const byFile = new Map<string, Diagnostic[]>();
     for (const p of loaded.problems.filter((p) => p.file !== null)) {
@@ -394,8 +395,17 @@ program
       out.log(`${indent}${labelFor(action)}  ${rel}`);
       if (action.reason) out.log(`${indent}  ${kleur.dim(action.reason)}`);
     };
-    const generationFailed = (e: unknown): never =>
-      out.fail(1, 'generate', e instanceof Error ? e.message : String(e), 'Nothing was written; fix the cause and run udo gen again.');
+    const generationFailed = (e: unknown): never => {
+      if (e instanceof UdoDocumentError) {
+        const file = docs.find((d) => d.doc.resource === e.resource)?.path ?? null;
+        out.errors(
+          [plainDiagnostic('schema', e.message, { file, path: e.pointer, hint: `${e.hint} Nothing was written.` })],
+          `${kleur.red('✗')} ${kleur.bold('Cannot generate')} (nothing was written):`,
+        );
+        return out.finish(1);
+      }
+      return out.fail(1, 'generate', e instanceof Error ? e.message : String(e), 'Nothing was written; fix the cause and run udo gen again.');
+    };
     /** One summary shape for every gen: WRITE, PATCH and DELETE are written; unchanged files and present patches are unchanged. */
     const summarise = (all: PlannedAction[], resources: number) => {
       const written = all.filter((p) => p.kind === 'WRITE' || p.kind === 'PATCH' || p.kind === 'DELETE').length;

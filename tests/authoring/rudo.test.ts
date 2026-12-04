@@ -124,7 +124,9 @@ describe('RUDO <-> schema parity', () => {
       expect(seenRel.has(prop), `relationship property '${prop}' not expressible from RUDO`).toBe(true);
     }
     const ctrl = schema.properties.controller.oneOf.find((o: any) => o.type === 'object');
-    for (const prop of Object.keys(ctrl.properties)) {
+    // paginate: false cannot sit beside the pageSize this fixture sets;
+    // tests/authoring/reads-knobs.test.ts covers unpaginated() in every format.
+    for (const prop of Object.keys(ctrl.properties).filter((p) => p !== 'paginate')) {
       expect(doc.controller, `controller knob '${prop}' not expressible from RUDO`).toHaveProperty(prop);
     }
     for (const [view, def] of [

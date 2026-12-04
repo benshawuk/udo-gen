@@ -36,6 +36,8 @@ type scenario struct {
 	Organisations  []map[string]any            `json:"organisations"`
 	Matters        []map[string]any            `json:"matters"`
 	Invoices       []map[string]any            `json:"invoices"`
+	Suppliers      []map[string]any            `json:"suppliers"`
+	Berths         []map[string]any            `json:"berths"`
 }
 
 type exchange struct {
@@ -101,7 +103,7 @@ func seed(t *testing.T, ctx context.Context, s scenario, extra ...map[string]any
 	conn := db.From(ctx)
 	pg := conn.Dialect() == db.Postgres
 	err := schema.WithoutForeignKeyConstraints(ctx, func(ctx context.Context) error {
-		for _, table := range []string{"projects", "matters", "invoices", "clients", "organisations", "users"} {
+		for _, table := range []string{"projects", "matters", "invoices", "suppliers", "berths", "clients", "organisations", "users"} {
 			sql := "truncate table " + table
 			if pg {
 				sql = "truncate table " + table + " restart identity cascade"
@@ -120,7 +122,7 @@ func seed(t *testing.T, ctx context.Context, s scenario, extra ...map[string]any
 				return err
 			}
 		}
-		for table, rows := range map[string][]map[string]any{"matters": s.Matters, "invoices": s.Invoices} {
+		for table, rows := range map[string][]map[string]any{"matters": s.Matters, "invoices": s.Invoices, "suppliers": s.Suppliers, "berths": s.Berths} {
 			for _, row := range rows {
 				values := db.Values{}
 				for column, v := range row {
@@ -149,7 +151,7 @@ func seed(t *testing.T, ctx context.Context, s scenario, extra ...map[string]any
 			}
 		}
 		if pg {
-			for _, table := range []string{"projects", "matters", "invoices", "users", "organisations", "clients"} {
+			for _, table := range []string{"projects", "matters", "invoices", "suppliers", "berths", "users", "organisations", "clients"} {
 				if _, err := db.Exec(ctx, "select setval(pg_get_serial_sequence('"+table+"', 'id'), coalesce((select max(id) from "+table+"), 0) + 1, false)"); err != nil {
 					return err
 				}

@@ -1,0 +1,23 @@
+{
+  // The read and factory knobs in one resource, authored in all four formats:
+  // an unpaginated, searchable, owned index, a start that is an instant or a
+  // day, never both, and a place that is a berth or a supplier's yard, at
+  // most one (docs/specs/03 and 07).
+  "udoVersion": 1,
+  "resource": "Booking",
+  "timestamps": false,
+  "controller": { "mode": "auto", "scopes": ["upcoming"], "search": ["title"], "defaultSort": "title", "ownedBy": "owner_id", "paginate": false },
+  "fields": {
+    "title": { "type": "string", "required": true, "max": 120 },
+    "owner_id": { "type": "foreignId", "nullable": true, "references": "users.id" },
+    "starts_at": { "type": "dateTime", "nullable": true },
+    "starts_on": { "type": "date", "nullable": true },
+    "reminder_at": { "type": "time", "nullable": true },
+    "berth_id": { "type": "foreignId", "nullable": true, "references": "berths.id" },
+    "supplier_id": { "type": "foreignId", "nullable": true, "references": "suppliers.id" }
+  },
+  "exclusive": [
+    { "columns": ["starts_at", "starts_on"], "required": true },
+    { "columns": ["berth_id", "supplier_id"] }
+  ]
+}

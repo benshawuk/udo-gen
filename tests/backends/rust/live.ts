@@ -38,6 +38,9 @@ export const UDOS = [
   'tests/fixtures/wire/Project.udo.json',
   'tests/fixtures/wire/route-key/Matter.udo.json',
   'tests/fixtures/wire/route-key/Invoice.udo.json',
+  'tests/fixtures/wire/reads/Supplier.udo.json',
+  'tests/fixtures/wire/reads/Berth.udo.json',
+  'tests/fixtures/reads-knobs/Booking.udo.json',
   'tests/backends/rust/fixtures/Post.udo.json',
   'tests/backends/rust/fixtures/Product.udo.json',
   'tests/fixtures/corpus/Company.udo.json',
@@ -122,6 +125,89 @@ impl Project {
         format!("{} ({})", self.name, status.as_str().unwrap_or_default())
     }
 }
+`;
+
+/**
+ * A console command a developer might write, which creates three Bookings through the generated
+ * factory (review I3 and M4: exclusive groups, one over nullable foreign keys).
+ */
+const FACTORY_COMMAND = `//! The live check's factory run: three Bookings from the generated factory.
+
+use laravel::console::{Console, command};
+
+use crate::models::Booking;
+
+/// Create three Bookings through the generated factory.
+#[command("udo:factory-bookings")]
+async fn factory_bookings(console: &mut Console) -> laravel::Result<()> {
+    let bookings = Booking::factory().count(3).create().await?;
+    console.line(format!("{} bookings", bookings.len()));
+
+    Ok(())
+}
+`;
+
+/** The Booking factory's rows on `driver`: three, each with exactly the first column of each group. */
+function factoryRows(app: string, driver: Driver, database: string): Step {
+  const name = `the Booking factory keeps its exclusive groups on ${driver}`;
+  try {
+    runSql(driver, database, 'DELETE FROM bookings;', sqlEnv(driver));
+    const made = run(binary(app), ['udo:factory-bookings'], app, appEnv(driver, database));
+    if (!made.ok) return { name, ok: false, detail: made.out.slice(-1500) };
+    const total = queryValue(driver, database, 'SELECT COUNT(*) FROM bookings');
+    const broken = queryValue(
+      driver,
+      database,
+      'SELECT COUNT(*) FROM bookings WHERE starts_at IS NULL OR starts_on IS NOT NULL OR berth_id IS NULL OR supplier_id IS NOT NULL',
+    );
+    return { name, ok: total === '3' && broken === '0', detail: `total ${total}, breaking a group ${broken}` };
+  } catch (error) {
+    return { name, ok: false, detail: String(error).slice(0, 1500) };
+  }
+}
+
+/** The wire scenario's `charted` scope on Berth, written where a developer would write it. */
+const BERTH_EXTENSION = `//! The Berth model: the wire scenario's \`charted\` scope.
+
+use laravel::db::Builder;
+use laravel::http::Request;
+
+pub use super::generated::berth::*;
+
+impl Berth {
+    /// A charted berth has its length on record (docs/WIRE.md section 10.2).
+    pub fn charted_scope(_request: &Request, query: Builder<Self>) -> Builder<Self> {
+        query.filter(Berth::length_m.is_not_null())
+    }
+}
+`;
+
+/**
+ * The wire scenario's `listed` scope on Supplier: it keeps every row, written as an OR, which the
+ * builder ANDs onto the tenant and soft-delete filters as one condition.
+ */
+const SUPPLIER_EXTENSION = `//! The Supplier model: the wire scenario's \`listed\` scope.
+
+use laravel::db::Builder;
+use laravel::http::Request;
+
+pub use super::generated::supplier::*;
+
+impl Supplier {
+    /// A listed supplier has a name or, failing that, an email (docs/WIRE.md section 10.2).
+    pub fn listed_scope(_request: &Request, query: Builder<Self>) -> Builder<Self> {
+        query.filter(laravel::db::any([Supplier::name.ne(""), Supplier::email.is_not_null()]))
+    }
+}
+`;
+
+/**
+ * A Booking extension written before the UDO named its `upcoming` scope: the generated index
+ * falls back to keeping every row, and the app still builds.
+ */
+const BOOKING_EXTENSION = `//! The Booking model, as an app written before the UDO named its scopes has it.
+
+pub use super::generated::booking::*;
 `;
 
 export interface Step {
@@ -321,6 +407,16 @@ async function regressionProbes(port: number, driver: Driver, database: string):
   // Authentication: the auth middleware maps to the configured guard (finding 3).
   const guest = await send(port, 'GET', '/api/projects', undefined, { headers: {} });
   step('a request no guard authenticates is a 401, not a 500 (rust.guard)', guest.status === 401, `${guest.status} ${guest.text}`);
+
+  // A named scope the model extension predates keeps every row (review 2, I1), and it never
+  // breaks the index: the trait's fallback logs once and passes the query through.
+  runSql(driver, database, "DELETE FROM bookings; INSERT INTO bookings (title, owner_id, starts_on) VALUES ('Early', 7, '2026-03-01'), ('Late', 7, '2026-03-02');", sqlEnv(driver));
+  for (const round of [1, 2]) {
+    const listed = await send(port, 'GET', '/api/bookings');
+    const rows = (listed.body as { data?: unknown[] } | undefined)?.data;
+    step(`an unwritten scope keeps every row (request ${round})`, listed.status === 200 && rows?.length === 2, `${listed.status} ${listed.text}`);
+  }
+  runSql(driver, database, 'DELETE FROM bookings;', sqlEnv(driver));
 
   // Keys and pages past i64::MAX (finding 12).
   const bigKey = await send(port, 'GET', '/api/projects/9223372036854775808');
@@ -562,7 +658,13 @@ export async function runLive(options: { keep?: boolean; drivers?: Driver[] } = 
     const udoMod = join(app, 'src', 'udo', 'mod.rs');
     writeFileSync(udoMod, `pub mod test_guard;\n\n${readFileSync(udoMod, 'utf8')}`);
     writeFileSync(join(app, 'src', 'models', 'project.rs'), PROJECT_EXTENSION);
+    writeFileSync(join(app, 'src', 'models', 'berth.rs'), BERTH_EXTENSION);
+    writeFileSync(join(app, 'src', 'models', 'supplier.rs'), SUPPLIER_EXTENSION);
+    writeFileSync(join(app, 'src', 'models', 'booking.rs'), BOOKING_EXTENSION);
     writeFileSync(join(app, 'src', 'http', 'handlers', 'documents.rs'), DOCUMENT_HANDLERS);
+    writeFileSync(join(app, 'src', 'console', 'udo_factory.rs'), FACTORY_COMMAND);
+    const consoleMod = join(app, 'src', 'console', 'mod.rs');
+    writeFileSync(consoleMod, readFileSync(consoleMod, 'utf8').replace('mod inspire;', 'mod inspire;\nmod udo_factory;'));
 
     const env = toolchainEnv();
     // The copy carries the skeleton's own binary; only a build of the generated code may run.
@@ -593,6 +695,8 @@ export async function runLive(options: { keep?: boolean; drivers?: Driver[] } = 
       runSql(driver, database, sql, sqlEnv(driver));
       for (const s of await concurrentIssue(port, 8)) steps.push({ ...s, name: `${s.name} on ${driver}` });
       for (const s of await regressionProbes(port, driver, database)) steps.push({ ...s, name: `${s.name} on ${driver}` });
+      runSql(driver, database, sql, sqlEnv(driver));
+      steps.push(factoryRows(app, driver, database));
       runSql(driver, database, sql, sqlEnv(driver));
       const proof = urpcProof(app, port, work);
       steps.push({ ...proof, name: `${proof.name} on ${driver}` });

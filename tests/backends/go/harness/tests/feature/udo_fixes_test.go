@@ -5,12 +5,20 @@ package feature_test
 // harness's Squad, Member and Badge UDOs (tests/backends/go/harness/udo).
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"io"
+	"log/slog"
+	"os"
 	"strings"
+	"sync"
 	"testing"
 
 	"go.laravel.com/db"
+
+	"app/database/factories"
+	"app/udogen"
 )
 
 const badges = "badges_awarded_for_truly_exceptional_contributions_to_squad"
@@ -211,4 +219,107 @@ func TestUdoReviewFixes(t *testing.T) {
 			t.Fatalf("show decrypts: %s", res)
 		}
 	})
+}
+
+// TestUdoExclusiveFactory creates Bookings through the generated factory
+// (review I3 and M4): the first column of each exclusive group is filled, a
+// nullable foreign key through its parent's factory, and the others are left
+// empty, so every row keeps its groups' rules.
+func TestUdoExclusiveFactory(t *testing.T) {
+	s, _ := fixtures(t)
+	client := newClient(t, s)
+	ctx := client.Context()
+	seed(t, ctx, s)
+	empty(t, ctx, "bookings")
+	if _, err := factories.Booking.CreateMany(ctx, 3); err != nil {
+		t.Fatalf("factory: %v", err)
+	}
+	total, err := db.Table("bookings").Count(ctx)
+	if err != nil || total != 3 {
+		t.Fatalf("want 3 bookings, got %d (%v)", total, err)
+	}
+	broken, err := db.Table("bookings").
+		WhereRaw("starts_at is null or starts_on is not null or berth_id is null or supplier_id is not null").
+		Count(ctx)
+	if err != nil || broken != 0 {
+		t.Fatalf("%d bookings break an exclusive group (%v)", broken, err)
+	}
+}
+
+// processLogs holds every slog line of the test process. The unwritten-scope
+// warning is once per process, so a test that captured only its own lines
+// would see none if an earlier test had already listed the same resource.
+var processLogs lockedBuffer
+
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) count(lineHas ...string) int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	n := 0
+	for _, line := range strings.Split(b.buf.String(), "\n") {
+		all := true
+		for _, part := range lineHas {
+			all = all && strings.Contains(line, part)
+		}
+		if all {
+			n++
+		}
+	}
+
+	return n
+}
+
+func init() {
+	slog.SetDefault(slog.New(slog.NewTextHandler(io.MultiWriter(os.Stderr, &processLogs), nil)))
+}
+
+// TestUdoUnwrittenScope lists Bookings, whose model extension predates the
+// UDO's upcoming scope (review I1): the index keeps every row, and logs once
+// per process, however many requests and whichever test listed them first,
+// that the scope is not written.
+func TestUdoUnwrittenScope(t *testing.T) {
+	s, _ := fixtures(t)
+	client := newClient(t, s)
+	ctx := client.Context()
+	seed(t, ctx, s)
+	empty(t, ctx, "bookings")
+	insert(t, ctx, "bookings",
+		db.Values{"title": "Early", "owner_id": 7, "starts_on": "2026-03-01"},
+		db.Values{"title": "Late", "owner_id": 7, "starts_on": "2026-03-02"},
+	)
+	for range 2 {
+		status, res := send(t, client, s, "GET", "/api/bookings", nil)
+		if data, _ := answer(t, status, res, 200)["data"].([]any); len(data) != 2 {
+			t.Fatalf("want both bookings: %s", res)
+		}
+	}
+	if n := processLogs.count("a named scope is not written", "scope=upcoming"); n != 1 {
+		t.Fatalf("want one warning for the upcoming scope in the process, got %d", n)
+	}
+}
+
+// TestUdoFilledTrimsAsPHP reads a string as PHP's trim() does (review 3 M3):
+// only ASCII whitespace and NUL are blank, so a stored no-break space holds a
+// value, as on laravel, whether a plain column or inside a json one.
+func TestUdoFilledTrimsAsPHP(t *testing.T) {
+	for _, blank := range []string{"", " \t\n\r\x00\x0B"} {
+		if udogen.Filled(blank) || udogen.Filled(&blank) {
+			t.Fatalf("%q should be blank", blank)
+		}
+	}
+	nbsp := "\u00a0"
+	if !udogen.Filled(nbsp) || !udogen.Kept(nil, &nbsp) || !udogen.Kept(nil, udogen.JSON(`"\u00a0"`)) {
+		t.Fatal("a no-break space should be filled, as PHP's trim() leaves it")
+	}
 }

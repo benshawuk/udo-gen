@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -73,6 +73,110 @@ describe('--json', () => {
     expect(gen.errors[0]).toMatchObject({ file: 'udo/Bad.udo.json', path: '/fields/title' });
     expect(gen.files).toEqual([]);
   }, 60_000);
+
+  it('search, paginate and exclusive errors carry their JSON path and fix, and a tenant key in a group is reported against its file', () => {
+    const root = project({
+      Bad: {
+        udoVersion: 1,
+        resource: 'Bad',
+        fields: {
+          name: { type: 'string' },
+          secret: { type: 'string', hidden: true },
+          a: { type: 'string' },
+          b: { type: 'string', nullable: true, default: 'x' },
+        },
+        controller: { mode: 'auto', search: ['secret', 'name', 'name'] },
+        exclusive: [{ columns: ['a', 'b'] }],
+      },
+    });
+    const bad = report(cli(['validate', 'udo/', '--json'], root));
+    expect(bad.exitCode).toBe(1);
+    const hints = Object.fromEntries(bad.errors.map((e: { path: string; hint: string }) => [e.path, e.hint]));
+    expect(hints).toEqual({
+      '/controller/search/0': 'Remove it from controller.search: search only text columns the API sends.',
+      '/controller/search/2': 'Remove the repeat.',
+      '/exclusive/0/columns/0': 'Add nullable: true to that field.',
+      '/exclusive/0/columns/1': 'Remove the default from that field.',
+    });
+
+    const paging = project({ Tag: { ...tag, controller: { mode: 'auto', paginate: false, pageSize: 20 } } });
+    const p = report(cli(['validate', 'udo/', '--json'], paging));
+    expect(p.errors).toEqual([expect.objectContaining({ file: 'udo/Tag.udo.json', path: '/controller', hint: 'Remove pageSize, or paginate: false.' })]);
+
+    const tenant = project({
+      Note: {
+        udoVersion: 1,
+        resource: 'Note',
+        fields: { team_id: { type: 'foreignId', nullable: true, references: 'teams.id' }, body: { type: 'text', nullable: true } },
+        exclusive: [{ columns: ['body', 'team_id'] }],
+      },
+    });
+    writeFileSync(join(tenant, 'udo', 'config.json'), JSON.stringify({ tenant: { key: 'team_id' } }));
+    for (const args of [['gen', 'udo/', '--json', '--no-react-page'], ['check', 'udo/', '--json']]) {
+      const r = report(cli(args, tenant));
+      expect(r.exitCode).toBe(1);
+      expect(r.errors).toEqual([
+        expect.objectContaining({ file: 'udo/Note.udo.json', path: '/exclusive/0/columns/1', stage: 'schema', hint: expect.stringContaining("Take 'team_id' out of the group.") }),
+      ]);
+    }
+  }, 60_000);
+
+  // The read knobs in a batch: foreign keys inside an exclusive group order the
+  // run, a fresh model extension's scope stub satisfies udo check, and a scope
+  // the model does not implement is one warning that leaves the exit code 0.
+  for (const backend of ['laravel', 'laravel-go', 'laravel-rust']) {
+    it(`${backend}: a batch with search, an exclusive group, a scope and paginate: false generates in order and checks clean`, () => {
+      const root = project({
+        Berth: { udoVersion: 1, resource: 'Berth', fields: { name: { type: 'string', required: true } }, controller: { mode: 'auto', paginate: false } },
+        Yard: { udoVersion: 1, resource: 'Yard', fields: { name: { type: 'string', required: true } } },
+        Booking: {
+          udoVersion: 1,
+          resource: 'Booking',
+          fields: {
+            title: { type: 'string', required: true },
+            berth_id: { type: 'foreignId', nullable: true, references: 'berths.id' },
+            yard_id: { type: 'foreignId', nullable: true, references: 'yards.id' },
+          },
+          exclusive: [{ columns: ['berth_id', 'yard_id'], required: true }],
+          controller: { mode: 'auto', search: ['title'], scopes: ['upcoming'] },
+        },
+      });
+      writeFileSync(join(root, 'udo', 'config.json'), JSON.stringify({ backend, routes: { middleware: ['auth'] } }));
+      if (backend === 'laravel-rust') {
+        mkdirSync(join(root, 'src/routes'), { recursive: true });
+        writeFileSync(join(root, 'src/routes/api.rs'), 'use laravel::prelude::*;\n\npub fn routes(route: &mut Router) {\n}\n');
+      }
+      const gen = report(cli(['gen', 'udo/', '--json', '--no-react-page'], root));
+      expect(gen.exitCode).toBe(0);
+      expect(gen.resources.map((r: { resource: string }) => r.resource)).toEqual(['Berth', 'Yard', 'Booking']);
+      const scopeWarning = (w: { message: string }) => /named scope 'upcoming'/.test(w.message);
+      const fresh = report(cli(['check', 'udo/', '--json'], root));
+      expect(fresh.exitCode).toBe(0);
+      expect(fresh.warnings.filter(scopeWarning)).toEqual([]);
+
+      // Rename the scaffolded stub, as if the scope were never written.
+      const model = { laravel: 'app/Models/Booking.php', 'laravel-go': 'models/booking.go', 'laravel-rust': 'src/models/booking.rs' }[backend]!;
+      const source = readFileSync(join(root, model), 'utf8');
+      const renamed = source.replace(/scopeUpcoming|UpcomingScope|upcoming_scope/g, (m) => m.replace(/upcoming/i, (u) => (u[0] === 'U' ? 'Later' : 'later')));
+      expect(renamed).not.toBe(source);
+      writeFileSync(join(root, model), renamed);
+      const stale = report(cli(['check', 'udo/', '--json'], root));
+      expect(stale.exitCode).toBe(0);
+      expect(stale.warnings.filter(scopeWarning)).toHaveLength(1);
+      const text = cli(['check', 'udo/'], root);
+      expect(text.status).toBe(0);
+      expect(text.stdout).toMatch(/! Booking: the named scope 'upcoming' has no /);
+    }, 120_000);
+  }
+
+  it('validate --json carries the controller and writes notes on the resource', () => {
+    const root = project({ Ticket: { ...tag, resource: 'Ticket', writes: 'custom' } });
+    const r = report(cli(['validate', 'udo/', '--json'], root));
+    expect(r.exitCode).toBe(0);
+    expect(r.resources).toEqual([
+      { resource: 'Ticket', file: 'udo/Ticket.udo.json', notes: [expect.stringMatching(/^\/writes: index and show are generated and routed/)] },
+    ]);
+  });
 
   it('a JSONC syntax error carries its line and column', () => {
     const root = project({ Tag: '{ "udoVersion": 1,, }' });

@@ -44,10 +44,25 @@ type ControllerConfig = | 'auto'
   | {
       mode: 'auto';
       eagerLoad?: string[];
+      /**
+       * Named scopes the index always applies (docs/WIRE.md section 10.2),
+       * each written by hand on its backend, its conditions grouped and ANDed;
+       * one not written yet keeps every row and is logged once.
+       */
       scopes?: string[];
       defaultSort?: string;
+      /**
+       * Text columns index() searches with `?q=`: a row matches when any of
+       * them contains the term, ignoring case (docs/WIRE.md section 10.1).
+       */
       search?: string[];
       pageSize?: number;
+      /**
+       * false: index() answers the whole collection as `{ data: [...] }`, with
+       * no links or meta. For collections bounded by the product, never ones
+       * that grow with time. Cannot be combined with pageSize. Default true.
+       */
+      paginate?: boolean;
       /**
        * FK column tying each row to auth()->id(). The generated controller
        * scopes index() to the owner, forces the column on store(), and 404s
@@ -130,6 +145,16 @@ columns its rows carry beyond the two keys (docs/specs/01-pivot-tables.md).
 | `columns` | `string[]` | yes |  |
 | `unique` | `boolean` | no |  |
 | `name` | `string` | no | Custom index name; auto-derived if omitted. |
+
+## `UdoExclusiveGroup`
+
+A group of nullable columns of which at most one holds a value, or exactly
+one when `required`. The factories fill the first and leave the rest null.
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `columns` | `string[]` | yes |  |
+| `required` | `boolean` | no |  |
 
 ## `UdoFormView`
 
@@ -253,6 +278,7 @@ One `appends` entry. Existing documents ({type, nullable}) stay valid.
 | `softDeletes` | `boolean` | no | Adds Laravel SoftDeletes trait + deleted_at column. |
 | `timestamps` | `boolean` | no | Adds created_at and updated_at columns. Default true. |
 | `indexes` | `UdoIndex[]` | no | Composite indexes. Single-column indexes come from field-level `unique: true` (unique) or `index: true` (non-unique). |
+| `exclusive` | `UdoExclusiveGroup[]` | no | Groups of nullable columns of which at most one holds a value. |
 | `controller` | `ControllerConfig` | no | How the controller is generated. Default 'auto' produces a stock RESTful controller. |
 | `transformer` | `'auto' \| 'custom'` | no | How the API Resource transformer is generated. |
 | `request` | `'auto' \| 'custom'` | no | How the FormRequest is generated. 'custom' keeps a hand-written request (skip regeneration) when validation carries logic the schema can't express (conditional rules, injected fields, auth). |

@@ -425,29 +425,31 @@ pub fn page_number(request: &Request) -> u64 {
 }
 
 fn decode_component(text: &str) -> String {
+    String::from_utf8_lossy(&decode_bytes(text)).into_owned()
+}
+
+/// A query string component decoded as PHP's `urldecode` does: a `+` is a space, `%` and two hex
+/// digits are that byte, and any other `%` stands for itself.
+fn decode_bytes(text: &str) -> Vec<u8> {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut index = 0;
     while index < bytes.len() {
         match bytes[index] {
             b'+' => out.push(b' '),
-            b'%' if index + 2 < bytes.len() => {
-                match std::str::from_utf8(&bytes[index + 1..index + 3])
-                    .ok()
-                    .and_then(|hex| u8::from_str_radix(hex, 16).ok())
-                {
-                    Some(byte) => {
-                        out.push(byte);
-                        index += 2;
-                    }
-                    None => out.push(b'%'),
-                }
+            b'%' if index + 2 < bytes.len()
+                && bytes[index + 1].is_ascii_hexdigit()
+                && bytes[index + 2].is_ascii_hexdigit() =>
+            {
+                let hex = std::str::from_utf8(&bytes[index + 1..index + 3]).unwrap_or("00");
+                out.push(u8::from_str_radix(hex, 16).unwrap_or(0));
+                index += 2;
             }
             byte => out.push(byte),
         }
         index += 1;
     }
-    String::from_utf8_lossy(&out).into_owned()
+    out
 }
 
 fn php_int(text: &str) -> Option<i64> {
@@ -462,10 +464,162 @@ fn php_int(text: &str) -> Option<i64> {
     text.parse().ok()
 }
 
+/// `?q=` as Laravel leaves it after `TrimStrings` and `ConvertEmptyStringsToNull` (docs/WIRE.md
+/// section 10.1); `None` when there is no term, which searches nothing.
+pub fn search_term(request: &Request) -> Option<String> {
+    query_term(request.uri().query().unwrap_or(""))
+}
+
+/// The search term of a raw query string, read as PHP reads it: each component decoded as
+/// `urldecode` does, a key's leading spaces dropped, the last `q` or `q[...]` key deciding (an
+/// array is no term), then trimmed as `Str::trim` trims. `None` when there is none, it is an
+/// array, it is not valid UTF-8, it is blank once trimmed, or it holds a NUL.
+fn query_term(query: &str) -> Option<String> {
+    let mut term = None;
+    for pair in query.split('&') {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        let key = decode_component(key);
+        let key = key.trim_start_matches(' ');
+        if key == "q" {
+            term = Some(decode_bytes(value));
+        } else if key.strip_prefix("q[").is_some_and(|rest| rest.contains(']')) {
+            term = None;
+        }
+    }
+    let term = String::from_utf8(term?).ok()?;
+    let term = term.trim_matches(trimmed);
+    // A NUL inside the term is no term: PostgreSQL refuses it in text.
+    (!term.is_empty() && !term.contains('\0')).then(|| term.to_owned())
+}
+
+/// What Laravel's `Str::trim` strips from both ends of input: whitespace and the invisible
+/// characters of `Str::INVISIBLE_CHARACTERS` (zero-width spaces, joiners, marks, fillers).
+fn trimmed(character: char) -> bool {
+    matches!(
+        u32::from(character),
+        0x00 | 0x09..=0x0d
+            | 0x20
+            | 0x85
+            | 0xa0
+            | 0xad
+            | 0x34f
+            | 0x61c
+            | 0x115f
+            | 0x1160
+            | 0x1680
+            | 0x17b4
+            | 0x17b5
+            | 0x180e
+            | 0x2000..=0x200f
+            | 0x2028
+            | 0x2029
+            | 0x202f
+            | 0x205f
+            | 0x2060..=0x2065
+            | 0x206a..=0x206f
+            | 0x2800
+            | 0x3000
+            | 0x3164
+            | 0xfeff
+            | 0xffa0
+            | 0x1d159
+            | 0x1d173..=0x1d17a
+            | 0xe0020
+    )
+}
+
+/// Logs, once per process, that the index of `resource` skips its named `scope` because the model
+/// has no `function` of its own in an `impl` block, so the index keeps every row the scope would
+/// leave out (docs/WIRE.md section 10.2). A misspelt name falls back the same way.
+pub fn unwritten_scope(resource: &str, scope: &str, function: &str) {
+    if first_time(format!("{resource}.{scope}")) {
+        tracing::warn!(
+            resource,
+            scope,
+            "udo: a named scope is not written, so the index keeps every row; write `pub fn {function}(request: &Request, \
+             query: Builder<Self>) -> Builder<Self>` in an `impl {resource}` block"
+        );
+    }
+}
+
+/// Whether `key` is seen for the first time in this process.
+fn first_time(key: String) -> bool {
+    static SEEN: std::sync::Mutex<std::collections::BTreeSet<String>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+    SEEN.lock().map(|mut seen| seen.insert(key)).unwrap_or(false)
+}
+
+/// The condition a row matches the search by: one of `columns` contains `term`, its `\`, `%`
+/// and `_` matching only themselves. Each column is quoted for the connection's database, and
+/// both sides are lower-cased by the database and compared byte for byte on MySQL and MariaDB,
+/// whose default collations would also ignore accents, which PostgreSQL does not. SQLite takes
+/// the term as a case-blind `like` with a backslash escape.
+pub fn search(columns: &[&str], term: &str) -> laravel::Result<laravel::db::Condition> {
+    let driver = laravel::db::default_connection()?.driver();
+    let mut pattern = String::with_capacity(term.len() + 2);
+    pattern.push('%');
+    for character in term.chars() {
+        if matches!(character, '\\' | '%' | '_') {
+            pattern.push('\\');
+        }
+        pattern.push(character);
+    }
+    pattern.push('%');
+    Ok(laravel::db::any(columns.iter().map(|column| {
+        // A UDO field name is `[a-z][a-z0-9_]*`, so quoting needs no escapes.
+        let quoted = match driver {
+            laravel::db::Driver::MySql | laravel::db::Driver::MariaDb => format!("`{column}`"),
+            _ => format!("\"{column}\""),
+        };
+        let lowered = laravel::db::expr(laravel::db::raw!(laravel::db::sqlx::AssertSqlSafe(format!(
+            "lower({quoted})"
+        ))));
+        if matches!(driver, laravel::db::Driver::Sqlite) {
+            lowered.contains(term)
+        } else {
+            lowered.like_case_sensitive(laravel::db::raw!("lower({pattern})"))
+        }
+    })))
+}
+
+/// PHP's `rawurlencode` (RFC 3986), which Laravel's page links encode their query with: every
+/// byte but `A-Z a-z 0-9 - _ . ~` as `%XX`.
+fn raw_url_encode(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// An unpaginated resource collection: `{"data": [...]}`, no links or meta (docs/WIRE.md
+/// section 7.4).
+pub fn collection(data: Vec<Value>) -> Json<Value> {
+    Json(json!({ "data": data }))
+}
+
 /// Laravel's paginated resource collection: `data`, `links` and `meta`, with absolute URLs.
 pub fn page_envelope(request: &Request, data: Vec<Value>, total: u64, per_page: u64, page: u64) -> Json<Value> {
+    searched_page(request, data, total, per_page, page, None)
+}
+
+/// [`page_envelope`] for a searched index: a term is carried into every page link before the
+/// page, as Laravel's `$paginator->appends('q', $term)` does.
+pub fn searched_page(
+    request: &Request,
+    data: Vec<Value>,
+    total: u64,
+    per_page: u64,
+    page: u64,
+    term: Option<String>,
+) -> Json<Value> {
     let path = request.url().trim_end_matches('/').to_owned();
-    let url = |page: u64| format!("{path}?page={page}");
+    let query = term.map_or_else(String::new, |term| format!("q={}&", raw_url_encode(&term)));
+    let url = |page: u64| format!("{path}?{query}page={page}");
     let last = total.div_ceil(per_page).max(1);
     let count = data.len() as u64;
     let (from, to) = if count == 0 {
@@ -539,6 +693,7 @@ fn window(current: u64, last: u64) -> Vec<Option<u64>> {
 
 tokio::task_local! {
     static TENANT: Option<u64>;
+    static STORED: Stored;
 }
 
 /// A generated input: the position of each field in UDO order, the order the 422 body lists them in.
@@ -556,6 +711,112 @@ where
         Ok(input) => Ok(input),
         Err(ValidationError::Invalid(errors)) => Err(in_field_order(&errors, T::position).into()),
         Err(ValidationError::Failed(error)) => Err(error),
+    }
+}
+
+/// Validate an update as `T` like [`validate`], with the row being updated as [`Stored`] holds it,
+/// for [`KeptExclusive`].
+pub async fn validate_update<T>(request: &Request, tenant: Option<u64>, stored: Stored) -> laravel::Result<T>
+where
+    T: DeserializeOwned + ValidatesRequest + WireInput + Send,
+{
+    STORED.scope(stored, validate(request, tenant)).await
+}
+
+/// Which columns of the UDO's exclusive groups hold a value in the row an update changes, by wire
+/// name, as Laravel's `required` rule reads a value: not null, not a blank string, not an empty
+/// array or object. A row the request may not read (another user's) is read as holding none.
+pub struct Stored {
+    readable: bool,
+    filled: Vec<(&'static str, bool)>,
+}
+
+impl Stored {
+    /// Nothing read yet, from a row the request may read or not.
+    pub fn new(readable: bool) -> Self {
+        Self {
+            readable,
+            filled: Vec::new(),
+        }
+    }
+
+    /// The stored `value` of the column `name`.
+    #[must_use]
+    pub fn column<T: Serialize>(mut self, name: &'static str, value: &T) -> Self {
+        let filled = self.readable
+            && serde_json::to_value(value).is_ok_and(|value| match value {
+                Value::Null => false,
+                Value::String(text) => !php_blank(&text),
+                Value::Array(items) => !items.is_empty(),
+                Value::Object(entries) => !entries.is_empty(),
+                _ => true,
+            });
+        self.filled.push((name, filled));
+        self
+    }
+
+    fn filled(&self, name: &str) -> bool {
+        self.filled.iter().any(|(column, filled)| *column == name && *filled)
+    }
+}
+
+/// Whether a string is blank as PHP's `trim()`, and so Laravel's `required`, reads it: only
+/// ASCII whitespace and NUL are trimmed, so a no-break space is a value, as on laravel.
+fn php_blank(text: &str) -> bool {
+    text.trim_matches([' ', '\t', '\n', '\r', '\0', '\x0B']).is_empty()
+}
+
+/// Whether a submitted value is filled as Laravel's `required` rule reads it.
+fn input_filled(value: &InputValue) -> bool {
+    match value {
+        InputValue::Null => false,
+        InputValue::String(text) => !php_blank(text),
+        InputValue::Array(items) => !items.is_empty(),
+        InputValue::Object(entries) => !entries.is_empty(),
+        _ => true,
+    }
+}
+
+/// A column of an exclusive group on update (docs/WIRE.md section 8.7): Laravel's `prohibits`
+/// and, in a `required` group, `required_without_all`, with their messages, judged against the
+/// row as it would be stored. A column of the group the request leaves out keeps its stored value
+/// (inside [`validate_update`]); a column the request leaves out is not checked, as it does not
+/// change. `others` are the group's other columns by wire name.
+pub struct KeptExclusive {
+    pub others: &'static [&'static str],
+    pub prohibits: bool,
+    pub required: bool,
+}
+
+impl ValidationRule for KeptExclusive {
+    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+        let Some(value) = field.value else {
+            return Ok(());
+        };
+        let kept = |name: &str| match field.get(name) {
+            Some(sent) => input_filled(sent),
+            None => STORED.try_with(|stored| stored.filled(name)).unwrap_or(false),
+        };
+        let another = self.others.iter().any(|other| kept(other));
+        let labels = self
+            .others
+            .iter()
+            .map(|other| other.replace('_', " "))
+            .collect::<Vec<_>>()
+            .join(" / ");
+        if self.prohibits && another && input_filled(value) {
+            return Err(field.reject(format!("The :attribute field prohibits {labels} from being present.")));
+        }
+        if self.required && !another && !input_filled(value) {
+            return Err(field.reject(format!(
+                "The :attribute field is required when none of {labels} are present."
+            )));
+        }
+        Ok(())
+    }
+
+    fn implicit(&self) -> bool {
+        true
     }
 }
 
@@ -739,7 +1000,10 @@ impl ValidationRule for JsonArray {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_KEY, OwnerKey, ToWire, decimal_text, page_offset, php_int, window, with_pivot};
+    use super::{
+        MAX_KEY, OwnerKey, ToWire, decimal_text, first_time, page_offset, php_blank, php_int, query_term, window,
+        with_pivot,
+    };
     use serde_json::{Value, json};
 
     fn labels(current: u64, last: u64) -> String {
@@ -759,6 +1023,21 @@ mod tests {
     }
 
     #[test]
+    fn blank_is_what_php_trim_leaves_empty() {
+        assert!(php_blank(""));
+        assert!(php_blank(" \t\n\r\0\x0B"));
+        assert!(!php_blank("\u{a0}"));
+        assert!(!php_blank(" P1 "));
+    }
+
+    #[test]
+    fn an_unwritten_scope_is_logged_once() {
+        assert!(first_time("Booking.upcoming".to_owned()));
+        assert!(!first_time("Booking.upcoming".to_owned()));
+        assert!(first_time("Booking.past".to_owned()));
+    }
+
+    #[test]
     fn page_numbers_are_read_as_php_reads_integers() {
         assert_eq!(php_int("2"), Some(2));
         assert_eq!(php_int("+2"), Some(2));
@@ -767,6 +1046,26 @@ mod tests {
         assert_eq!(php_int("02"), None);
         assert_eq!(php_int("abc"), None);
         assert_eq!(php_int("-1"), Some(-1));
+    }
+
+    #[test]
+    fn search_terms_are_read_as_laravel_leaves_them() {
+        assert_eq!(query_term("q=+quay+traders+").as_deref(), Some("quay traders"));
+        assert_eq!(query_term("q=100%").as_deref(), Some("100%"));
+        assert_eq!(query_term("q=%zz%4").as_deref(), Some("%zz%4"));
+        assert_eq!(query_term("q=a&q=b").as_deref(), Some("b"));
+        assert_eq!(query_term("q=a&q[]=b"), None);
+        assert_eq!(query_term("q[]=b&q=a").as_deref(), Some("a"));
+        assert_eq!(query_term("q[=b").as_deref(), None);
+        assert_eq!(query_term("%20q=a").as_deref(), Some("a"));
+        assert_eq!(query_term("q=%E2%80%8Bquay%E2%80%8B").as_deref(), Some("quay"));
+        assert_eq!(query_term("q=%E2%80%8B"), None);
+        assert_eq!(query_term("q=%FF"), None);
+        assert_eq!(query_term("q=%20%20"), None);
+        // A NUL inside the term is no term; at either end it is trimmed.
+        assert_eq!(query_term("q=a%00b"), None);
+        assert_eq!(query_term("q=%00a%00").as_deref(), Some("a"));
+        assert_eq!(query_term("page=2"), None);
     }
 
     #[test]

@@ -134,10 +134,17 @@ abstract class Resource
     {
     }
 
+    /**
+     * 'auto' (the generated controller and routes) or 'custom' (nothing is
+     * routed or generated server side; you write it). The one-line form of
+     * controller(); a controller() method in the subclass wins over it.
+     */
+    protected string $controller = 'auto';
+
     /** 'auto' (stock CRUD), 'custom' (you write it), or Controller::auto()->... */
     public function controller(): string|Controller
     {
-        return 'auto';
+        return $this->controller;
     }
 
     /** Assemble the canonical UDO v1 document. */
@@ -163,6 +170,11 @@ abstract class Resource
         if (!$this->timestamps) $doc['timestamps'] = false;
         if ($this->softDeletes) $doc['softDeletes'] = true;
 
+        if ($this->controller !== 'auto' && $this->controller !== 'custom') {
+            throw new \LogicException(
+                "protected string \$controller must be 'auto' or 'custom', not '{$this->controller}'; use controller() for Controller::auto() knobs.",
+            );
+        }
         $controller = $this->controller();
         if ($controller instanceof Controller) {
             $doc['controller'] = $controller->toArray();
@@ -214,6 +226,9 @@ abstract class Resource
 
         $indexes = $blueprint->indexesToArray();
         if ($indexes !== []) $doc['indexes'] = $indexes;
+
+        $exclusive = $blueprint->exclusiveToArray();
+        if ($exclusive !== []) $doc['exclusive'] = $exclusive;
 
         $viewArr = $views->toArray();
         if ($viewArr !== []) $doc['views'] = $viewArr;

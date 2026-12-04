@@ -158,6 +158,12 @@ export interface TsModuleContext {
   relatedSchemaBody: string;
   /** False for `writes: "readonly"`: no create/update schemas or types. */
   emitWriteSchemas: boolean;
+  /** False when index answers the whole collection (controller.paginate: false). */
+  paginated: boolean;
+  /** Text columns index searches with ?q=. */
+  search: string[];
+  /** The exclusive groups the write schemas check. */
+  exclusive: { columns: string[]; required: boolean }[];
   /** The routeKey field member URLs carry, or null for the id. */
   routeKey: string | null;
   /** True when the client sends the routeKey on create (it is not issued), so update omits it. */
@@ -227,6 +233,12 @@ export function buildTsModuleContext(
     routeKey: routeKeyColumn(doc),
     routeKeyInCreate: fields.some((f) => f.name === doc.routeKey),
     issued: issuedReferenceColumn(doc) !== null,
+    paginated: typeof doc.controller !== 'object' || doc.controller.paginate !== false,
+    search: typeof doc.controller === 'object' ? (doc.controller.search ?? []) : [],
+    // Every column of a group is writable: validation refuses the server's
+    // columns and binary ones, so the groups are checked whole, as the
+    // server checks them.
+    exclusive: (doc.exclusive ?? []).map((g) => ({ columns: [...g.columns], required: g.required === true })),
   };
 }
 

@@ -2,8 +2,9 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Eta } from 'eta';
 import type { UdoDocument, WritesPolicy } from '../types.js';
-import { pascalToCamel, snakeToCamel } from '../utils/naming.js';
-import { modelRelations, offersWrites, writesPolicy } from '../utils/doc.js';
+import { defaultTable, snakeToCamel } from '../utils/naming.js';
+import { routeWildcard } from '../utils/laravel-singular.js';
+import { indexScopes, modelRelations, offersWrites, writesPolicy } from '../utils/doc.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const templateDir = resolve(here, '..', '..', 'templates');
@@ -11,11 +12,22 @@ const eta = new Eta({ views: templateDir, autoEscape: false, autoTrim: false });
 
 export interface ControllerBaseContext {
   resource: string;
+  /**
+   * The bound model's parameter: the route wildcard Laravel's apiResource()
+   * names (`{medium}` for a media table), in camelCase, so implicit route
+   * model binding finds it.
+   */
   modelVar: string;
   eagerLoad: string[];
   defaultSortColumn: string | null;
   defaultSortDirection: 'asc' | 'desc';
   pageSize: number;
+  /** False: index() answers the whole collection, unpaginated. */
+  paginate: boolean;
+  /** Text columns ?q= searches, in declaration order; empty for none. */
+  search: string[];
+  /** Named scopes index() applies, each the model's local scope once written. */
+  scopes: string[];
   ownedBy: string | null;
   /** Declared write policy, for the class docblock. */
   writes: WritesPolicy;
@@ -43,16 +55,20 @@ function controllerKnobs(doc: UdoDocument): {
   eagerLoad: string[];
   defaultSort: string | null;
   pageSize: number;
+  paginate: boolean;
+  search: string[];
   ownedBy: string | null;
 } {
   const controller = doc.controller ?? 'auto';
   if (controller === 'auto' || controller === 'custom') {
-    return { eagerLoad: [], defaultSort: null, pageSize: 25, ownedBy: null };
+    return { eagerLoad: [], defaultSort: null, pageSize: 25, paginate: true, search: [], ownedBy: null };
   }
   return {
     eagerLoad: [...new Set((controller.eagerLoad ?? []).map((entry) => resolveEagerLoad(doc, entry)))],
     defaultSort: controller.defaultSort ?? null,
     pageSize: controller.pageSize ?? 25,
+    paginate: controller.paginate !== false,
+    search: controller.search ?? [],
     ownedBy: controller.ownedBy ?? null,
   };
 }
@@ -73,11 +89,14 @@ export function buildControllerBaseContext(doc: UdoDocument): ControllerBaseCont
 
   return {
     resource: doc.resource,
-    modelVar: pascalToCamel(doc.resource),
+    modelVar: snakeToCamel(routeWildcard(doc.table ?? defaultTable(doc.resource))),
     eagerLoad: knobs.eagerLoad,
     defaultSortColumn,
     defaultSortDirection,
     pageSize: knobs.pageSize,
+    paginate: knobs.paginate,
+    search: knobs.search,
+    scopes: indexScopes(doc),
     ownedBy: knobs.ownedBy,
     writes: writesPolicy(doc),
     emitWrites: offersWrites(doc),
@@ -96,7 +115,7 @@ export async function renderControllerBase(doc: UdoDocument): Promise<string> {
 export async function renderControllerExtension(doc: UdoDocument): Promise<string> {
   const ctx = {
     resource: doc.resource,
-    modelVar: pascalToCamel(doc.resource),
+    modelVar: snakeToCamel(routeWildcard(doc.table ?? defaultTable(doc.resource))),
   };
   const rendered = await eta.renderAsync('controller-extension', ctx);
   if (typeof rendered !== 'string') {

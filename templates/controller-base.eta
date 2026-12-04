@@ -4,12 +4,9 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Generated;
 
-use App\Http\Controllers\Controller;
 <% if (it.emitWrites !== false) { %>use App\Http\Requests\<%= it.resource %>Request;
 <% } %>use App\Http\Resources\<%= it.resource %>Resource;
 use App\Models\<%= it.resource %>;
-<% if (it.emitWrites !== false) { %>use Illuminate\Http\JsonResponse;
-<% } %>use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
 /**
  * DO NOT EDIT.
@@ -25,19 +22,76 @@ use App\Models\<%= it.resource %>;
  * destroy is generated and only index and show are routed<% if (it.writes === 'custom') { %>. Write endpoints
  * belong in the extension class, which registers its own routes<% } %>.
 <% } %> */
-abstract class <%= it.resource %>ControllerBase extends Controller
+abstract class <%= it.resource %>ControllerBase extends \App\Http\Controllers\Controller
 {
-    public function index(): AnonymousResourceCollection
+    public function index(): \Illuminate\Http\Resources\Json\AnonymousResourceCollection
     {
         $query = <%= it.resource %>::query();
 <% if (it.ownedBy) { %>        $query->where('<%= it.ownedBy %>', auth()->id());
+<% } %><% if ((it.scopes || []).length > 0) { %>        $this->udoApplyScopes($query, [<%= it.scopes.map(function (s) { return "'" + s + "'"; }).join(', ') %>]);
 <% } %><% if (it.eagerLoad.length > 0) { %>        $query->with([<%= it.eagerLoad.map(function (r) { return "'" + r + "'"; }).join(', ') %>]);
 <% } %><% if (it.defaultSortColumn) { %>        $query->orderBy('<%= it.defaultSortColumn %>', '<%= it.defaultSortDirection %>');
+<% } %><% if ((it.search || []).length > 0) { %>        $search = request()->query('q');
+        // A term as Laravel's input normalisation leaves it: text, not blank,
+        // valid UTF-8 and with no NUL, which PostgreSQL refuses in text;
+        // anything else searches nothing (docs/WIRE.md 10.1).
+        $searching = is_string($search) && $search !== '' && mb_check_encoding($search, 'UTF-8') && ! str_contains($search, "\0");
+        if ($searching) {
+            // Any search column contains the term, case folded by the
+            // database on both sides. The binary collation keeps MySQL and
+            // MariaDB from also ignoring accents, as PostgreSQL does not, and
+            // SQLite has no escape character unless told.
+            $like = '%'.addcslashes($search, '\\%_').'%';
+            $match = 'lower(%s) like lower(?)'.match ($query->getConnection()->getDriverName()) {
+                'mysql', 'mariadb' => ' collate utf8mb4_bin',
+                'sqlite' => " escape '\\'",
+                default => '',
+            };
+            $grammar = $query->getQuery()->getGrammar();
+            $query->where(function ($where) use ($like, $match, $grammar): void {
+<% it.search.forEach(function (column, i) { %>                $where-><%= i === 0 ? 'whereRaw' : 'orWhereRaw' %>(sprintf($match, $grammar->wrap('<%= column %>')), [$like]);
+<% }) %>            });
+        }
 <% } %>
-        return <%= it.resource %>Resource::collection($query->paginate(<%= it.pageSize %>));
+<% if (it.paginate === false) { %>        return <%= it.resource %>Resource::collection($query->get());
+<% } else if ((it.search || []).length > 0) { %>        $page = $query->paginate(<%= it.pageSize %>);
+        if ($searching) {
+            $page->appends('q', $search);
+        }
+
+        return <%= it.resource %>Resource::collection($page);
+<% } else { %>        return <%= it.resource %>Resource::collection($query->paginate(<%= it.pageSize %>));
+<% } %>    }
+
+<% if ((it.scopes || []).length > 0) { %>    /**
+     * Applies the UDO's named scopes (docs/WIRE.md section 10.2), each the
+     * model's local scope, which Eloquent groups in parentheses and ANDs. One
+     * not written yet, misspelt, or needing arguments keeps every row and is
+     * logged once.
+     *
+     * @param  \Illuminate\Database\Eloquent\Builder<<%= it.resource %>>  $query
+     * @param  list<string>  $scopes
+     */
+    protected function udoApplyScopes(\Illuminate\Database\Eloquent\Builder $query, array $scopes): void
+    {
+        static $logged = [];
+        $model = $query->getModel();
+        foreach ($scopes as $scope) {
+            $method = method_exists($model, 'scope'.ucfirst($scope)) ? 'scope'.ucfirst($scope) : $scope;
+            if ($query->hasNamedScope($scope) && (new \ReflectionMethod($model, $method))->getNumberOfRequiredParameters() <= 1) {
+                $query->scopes([$scope]);
+            } elseif (! isset($logged[$model::class][$scope])) {
+                $logged[$model::class][$scope] = true;
+                \Illuminate\Support\Facades\Log::warning('udo: a named scope is not written, or needs arguments, so the index keeps every row', [
+                    'resource' => class_basename($model),
+                    'scope' => $scope,
+                    'write' => 'public function scope'.ucfirst($scope).'(Builder $query): void',
+                ]);
+            }
+        }
     }
 
-<% if (it.emitWrites !== false) { %>    public function store(<%= it.resource %>Request $request): JsonResponse
+<% } %><% if (it.emitWrites !== false) { %>    public function store(<%= it.resource %>Request $request): \Illuminate\Http\JsonResponse
     {
 <% if (it.ownedBy) { %>        $data = $request->validated();
         $data['<%= it.ownedBy %>'] = auth()->id();
@@ -56,6 +110,7 @@ abstract class <%= it.resource %>ControllerBase extends Controller
 <% if (it.ownedBy) { %>        $this->authorizeOwnership($<%= it.modelVar %>);
 
 <% } %><% if (it.eagerLoad.length > 0) { %>        $<%= it.modelVar %>->load([<%= it.eagerLoad.map(function (r) { return "'" + r + "'"; }).join(', ') %>]);
+
 <% } %>        return new <%= it.resource %>Resource($<%= it.modelVar %>);
     }
 <% if (it.emitWrites !== false) { %>
@@ -68,7 +123,7 @@ abstract class <%= it.resource %>ControllerBase extends Controller
         return new <%= it.resource %>Resource($<%= it.modelVar %>->fresh());
     }
 
-    public function destroy(<%= it.resource %> $<%= it.modelVar %>): JsonResponse
+    public function destroy(<%= it.resource %> $<%= it.modelVar %>): \Illuminate\Http\JsonResponse
     {
 <% if (it.ownedBy) { %>        $this->authorizeOwnership($<%= it.modelVar %>);
 

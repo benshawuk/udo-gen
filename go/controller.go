@@ -15,6 +15,7 @@ type ControllerConfig struct {
 	defaultSort string
 	pageSize    int
 	ownedBy     string
+	unpaginated bool
 }
 
 // AutoController starts a stock RESTful controller configuration.
@@ -26,13 +27,14 @@ func (c *ControllerConfig) EagerLoad(relations ...string) *ControllerConfig {
 	return c
 }
 
-// Scopes adds named scopes applied to the index query.
+// Scopes names scopes the index always applies, each a method you write on
+// the model (docs/WIRE.md section 10.2).
 func (c *ControllerConfig) Scopes(scopes ...string) *ControllerConfig {
 	c.scopes = append(c.scopes, scopes...)
 	return c
 }
 
-// Search adds columns searched by ?q= on index.
+// Search adds text columns index searches with ?q=, ignoring case.
 func (c *ControllerConfig) Search(columns ...string) *ControllerConfig {
 	c.search = append(c.search, columns...)
 	return c
@@ -45,7 +47,24 @@ func (c *ControllerConfig) DefaultSort(sort string) *ControllerConfig {
 }
 
 // PageSize is the index page size (1 to 200).
-func (c *ControllerConfig) PageSize(size int) *ControllerConfig { c.pageSize = size; return c }
+func (c *ControllerConfig) PageSize(size int) *ControllerConfig {
+	if c.unpaginated {
+		failAt(1, "Unpaginated returns the whole collection, so it takes no PageSize.")
+	}
+	c.pageSize = size
+	return c
+}
+
+// Unpaginated makes index return the whole collection as {"data": [...]},
+// with no links or meta. For collections bounded by the product (a team's
+// boards), never ones that grow with time (messages).
+func (c *ControllerConfig) Unpaginated() *ControllerConfig {
+	if c.pageSize != 0 {
+		failAt(1, "Unpaginated returns the whole collection, so it takes no PageSize.")
+	}
+	c.unpaginated = true
+	return c
+}
 
 // OwnedBy scopes rows to the authenticated user through column (usually
 // "user_id"): index is filtered, store forces the column, and show, update and
@@ -72,6 +91,9 @@ func (c *ControllerConfig) toObject() *object {
 	}
 	if c.ownedBy != "" {
 		o.set("ownedBy", c.ownedBy)
+	}
+	if c.unpaginated {
+		o.set("paginate", false)
 	}
 	return o
 }

@@ -5,7 +5,7 @@ import { formatDiagnostic, plainDiagnostic, type Diagnostic } from '../diagnosti
 import { dependencyOrder, DependencyCycleError, loadUdos, pendingSchemaChange, udoFilesInDirectory } from './batch.js';
 import type { UdoDocument } from '../types.js';
 import { checkedArtifact, type PlannedAction } from './adapter.js';
-import { createEmitHelpers, planStages, resolveRun, type ArtifactActions, type GenOptions } from './index.js';
+import { createEmitHelpers, planStages, resolveRun, UdoDocumentError, type ArtifactActions, type GenOptions } from './index.js';
 import { moduleNames } from './manifest.js';
 import { urpcClientNames } from './urpc.js';
 import { buildModelTypes } from './model-types.js';
@@ -25,6 +25,7 @@ import {
 } from './migration-order.js';
 import { laravelMigrationPaths } from './pivot-migration.js';
 import { tableOf } from './batch.js';
+import { scopeProblems } from './scope-check.js';
 
 /**
  * `udo check`: is every regenerated file what `udo gen` would write now?
@@ -64,7 +65,9 @@ export interface CheckReport {
    * What `udo gen` would say about the pivots without failing the check: a
    * pivot migration waiting for a table, one it will not write until the
    * UDO says `migration: true` or `false`, a declared pivot column no
-   * migration adds, a Pivot class no longer generated.
+   * migration adds, a Pivot class no longer generated. And each named scope
+   * the model extension does not implement as the index calls it, which
+   * keeps every row (docs/WIRE.md section 10.2).
    */
   warnings: string[];
   /** 0 fresh, 1 stale or unresolved. (Bad input throws a CheckInputError, which carries its own exit code.) */
@@ -144,6 +147,11 @@ export async function checkProject(paths: string[], options: CheckOptions): Prom
       ...(await planStages(resolveRun(first, genOptions), helpers, { backend: false, frontendArtifacts: false })),
     );
   } catch (e) {
+    if (e instanceof UdoDocumentError) {
+      const file = docs.find((d) => d.doc.resource === e.resource)?.path ?? null;
+      const d = plainDiagnostic('schema', e.message, { file, path: e.pointer, hint: e.hint });
+      throw new CheckInputError([diagnosticText(d)], [d], 1);
+    }
     throw new CheckInputError([e instanceof Error ? e.message : String(e)]);
   }
 
@@ -249,13 +257,16 @@ export async function checkProject(paths: string[], options: CheckOptions): Prom
     }
   }
   if (options.frontendOnly !== true) {
+    const backend = resolveRun(docs[0]?.doc ?? { udoVersion: 1, resource: 'Check', fields: {} }, genOptions).backend.name;
     for (const { doc } of docs) {
       const pending = pendingSchemaChange(root, doc);
       if (pending && !warnings.includes(pending)) warnings.push(pending);
+      // A named scope the model does not implement keeps every row (WIRE 10.2).
+      if (doc.typeOnly === true || doc.controller === 'custom') continue;
+      for (const said of scopeProblems(doc, backend, root)) if (!warnings.includes(said)) warnings.push(said);
     }
     // The order rule, over the whole migrations folder: every migration runs
     // after the migrations creating the tables it references or changes.
-    const backend = resolveRun(docs[0]?.doc ?? { udoVersion: 1, resource: 'Check', fields: {} }, genOptions).backend.name;
     const ext = migrationExtension(backend);
     if (ext) {
       const dir = join(root, MIGRATIONS_DIR);

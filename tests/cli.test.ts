@@ -48,3 +48,40 @@ describe('cli --backend', () => {
     },
   );
 }, 30_000);
+
+// docs/specs/06-controller-and-writes-knobs.md, test 3: the notes on the
+// controller and writes pair are printed by `udo validate`, which still exits
+// 0, and `udo gen` prints nothing extra.
+describe('cli notes on the controller and writes pair', () => {
+  const NOTE = '/writes: index and show are generated and routed; writes live in the extension.';
+  const project = (writes: string) => {
+    const out = mkdtempSync(join(tmpdir(), 'udo-cli-notes-'));
+    const file = join(out, 'Ticket.udo.json');
+    writeFileSync(
+      file,
+      JSON.stringify({ udoVersion: 1, resource: 'Ticket', writes, fields: { title: { type: 'string', required: true } } }),
+    );
+    return { out, file };
+  };
+
+  it('validate prints the note and exits 0', () => {
+    const { out, file } = project('custom');
+    const result = run(['validate', file], out);
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain(NOTE);
+  });
+
+  it('validate prints no note for a pair that needs none', () => {
+    const { out, file } = project('readonly');
+    const result = run(['validate', file], out);
+    expect(result.status).toBe(0);
+    expect(result.stdout).not.toContain('/writes:');
+  });
+
+  it('gen prints nothing extra', () => {
+    const { out, file } = project('custom');
+    const result = run(['gen', file, '--out', out, '--no-react-page'], out);
+    expect(result.status).toBe(0);
+    expect(`${result.stdout}${result.stderr}`).not.toContain('/writes:');
+  });
+});

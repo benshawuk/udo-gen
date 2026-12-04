@@ -182,6 +182,15 @@ Laravel PHP way by itself:
 - `Paginate`, the `JsonResource::collection($paginator)` envelope with
   `meta.links` and Laravel's `UrlWindow`, and `Page`, PHP's
   `FILTER_VALIDATE_INT` reading of `?page=`;
+- `SearchTerm`, `SearchPattern`, `SearchMatch` and `PaginateSearch`, the
+  `?q=` search of a UDO's `controller.search` columns (docs/WIRE.md section
+  10.1): the term trimmed as Laravel's middleware leaves it, the LIKE pattern
+  with `\`, `%` and `_` escaped, `lower(column) like lower(?)` (with
+  `collate utf8mb4_bin` on MySQL and MariaDB), and the page links carrying
+  the term. Under `paginate: false` the generated `udoIndex` answers
+  `{"data": [...]}` and declares no `udoPerPage`;
+- `Ptr`, which a factory uses to fill the first, nullable column of an
+  `exclusive` group (the others stay nil);
 - `Invalid`, the 422 body with `message` before `errors`;
 - the rules Laravel has and Laravel Go lacks or words differently:
   `NotNull` (a present `null` on update fails the field's type rule),

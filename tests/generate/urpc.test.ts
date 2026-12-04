@@ -192,4 +192,103 @@ describe('URPC generator', () => {
     });
     expect(diagnostics).toEqual([]);
   });
+
+  describe('unpaginated and searchable resources (specs 03 and the search note)', () => {
+    const load = (name: string) =>
+      parseUdoFile(join(projectRoot, 'tests/fixtures/wire/reads', `${name}.udo.json`)).document as UdoDocument;
+    const readonly = (doc: UdoDocument, routeKey = false): UdoDocument => ({
+      ...doc,
+      writes: 'readonly',
+      ...(routeKey
+        ? { routeKey: 'name', fields: { ...doc.fields, name: { ...doc.fields.name!, unique: true } } }
+        : {}),
+    });
+
+    async function bundle(doc: UdoDocument, consumer: string): Promise<string[]> {
+      const companions = Object.fromEntries(
+        Object.entries(await moduleCompanions(doc)).map(([name, contents]) => [`udo/${name}`, contents]),
+      );
+      return typecheck({
+        ...companions,
+        [`udo/${doc.resource}.ts`]: await renderTsModule(doc),
+        [`udo/${doc.resource}.urpc.ts`]: await renderUrpcResource(doc),
+        'lib/urpc/client.ts': await renderUrpcRuntime(),
+        'consumer.ts': consumer,
+      });
+    }
+
+    it('types an unpaginated client without listPage, and listAll as one list request', async () => {
+      for (const doc of [load('Berth'), readonly(load('Berth')), readonly(load('Berth'), true)]) {
+        const out = await renderUrpcResource(doc);
+        expect(out).toContain('  listAll: client.list,');
+        expect(out).not.toMatch(/listPage[(:]/);
+        const diagnostics = await bundle(
+          doc,
+          "import { berth } from './udo/Berth.urpc';\n" +
+            "import { paginated, collectionSchema } from './udo/Berth';\n" +
+            'export async function demo() {\n' +
+            "  const all = await berth.listAll({ q: 'quay' });\n" +
+            '  const name: string = all[0]!.name;\n' +
+            '  const flag: false = paginated;\n' +
+            '  collectionSchema.parse({ data: all });\n' +
+            '  // @ts-expect-error an unpaginated client has no listPage\n' +
+            '  await berth.listPage();\n' +
+            "  // @ts-expect-error q is a string\n" +
+            '  await berth.list({ q: 1 });\n' +
+            '  return { name, flag };\n' +
+            '}\n',
+        );
+        expect(diagnostics).toEqual([]);
+      }
+    });
+
+    it('types a searchable paginated client with q on every list call', async () => {
+      const doc = load('Supplier');
+      const diagnostics = await bundle(
+        doc,
+        "import { supplier } from './udo/Supplier.urpc';\n" +
+          "import { paginated, searchColumns } from './udo/Supplier';\n" +
+          'export async function demo() {\n' +
+          "  const page = await supplier.listPage({ q: 'harbour', page: 2 });\n" +
+          '  const total: number = page.meta.total;\n' +
+          "  const all = await supplier.listAll({ q: 'harbour' });\n" +
+          "  const cols: readonly ('name' | 'email')[] = searchColumns;\n" +
+          '  const flag: true = paginated;\n' +
+          '  return { total, all, cols, flag };\n' +
+          '}\n',
+      );
+      expect(diagnostics).toEqual([]);
+    });
+
+    it('makes one get for listAll of an unpaginated resource, and passes q through', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'udo-urpc-'));
+      mkdirSync(join(dir, 'lib/urpc'), { recursive: true });
+      mkdirSync(join(dir, 'udo'), { recursive: true });
+      const doc = load('Berth');
+      // A runtime bundle without the alias: rewrite '@/lib/urpc/client' to a relative path.
+      writeFileSync(join(dir, 'lib/urpc/client.ts'), await renderUrpcRuntime());
+      writeFileSync(join(dir, 'udo/Berth.ts'), await renderTsModule(doc));
+      for (const [name, contents] of Object.entries(await moduleCompanions(doc))) writeFileSync(join(dir, 'udo', name), contents);
+      writeFileSync(
+        join(dir, 'udo/Berth.urpc.ts'),
+        (await renderUrpcResource(doc)).replace("'@/lib/urpc/client'", "'../lib/urpc/client'"),
+      );
+      const runtime = (await import(join(dir, 'lib/urpc/client.ts'))) as { configureUrpc: (t: unknown) => void };
+      const calls: unknown[] = [];
+      runtime.configureUrpc({
+        get: async (url: string, params?: unknown) => {
+          calls.push([url, params]);
+          return [{ id: 1, name: 'North Quay', length_m: 120 }];
+        },
+        post: async () => ({}),
+        patch: async () => ({}),
+        del: async () => undefined,
+      });
+      const { berth } = (await import(join(dir, 'udo/Berth.urpc.ts'))) as {
+        berth: { listAll(p?: unknown): Promise<unknown[]> };
+      };
+      expect(await berth.listAll({ q: 'quay' })).toHaveLength(1);
+      expect(calls).toEqual([['/api/berths', { q: 'quay' }]]);
+    });
+  });
 });

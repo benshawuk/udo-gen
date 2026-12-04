@@ -44,6 +44,7 @@ class Everything extends Resource
             ->skipRules(backend: ['min'], frontend: ['max']);
         $table->string('code', 8)->format('reference')->unique()->index()->default('none')->renamedFrom('old_code');
         $table->string('slug_thing')->format('slug')->nullable()->inResource(false);
+        $table->string('alt_slug')->nullable();
         $table->string('secret')->hidden()->cast('encrypted');
         $table->enum('status', ['draft', 'live']);
         $table->integer('level')->values([1, 2, 3])->default(null);
@@ -53,6 +54,7 @@ class Everything extends Resource
         $table->foreignId('owner_id')->references('users.id')->cascadeOnDelete()->displayField('name')->belongsTo('holder');
 
         $table->unique(['title', 'code'], 'everything_title_code');
+        $table->exclusive(['slug_thing', 'alt_slug'], required: true);
         $table->index(['status', 'level']);
     }
 

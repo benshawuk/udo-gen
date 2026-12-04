@@ -12,11 +12,19 @@ const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SKILL = readFileSync(join(repo, 'skills/udo-author/SKILL.md'), 'utf8');
 const has = (cmd: string, args: string[]) => spawnSync(cmd, args, { stdio: 'pipe' }).status === 0;
 
-function block(lang: string): string {
-  const section = SKILL.slice(SKILL.indexOf('## One model, four formats'), SKILL.indexOf('## Where custom code goes'));
-  const match = new RegExp('```' + lang + '\\n([\\s\\S]*?)\\n```').exec(section);
-  if (!match) throw new Error(`no ${lang} block in the four-formats section`);
-  return `${match[1]}\n`;
+/** Every block of one language in the four-formats section, in order: one per model. */
+function blocks(lang: string): string[] {
+  const section = SKILL.slice(SKILL.indexOf('## Four formats'), SKILL.indexOf('## Where custom code goes'));
+  const found = [...section.matchAll(new RegExp('```' + lang + '\\n([\\s\\S]*?)\\n```', 'g'))].map((m) => `${m[1]}\n`);
+  if (found.length === 0) throw new Error(`no ${lang} block in the four-formats section`);
+  return found;
+}
+
+/** The file a block names in its leading comment (`// udo/Order.pudo.php`). */
+function fileOf(source: string): string {
+  const named = /\/\/ udo\/(\w+\.(?:udo\.json|pudo\.php|gudo\.go|rudo\.rs))/.exec(source);
+  if (!named) throw new Error(`a block names no udo/ file:\n${source}`);
+  return named[1]!;
 }
 
 /** Drop $schema and spell out the defaults, so an explicit and an omitted default compare equal. */
@@ -65,7 +73,8 @@ describe('skills/udo-author/SKILL.md', () => {
               if (/^\s*(\/\/|\*|\/\*)/.test(line)) return;
               for (const m of line.matchAll(/(['`"])((?:(?!\1).)*)\1/g)) {
                 const text = m[2]!;
-                if (/^\s*(\/\/|\*)/.test(text)) continue;
+                // A comment written into generated code, indented with spaces or a \t escape.
+                if (/^(?:\s|\\t)*(\/\/|\*)/.test(text)) continue;
                 if (/(?<!udo-gen\/)(?<![\w/])docs\/(backends|authoring|WIRE|specs)/.test(text)) bare.push(`${path}:${i + 1}: ${text}`);
               }
             });
@@ -82,27 +91,39 @@ describe('skills/udo-author/SKILL.md', () => {
     writeFileSync(path, contents);
     return path;
   };
-  const json = () => {
-    const result = parseUdoFile(write('Order.udo.json', block('jsonc')));
+  const models = blocks('jsonc').map((source) => {
+    const result = parseUdoFile(write(fileOf(source), source));
     expect(result.ok, result.ok ? '' : result.errors.join('\n')).toBe(true);
     return result.ok ? normalise(result.document) : {};
-  };
-
-  it('the JSON example is a valid UDO', () => {
-    expect(json().resource).toBe('Order');
   });
 
-  const formats: [string, string, string, boolean][] = [
-    ['PUDO', 'php', 'Order.pudo.php', has('php', ['-v'])],
-    ['GUDO', 'go', 'Order.gudo.go', has('go', ['version'])],
-    ['RUDO', 'rust', 'Order.rudo.rs', has(process.env.UDO_CARGO ?? 'cargo', ['--version'])],
+  it('the JSON examples are valid UDOs: Order and Tag', () => {
+    expect(models.map((m) => m.resource)).toEqual(['Order', 'Tag']);
+  });
+
+  it('the examples use the index and exclusive keys: search, scopes, paginate: false and an exclusive group', () => {
+    const controllers = models.map((m) => m.controller as Record<string, unknown>);
+    expect(controllers.some((c) => Array.isArray(c.search))).toBe(true);
+    expect(controllers.some((c) => Array.isArray(c.scopes))).toBe(true);
+    expect(controllers.some((c) => c.paginate === false)).toBe(true);
+    expect(models.some((m) => Array.isArray(m.exclusive))).toBe(true);
+  });
+
+  const formats: [string, string, boolean][] = [
+    ['PUDO', 'php', has('php', ['-v'])],
+    ['GUDO', 'go', has('go', ['version'])],
+    ['RUDO', 'rust', has(process.env.UDO_CARGO ?? 'cargo', ['--version'])],
   ];
-  for (const [label, lang, file, available] of formats) {
-    (available ? it : it.skip)(`the ${label} example declares the same document`, () => {
-      const result = parseUdoFile(write(file, block(lang)));
-      expect(result.ok, result.ok ? '' : result.errors.join('\n')).toBe(true);
-      if (!result.ok) return;
-      expect(normalise(result.document)).toEqual(json());
-    }, 300_000);
+  for (const [label, lang, available] of formats) {
+    (available ? it : it.skip)(`the ${label} examples declare the same documents`, () => {
+      const sources = blocks(lang);
+      expect(sources.length).toBe(models.length);
+      sources.forEach((source, i) => {
+        const result = parseUdoFile(write(fileOf(source), source));
+        expect(result.ok, result.ok ? '' : result.errors.join('\n')).toBe(true);
+        if (!result.ok) return;
+        expect(normalise(result.document)).toEqual(models[i]);
+      });
+    }, 600_000);
   }
 });

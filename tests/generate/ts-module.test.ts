@@ -103,8 +103,9 @@ describe('renderTsModule', () => {
   it('contains the expected top-level exports', async () => {
     const output = await renderTsModule(sample);
     expect(output).toContain("import { z } from 'zod';");
-    expect(output).toContain('export const createSchema');
-    expect(output).toContain('export const updateSchema = createSchema.partial();');
+    expect(output).toContain('export const createFields = z.object({');
+    expect(output).toContain('export const createSchema = createFields;');
+    expect(output).toContain('export const updateSchema = createFields.partial();');
     expect(output).toContain('export type Create = z.infer<typeof createSchema>;');
     expect(output).toContain('export type Shape = {');
     expect(output).toContain("export const endpoint = '/api/products'");

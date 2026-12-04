@@ -3,6 +3,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import type { ProjectConfig } from '../config.js';
 import { loadProjectConfig, resolveFrontendSettings } from '../config.js';
 import type { UdoDocument } from '../types.js';
+import { tenantColumn } from '../utils/doc.js';
 import {
   appliesToDoc,
   getFrontend,
@@ -154,6 +155,23 @@ export interface RunSetup {
   ctx: ArtifactContext;
 }
 
+/**
+ * A UDO that is valid on its own but cannot be generated in this project (it
+ * clashes with udo/config.json): reported against the UDO's file and a JSON
+ * pointer into it, like a schema error.
+ */
+export class UdoDocumentError extends Error {
+  constructor(
+    readonly resource: string,
+    readonly pointer: string,
+    message: string,
+    readonly hint: string,
+  ) {
+    super(message);
+    this.name = 'UdoDocumentError';
+  }
+}
+
 export function resolveRun(doc: UdoDocument, options: GenOptions): RunSetup {
   const root = resolve(options.out);
   const config = options.config ?? loadProjectConfig(root);
@@ -165,6 +183,20 @@ export function resolveRun(doc: UdoDocument, options: GenOptions): RunSetup {
     throw new Error(
       `Unknown frontend target '${targetName}'. Known: ${frontendNames().join(', ')}`,
     );
+  }
+  // The tenant key is the server's (WIRE 9.1), which only the config can say.
+  const tenant = (doc.exclusive ?? []).length > 0 ? tenantColumn(doc, config) : null;
+  if (tenant !== null) {
+    (doc.exclusive ?? []).forEach((group, g) => {
+      const i = group.columns.indexOf(tenant);
+      if (i === -1) return;
+      throw new UdoDocumentError(
+        doc.resource,
+        `/exclusive/${g}/columns/${i}`,
+        `${doc.resource}: the tenant key '${tenant}' is set by the server, never by the client, so it cannot be in an exclusive group.`,
+        `Take '${tenant}' out of the group.`,
+      );
+    });
   }
   const ctx: ArtifactContext = {
     doc,

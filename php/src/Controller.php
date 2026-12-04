@@ -20,6 +20,7 @@ class Controller
     private ?string $defaultSort = null;
     private ?int $pageSize = null;
     private ?string $ownedBy = null;
+    private bool $paginate = true;
 
     public static function auto(): static
     {
@@ -33,14 +34,14 @@ class Controller
         return $this;
     }
 
-    /** Named scopes applied to the index query. */
+    /** Named scopes the index always applies, each a local scope you write (docs/WIRE.md 10.2). */
     public function scopes(string ...$scopes): static
     {
         $this->scopes = array_merge($this->scopes, $scopes);
         return $this;
     }
 
-    /** Columns searched by ?q= on index(). */
+    /** Text columns index() searches with ?q=, ignoring case. */
     public function search(string ...$columns): static
     {
         $this->search = array_merge($this->search, $columns);
@@ -57,7 +58,24 @@ class Controller
     /** paginate(N) on index(). */
     public function pageSize(int $size): static
     {
+        if (! $this->paginate) {
+            throw new \LogicException('unpaginated() returns the whole collection, so it takes no pageSize().');
+        }
         $this->pageSize = $size;
+        return $this;
+    }
+
+    /**
+     * index() returns the whole collection as {"data": [...]}, with no links
+     * or meta. For collections bounded by the product (a team's boards),
+     * never ones that grow with time (messages).
+     */
+    public function unpaginated(): static
+    {
+        if ($this->pageSize !== null) {
+            throw new \LogicException('unpaginated() returns the whole collection, so it takes no pageSize().');
+        }
+        $this->paginate = false;
         return $this;
     }
 
@@ -82,6 +100,7 @@ class Controller
         if ($this->defaultSort !== null) $out['defaultSort'] = $this->defaultSort;
         if ($this->pageSize !== null) $out['pageSize'] = $this->pageSize;
         if ($this->ownedBy !== null) $out['ownedBy'] = $this->ownedBy;
+        if (! $this->paginate) $out['paginate'] = false;
         return $out;
     }
 }

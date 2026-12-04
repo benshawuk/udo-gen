@@ -168,6 +168,18 @@ export function hintFor(path: string | null, message: string): string | null {
     return 'Name the resource in PascalCase (Product, OrderItem).';
   }
   if (/is not a declared field/.test(message)) return 'Declare that field under fields, or correct the name.';
+  // controller.search, paginate and exclusive groups (docs/WIRE.md sections 7.4, 8.7 and 10.1).
+  if (/is listed twice/.test(message)) return 'Remove the repeat.';
+  if (path?.startsWith('/controller/search/') && /search (would|reads)/.test(message)) {
+    return 'Remove it from controller.search: search only text columns the API sends.';
+  }
+  if (/paginate: false returns the whole collection/.test(message)) return 'Remove pageSize, or paginate: false.';
+  if (/must be nullable: true to be left empty/.test(message)) return 'Add nullable: true to that field.';
+  if (/may not declare a default: a row that fills another column/.test(message)) return 'Remove the default from that field.';
+  if (/is already in exclusive group/.test(message)) return 'Keep the column in one exclusive group only.';
+  if (path?.startsWith('/exclusive/') && /cannot be in an exclusive group|checked on update against the stored value/.test(message)) {
+    return 'Take that column out of the group.';
+  }
   if (/must be unique: true/.test(message)) return 'Add unique: true to that field.';
   if (/must not be nullable/.test(message)) return 'Remove nullable: true from that field.';
   if (/must be required: true/.test(message)) return 'Add required: true to that field.';

@@ -5,15 +5,14 @@ declare(strict_types=1);
 namespace Database\Factories;
 
 use App\Models\<%= it.resource %>;
-use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
- * @extends Factory<<%= it.resource %>>
+ * @extends \Illuminate\Database\Eloquent\Factories\Factory<<%= it.resource %>>
  *
  * Auto-generated from the <%= it.resource %> UDO by udo-gen.
  * Override defaults at the call site (e.g. ::factory()->state(['code' => '1234'])).
  */
-class <%= it.resource %>Factory extends Factory
+class <%= it.resource %>Factory extends \Illuminate\Database\Eloquent\Factories\Factory
 {
     /** @var class-string<\Illuminate\Database\Eloquent\Model> */
     protected $model = <%= it.resource %>::class;

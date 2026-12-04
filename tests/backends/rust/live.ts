@@ -83,8 +83,14 @@ const PROJECT_CONFIG = {
 /** The user every request names in `X-Udo-User` (docs/WIRE.md section 12: user 7). */
 const USER_HEADER = { 'X-Udo-User': '7' };
 
-/** A request guard a developer would write: the user whose id `X-Udo-User` names. */
-const TEST_GUARD = `//! The live check's request guard: the user whose id the \`X-Udo-User\` header names.
+/**
+ * A request guard a developer would write: the user whose id `X-Udo-User` names. The relation
+ * write replay's guest (`X-Udo-User: guest`, tests/support/pivot-replay.ts) is let through the
+ * routes' auth middleware as user 7, and the user hook (USER_HOOK_GUEST) then reports no user,
+ * so the handlers run as on an unguarded route, where PHP and Go replay the same exchanges.
+ */
+const TEST_GUARD = `//! The live check's request guard: the user whose id the \`X-Udo-User\` header names, and user 7
+//! for the relation write replay's guest, whom the user hook then reports as no user.
 
 use laravel::auth::RequestGuard;
 use laravel::container::singleton;
@@ -99,13 +105,23 @@ impl RequestGuard for HeaderUser {
     type User = User;
 
     async fn user(&self, request: &Request) -> laravel::Result<Option<User>> {
-        let Some(id) = request.header("x-udo-user").and_then(|id| id.parse::<u64>().ok()) else {
+        let header = request.header("x-udo-user");
+        let id = if header == Some("guest") {
+            Some(7)
+        } else {
+            header.and_then(|id| id.parse::<u64>().ok())
+        };
+        let Some(id) = id else {
             return Ok(None);
         };
         User::query().filter(User::id.eq(id)).first().await
     }
 }
 `;
+
+/** The scaffolded user hook's first lines, and the guest check the live check puts before them (see TEST_GUARD). */
+const USER_HOOK = 'pub async fn current_user_id(request: &Request) -> laravel::Result<Option<u64>> {\n';
+const USER_HOOK_GUEST = `${USER_HOOK}    if request.header("x-udo-user") == Some("guest") {\n        return Ok(None);\n    }\n`;
 
 /**
  * An override a developer might write: it validates with \`request.validate()\` instead of
@@ -570,12 +586,14 @@ export async function runLive(options: { keep?: boolean; drivers?: Driver[] } = 
     steps.push({ name: 'a second udo gen changes no Rust file (idempotent)', ok: again.ok && rewrites.length === 0, detail: rewrites.join('\n') });
 
     // What a developer adds: the tenant (3, the scenario's), a request guard, a model accessor
-    // and an overriding handler. The user hook stays as udo-gen scaffolded it.
+    // and an overriding handler. The user hook stays as udo-gen scaffolded it, but for the
+    // relation write replay's guest (see TEST_GUARD).
     const hooksPath = join(app, 'src', 'udo', 'hooks.rs');
     const hooks = readFileSync(hooksPath, 'utf8');
     const tenantStub = '    let message = "Say how to find the current tenant in src/udo/hooks.rs.";\n    Err(laravel::abort_with(500, message))';
     steps.push({ name: 'the scaffolded hooks hold the tenant stub to replace', ok: hooks.includes(tenantStub), detail: '' });
-    writeFileSync(hooksPath, hooks.replace(tenantStub, '    Ok(3)'));
+    steps.push({ name: 'the scaffolded hooks hold the user hook', ok: hooks.includes(USER_HOOK), detail: '' });
+    writeFileSync(hooksPath, hooks.replace(tenantStub, '    Ok(3)').replace(USER_HOOK, USER_HOOK_GUEST));
     writeFileSync(join(app, 'src', 'udo', 'test_guard.rs'), TEST_GUARD);
     const udoMod = join(app, 'src', 'udo', 'mod.rs');
     writeFileSync(udoMod, `pub mod test_guard;\n\n${readFileSync(udoMod, 'utf8')}`);

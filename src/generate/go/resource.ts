@@ -12,6 +12,7 @@ import {
 } from '../../utils/doc.js';
 import { deriveBelongsTo, pascalToSnake, snakeToCamel, snakeToPascal, singularize } from '../../utils/naming.js';
 import { pivotSpec, pivotTypeName } from '../../utils/pivot.js';
+import { relatedTenantKey } from '../pivot-writes.js';
 import { goName, goNameFromCamel, goSnake, handlerPackage, modelFile, routeParam, routePath, tableOf, type ModelInfo } from './names.js';
 import { goType, goValue, modelPointer, STRING_TYPES, type GoType, type GoValueStruct } from './types.js';
 
@@ -142,6 +143,8 @@ export interface GoResource {
   tenant: string | null;
   ownedBy: string | null;
   scopeParents: boolean;
+  /** The project's tenant key when this resource is outside tenancy (see relatedTenantKey), else null. */
+  relatedTenantKey: string | null;
   defaultSort: { column: string; desc: boolean } | null;
   pageSize: number;
   writes: 'open' | 'readonly' | 'custom';
@@ -468,6 +471,7 @@ export function buildGoResource(
     tenant,
     ownedBy: ownedByColumn(doc),
     scopeParents: tenant !== null && tenantParentValidation(doc, config),
+    relatedTenantKey: relatedTenantKey(doc, config),
     defaultSort,
     pageSize: knobs.pageSize,
     writes: doc.writes ?? 'open',

@@ -617,7 +617,8 @@ describe('laravel-go backend: review fixes, relations, handlers and routes', () 
     expect(handlers).toContain('WithQuery("members", func(q *model.Builder[models.Member]) *model.Builder[models.Member] {\n\t\t\tif !hasTenant {');
     expect(handlers).toContain('\t\t\treturn q.WhereEq("members.organisation_id", tenant)');
     expect(handlers).toContain('\t\t\tq = q.WhereNull("clients.deleted_at")');
-    expect(handlers).toContain('\t\tWith("badges")');
+    // A belongsToMany loads through OwnRows, which keeps an owned related model's rows the user's own (WIRE 5.4).
+    expect(handlers).toContain('\t\tWithQuery("badges", func(q *model.Builder[models.Badge]) *model.Builder[models.Badge] {\n\t\t\tq = udogen.OwnRows(q, "badges", user, signedIn)');
     expect(read(root, 'models/member_udo.go')).toContain('model:"belongs_to,foreign_key=squad_id,scope=WithoutTrashed"');
     const forms = read(root, 'handlers/members/forms_udo.go');
     expect(forms).toContain('udogen.ExistsInTenant("squads", "id", "organisation_id", tenant)');

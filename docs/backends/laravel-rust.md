@@ -86,8 +86,12 @@ file stays (the developer's handler module may still re-export it) and the warni
   the developer's: they stay in the generated `{table}_input.rs`.
 - **Owned related models.** A model whose UDO declares `controller.ownedBy` sets `OWNED` and
   `owned_by` in its `TenantScope`, so a relation write elsewhere links only the current user's
-  rows (`runtime::exists_related`, validated with `runtime::validate_as`). A model of your own
-  that is owned sets them by hand.
+  rows (`runtime::exists_related`, validated with `runtime::validate_as`), and every
+  belongsToMany to it loads only theirs. A model of your own that is owned sets them by hand.
+- **Tenant-scoped related models.** A tenant-scoped model sets `TENANTED` in its `TenantScope`,
+  so a relation write from a resource outside tenancy reads its ids in the current tenant (the
+  handler reads the tenant hook only then). A model of your own with a tenant key sets it by
+  hand alongside `in_tenant`.
 - **Tenancy and the user.** `src/udo/hooks.rs` (below).
 
 Module declarations are kept sorted the way `rustfmt` sorts them, so `cargo fmt --check` stays

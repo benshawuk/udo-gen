@@ -53,14 +53,27 @@ export const idsBody = (w: GoPivotWrite) => `${w.name}IDs`;
 export const linksFunc = (w: GoPivotWrite) => `${w.name.charAt(0).toLowerCase()}${w.name.slice(1)}Links`;
 
 /**
- * The existence rule for one related id: in the current tenant, or on the related table directly
- * (soft-deleted rows included, as Laravel's exists rule reads it), and either way only among the
- * current user's rows when the related model is owned. It reads `user` and `signedIn`, and
- * under tenancy `tenant`: see `userLine`.
+ * The tenant key a related id is read in (InTenant): this resource's own under tenancy with
+ * parent validation, else the project's when this resource is outside tenancy and the related
+ * model is tenant-scoped (its table has the key), so a write from outside tenancy never links
+ * another tenant's row; null when the related table is read directly.
+ */
+export function relatedTenant(r: GoResource, w: GoPivotWrite): string | null {
+  if (r.scopeParents) return r.tenant;
+  const key = r.relatedTenantKey;
+  return key !== null && r.models.get(w.rel.model)?.columns.has(key) ? key : null;
+}
+
+/**
+ * The existence rule for one related id: in the current tenant (see relatedTenant), or on the
+ * related table directly (soft-deleted rows included, as Laravel's exists rule reads it), and
+ * either way only among the current user's rows when the related model is owned. It reads
+ * `user` and `signedIn`, and in a tenant `tenant`: see `userLine`.
  */
 export function existsRule(r: GoResource, w: GoPivotWrite): string {
   const base = `udogen.ExistsRelated[models.${w.rel.model}](${goString(w.rel.table)}, user, signedIn)`;
-  return r.scopeParents ? `${base}.InTenant(${goString(r.tenant!)}, tenant)` : base;
+  const tenant = relatedTenant(r, w);
+  return tenant !== null ? `${base}.InTenant(${goString(tenant)}, tenant)` : base;
 }
 
 /** The line that gives a Rules method the current user, for existsRule. */
@@ -115,7 +128,7 @@ export function relationFormItems(
   };
   for (const w of writes) {
     const exists = existsRule(r, w);
-    const scoped = r.scopeParents;
+    const scoped = relatedTenant(r, w) !== null;
     imports.add('go.laravel.com/validation/rule');
     imports.add(`${r.module}/udogen`);
     imports.add(`${r.module}/models`);
@@ -230,7 +243,7 @@ export function payloadRuleLines(r: GoResource, imports: Set<string>): { lines: 
     if (!w.write.items) {
       imports.add(`${r.module}/models`);
       const exists = existsRule(r, w);
-      if (r.scopeParents) usesTenant = true;
+      if (relatedTenant(r, w) !== null) usesTenant = true;
       usesUser = true;
       each = `, rule.Each(${exists}).Invalid("The :attribute field must be an integer.")`;
     }

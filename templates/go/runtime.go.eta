@@ -1212,12 +1212,12 @@ func ownerOf[M any]() string {
 }
 
 // OwnRows narrows q, a query of the related model M whose table is table, to
-// the rows the current user may see through a written relation (docs/WIRE.md
+// the rows the current user may see through a belongsToMany (docs/WIRE.md
 // section 5.4): when M's resource is owned (controller.ownedBy, which its
 // UdoOwnedBy names), only the user's rows, and none for a guest; any other
-// model's rows as they are. A relation write's answer and the eager loads of
-// a written relation read through it, so a row another user owns and has
-// linked to a shared parent is never answered.
+// model's rows as they are. A relation write's answer and the eager load of
+// every belongsToMany, written or not, read through it, so a row another
+// user owns and has linked to a shared parent is never answered.
 func OwnRows[M any](q *model.Builder[M], table string, user int64, signedIn bool) *model.Builder[M] {
 	owner := ownerOf[M]()
 	if owner == "" {

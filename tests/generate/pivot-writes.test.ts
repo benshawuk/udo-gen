@@ -66,7 +66,8 @@ function skeleton(backend: string): string {
 
 async function generateAll(backend: string, root = skeleton(backend)): Promise<{ root: string; plans: PlannedAction[][] }> {
   const plans: PlannedAction[][] = [];
-  for (const name of ['Note', 'Author', 'Label', 'Board']) {
+  // Note again last, so its shelves relation finds the Shelf model (laravel-go).
+  for (const name of ['Note', 'Author', 'Label', 'Board', 'Shelf', 'Note']) {
     plans.push(await planAndGenerate(load(name), { out: root, backend, now: NOW, reactPage: false }));
   }
   return { root, plans };
@@ -134,7 +135,7 @@ describe('relation writes: Laravel', () => {
         "            'note_ids.*' => ['bail', 'integer', $this->existsRelatedItem(\\App\\Models\\Note::class, true)],",
       ].join('\n'),
     );
-    expect(php).toContain('protected function existsRelatedItem(string $model, bool $scoped): \\Closure');
+    expect(php).toContain('protected function existsRelatedItem(string $model, bool $scoped, ?string $tenantKey = null): \\Closure');
     expect(php).toContain("$fail('validation.exists')->translate(['attribute' => $attribute]);");
     // A related model whose resource is ownedBy has only the current user's rows, and a guest none,
     // not even one whose owner is null.
@@ -218,6 +219,51 @@ describe('relation writes: Laravel', () => {
     expect(author).toContain("        $author->load([\n            'follows' => fn ($query) => $this->udoOwnRelated($query),\n        ]);");
     const plain = await renderControllerBase({ ...load('Author'), relationships: {} }, CONFIG);
     expect(plain).toContain("$author->load(['follows']);");
+  });
+
+  it('loads an owned related model\'s rows through every belongsToMany it eager-loads, whichever side writes the pivot', async () => {
+    // Shelf declares the pivot Note.shelves writes, without sync, and eager-loads it.
+    const shelf = load('Shelf');
+    const php = await renderControllerBase(shelf, CONFIG);
+    const loads = "[\n            'notes' => fn ($query) => $this->udoOwnRelated($query),\n        ]";
+    expect(php).toContain(`        $query->with(${loads});`);
+    expect(php).toContain(`        $shelf->load(${loads});`);
+    expect(php).toContain('    protected function udoOwnRelated(');
+    // Only a belongsToMany is narrowed: any other kind on a dotted path is left as it is.
+    expect(php).toContain(
+      "        if ($relation instanceof \\Illuminate\\Database\\Eloquent\\Relations\\BelongsToMany && method_exists($related, 'udoOwnedBy')) {",
+    );
+    // A dotted entry loads every relation on its path, each listed through udoOwnRelated.
+    const dotted = await renderControllerBase({ ...shelf, controller: { mode: 'auto', eagerLoad: ['notes.shelves'] } }, CONFIG);
+    expect(dotted).toContain(
+      "        $shelf->load([\n            'notes' => fn ($query) => $this->udoOwnRelated($query),\n            'notes.shelves' => fn ($query) => $this->udoOwnRelated($query),\n        ]);",
+    );
+    // A path through a relation of another kind lists that one as it is, and the rest narrowed.
+    const board = load('Board');
+    const through = await renderControllerBase(
+      { ...board, relationships: { ...board.relationships, owner: { type: 'hasOne', model: 'Author' } }, controller: { mode: 'auto', eagerLoad: ['owner.notes', 'notes', 'notes.shelves'] } },
+      CONFIG,
+    );
+    expect(through).toContain(
+      "        $board->load([\n            'owner.notes' => fn ($query) => $this->udoOwnRelated($query),\n            'notes' => fn ($query) => $this->udoOwnRelated($query),\n            'notes.shelves' => fn ($query) => $this->udoOwnRelated($query),\n        ]);",
+    );
+    // No belongsToMany and no dotted path: the one-line list as before.
+    const plain = await renderControllerBase({ ...board, controller: { mode: 'auto', eagerLoad: ['owner'] }, relationships: { owner: { type: 'hasOne', model: 'Author' } } }, CONFIG);
+    expect(plain).toContain("$board->load(['owner']);");
+    expect(plain).not.toContain('udoOwnRelated');
+  });
+
+  it('reads a related id in the tenant from outside tenancy when the related model is tenant-scoped', async () => {
+    const php = await renderControllerBase(load('Note'), CONFIG);
+    expect(php).toContain("'ids.*' => ['bail', 'integer', $this->existsRelatedItem(\\App\\Models\\Shelf::class, false, 'organisation_id')],");
+    expect(php).toContain('            $scoped = $scoped || ($tenantKey !== null && $this->udoTenantScoped($model, $tenantKey));');
+    expect(php).toContain(
+      '        return $known[$model] ??= $related->getConnection()->getSchemaBuilder()->hasColumn($related->getTable(), $tenantKey);',
+    );
+    // Without project tenancy, or with parent validation off, the related table is read directly.
+    expect(await renderControllerBase(load('Note'))).toContain('$this->existsRelatedItem(\\App\\Models\\Shelf::class, false)],');
+    const off = { tenant: { key: 'organisation_id', parentValidation: false } };
+    expect(await renderControllerBase(load('Note'), off)).toContain('$this->existsRelatedItem(\\App\\Models\\Shelf::class, false)],');
   });
 
   it('leaves a UDO without relation writes byte-identical', async () => {
@@ -344,8 +390,9 @@ describe('relation writes: Laravel', () => {
     expect(base).toContain("    public static function udoOwnedBy(): string\n    {\n        return 'user_id';\n    }");
     expect(readFileSync(join(root, 'app/Models/Generated/AuthorBase.php'), 'utf8')).not.toContain('udoOwnedBy');
     const controller = readFileSync(join(root, 'app/Http/Controllers/Generated/AuthorControllerBase.php'), 'utf8');
-    expect(controller).toContain("'ids.*' => ['bail', 'integer', $this->existsRelatedItem(\\App\\Models\\Note::class, false)],");
-    expect(controller).toContain('protected function existsRelatedItem(string $model, bool $scoped): \\Closure');
+    // Outside tenancy, with the project's tenant key: read through the model when its table has the key.
+    expect(controller).toContain("'ids.*' => ['bail', 'integer', $this->existsRelatedItem(\\App\\Models\\Note::class, false, 'organisation_id')],");
+    expect(controller).toContain('protected function existsRelatedItem(string $model, bool $scoped, ?string $tenantKey = null): \\Closure');
   });
 
   it('passes the pivot keys a self relation names to belongsToMany', async () => {
@@ -574,6 +621,21 @@ describe('relation writes: laravel-go', () => {
     expect(sync).toContain('return Attach(ctx, m, p, parentID, links)');
   });
 
+  it('loads the user\'s own notes through a pivot written from the other side, and reads a tenant-scoped related id in the tenant', async () => {
+    const { root } = await generateAll('laravel-go');
+    const shelves = readFileSync(join(root, 'handlers/shelves/shelves_udo.go'), 'utf8');
+    expect(shelves).toContain(
+      '\tuser, signedIn := hooks.CurrentUser(r)\n\n\treturn query.\n\t\tWithQuery("notes", func(q *model.Builder[models.Note]) *model.Builder[models.Note] {\n\t\t\tq = udogen.OwnRows(q, "notes", user, signedIn)',
+    );
+    // Note is outside tenancy; Shelf is tenant-scoped, so its ids are read in the tenant.
+    const notes = readFileSync(join(root, 'handlers/notes/forms_udo.go'), 'utf8');
+    expect(notes).toContain(
+      '\ttenant, _ := hooks.CurrentTenant(r)\n\tuser, signedIn := hooks.CurrentUser(r)\n\n\treturn validation.For(f,\n\t\trule.Field(&f.IDs, rule.Present, rule.Each(udogen.ExistsRelated[models.Shelf]("shelves", user, signedIn).InTenant("organisation_id", tenant)).',
+    );
+    // Author is outside tenancy too, but its related models are not tenant-scoped.
+    expect(readFileSync(join(root, 'handlers/authors/forms_udo.go'), 'utf8')).not.toContain('InTenant');
+  });
+
   it('keeps the relation bodies generated under request: "custom"', async () => {
     const { root } = await generateAll('laravel-go');
     const custom = { ...load('Author'), request: 'custom' as const, writes: 'readonly' as const };
@@ -647,7 +709,8 @@ describe('relation writes: laravel-rust', () => {
     );
     const input = readFileSync(join(root, 'src/http/handlers/generated/authors_input.rs'), 'utf8');
     expect(input).toContain('pub struct NotesIdExists;');
-    expect(input).toContain('        runtime::exists_related(field, find, false).await');
+    // Outside tenancy, in the tenant only when the related model is tenant-scoped (Note is not).
+    expect(input).toContain('        runtime::exists_related(field, find, Note::TENANTED).await');
     const handlers = readFileSync(join(root, 'src/http/handlers/generated/boards.rs'), 'utf8');
     expect(handlers).toContain('wire::validate_as(&request, Some(tenant), user).await?');
     expect(handlers).toContain('        let mut linked: Vec<u64> = rows.iter().map(|row| row.id).collect();');
@@ -667,6 +730,33 @@ describe('relation writes: laravel-rust', () => {
     expect(handlers).toContain('use crate::udo::runtime::TenantScope;');
     const runtime = readFileSync(join(root, 'src/udo/runtime.rs'), 'utf8');
     expect(runtime).toContain('pub async fn exists_related<M, F>(');
+  });
+
+  it('loads the user\'s own notes through a pivot written from the other side, and reads a tenant-scoped related id in the tenant', async () => {
+    const { root } = await generateAll('laravel-rust');
+    const shelves = readFileSync(join(root, 'src/http/handlers/generated/shelves.rs'), 'utf8');
+    expect(shelves).toContain('    query = query.with(Shelf::notes.query(wire::related_own(Some(tenant), user)));');
+    expect(shelves).toContain('    let user = crate::udo::hooks::current_user_id(&request).await?;');
+    expect(readFileSync(join(root, 'src/models/generated/shelf.rs'), 'utf8')).toContain(
+      '    const TENANTED: bool = true;\n\n    fn in_tenant(query: Builder<Self>, tenant: u64) -> Builder<Self> {',
+    );
+    expect(readFileSync(join(root, 'src/models/generated/note.rs'), 'utf8')).not.toContain('TENANTED');
+    // Note is outside tenancy: a Shelf id is read in the tenant, which is read only for a tenant-scoped related model.
+    expect(readFileSync(join(root, 'src/http/handlers/generated/notes_input.rs'), 'utf8')).toContain(
+      '        runtime::exists_related(field, find, Shelf::TENANTED).await',
+    );
+    const notes = readFileSync(join(root, 'src/http/handlers/generated/notes.rs'), 'utf8');
+    expect(notes).toContain(
+      [
+        '    let tenant = if Shelf::TENANTED {',
+        '        Some(crate::udo::hooks::current_tenant(&request).await?)',
+        '    } else {',
+        '        None',
+        '    };',
+        '    let input: ShelvesIds = wire::validate_as(&request, tenant, user).await?;',
+      ].join('\n'),
+    );
+    expect(readFileSync(join(root, 'src/udo/runtime.rs'), 'utf8')).toContain('    const TENANTED: bool = false;');
   });
 
   it('keeps the relation bodies generated under request: "custom"', async () => {

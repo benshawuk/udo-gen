@@ -2,8 +2,11 @@
      * Existence check for one related id of a relation write (udo-gen
      * docs/WIRE.md section 5.4). Scoped, it reads through the related model,
      * so its global scopes apply: another tenant's row and a soft-deleted one
-     * do not exist. Otherwise it reads the related table directly, as the
-     * plain exists rule does. Either way, when the related model's resource is
+     * do not exist. Given the project's tenant key (a resource outside
+     * tenancy), it reads so too whenever the related table has that column,
+     * so a write from outside tenancy never links another tenant's row.
+     * Otherwise it reads the related table directly, as the plain exists rule
+     * does. Either way, when the related model's resource is
      * owned (`controller.ownedBy`, which its udoOwnedBy() names), only a row
      * the current user owns exists, and none for a guest (not even one whose
      * owner is null), so a write never links, or answers, another user's row.
@@ -12,9 +15,10 @@
      *
      * @param  class-string<\Illuminate\Database\Eloquent\Model>  $model
      */
-    protected function existsRelatedItem(string $model, bool $scoped): \Closure
+    protected function existsRelatedItem(string $model, bool $scoped, ?string $tenantKey = null): \Closure
     {
-        return function (string $attribute, mixed $value, \Closure $fail) use ($model, $scoped): void {
+        return function (string $attribute, mixed $value, \Closure $fail) use ($model, $scoped, $tenantKey): void {
+            $scoped = $scoped || ($tenantKey !== null && $this->udoTenantScoped($model, $tenantKey));
             $query = $scoped ? $model::query() : (new $model())->newQueryWithoutScopes();
             if (method_exists($model, 'udoOwnedBy')) {
                 $user = auth()->id();
@@ -29,4 +33,18 @@
                 $fail('validation.exists')->translate(['attribute' => $attribute]);
             }
         };
+    }
+
+    /**
+     * Whether a related model is tenant-scoped: its table has the project's
+     * tenant key column. Read once per model.
+     *
+     * @param  class-string<\Illuminate\Database\Eloquent\Model>  $model
+     */
+    protected function udoTenantScoped(string $model, string $tenantKey): bool
+    {
+        static $known = [];
+        $related = new $model();
+
+        return $known[$model] ??= $related->getConnection()->getSchemaBuilder()->hasColumn($related->getTable(), $tenantKey);
     }

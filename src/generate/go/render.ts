@@ -9,7 +9,6 @@ import {
   goPayloadWrites,
   payloadFields,
   pivotVars,
-  writtenRelations,
   payloadRuleLines,
   userLine,
   relationActions,
@@ -983,15 +982,16 @@ export function renderHandlers(r: GoResource): string {
 
   if (eager.length > 0) {
     const tenantNeeded = eager.some((rel) => rel.tenantColumn !== null);
-    // A written relation's rows of an owned related model are the user's own (udogen.OwnRows).
-    const written = new Set(writtenRelations(r));
-    const userNeeded = eager.some((rel) => written.has(rel.key));
+    // A belongsToMany's rows of an owned related model are the user's own (udogen.OwnRows),
+    // whichever side writes the pivot (docs/WIRE.md 5.4).
+    const ownable = new Set(eager.filter((rel) => rel.pivot).map((rel) => rel.key));
+    const userNeeded = ownable.size > 0;
     if (tenantNeeded || userNeeded) imports.add(`${r.module}/udogen/hooks`);
     L.push("// udoWith eager-loads the UDO's eagerLoad relations for index and show. A");
     L.push("// related model's soft-deleted rows and other tenants' rows are left out, as");
     L.push("// its global scopes leave them out in PHP (a soft-deleting udo-gen model");
     L.push(`// does it through its ${SOFT_DELETE_SCOPE} scope, named in the relation's tag),`);
-    L.push("// and a written relation of an owned related model loads the user's rows only.");
+    L.push("// and a belongsToMany of an owned related model loads the user's rows only.");
     L.push(`func udoWith(r *web.Request, query *model.Builder[${M}]) *model.Builder[${M}] {`);
     if (tenantNeeded) L.push('\ttenant, hasTenant := hooks.CurrentTenant(r)');
     if (userNeeded) L.push(userLine);
@@ -1000,7 +1000,7 @@ export function renderHandlers(r: GoResource): string {
     L.push('\treturn query.');
     eager.forEach((rel, i) => {
       const end = i === eager.length - 1 ? '' : '.';
-      const own = written.has(rel.key);
+      const own = ownable.has(rel.key);
       if (!rel.filterDeleted && rel.tenantColumn === null && !own) {
         L.push(`\t\tWith(${goString(rel.loadName)})${end}`);
         return;

@@ -184,7 +184,9 @@ Laravel PHP way by itself:
   `Boolean` (Laravel's six values only), `Date` (a day, a date and time, or an
   instant), `Array`, `ExistsInTenant` and `WhenUUID`, and `ExistsRelated`,
   a relation write's check of a related id, which keeps an `ownedBy` model
-  (its `UdoOwnedBy` method) to the current user's rows;
+  (its `UdoOwnedBy` method) to the current user's rows, and `OwnRows`, which
+  does the same for every belongsToMany's eager load and a relation write's
+  answer;
 - `Attach`, a relation write's attach, which never detaches;
 - `Hash`, Laravel's `hashed` cast on write;
 - `NotFound`, `Message`, `RouteKey`, `Now`.

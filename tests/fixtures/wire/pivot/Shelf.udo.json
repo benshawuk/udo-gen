@@ -1,0 +1,20 @@
+{
+  // A tenant-scoped shelf, shared by its tenant, whose notes are written only
+  // from the note's side (Note.shelves, sync: ["endpoint"]): it declares the
+  // same pivot without sync and eager-loads it, so each user still sees only
+  // their own notes on it (docs/WIRE.md section 5.4).
+  "$schema": "../../../../schema/udo-v1.schema.json",
+  "udoVersion": 1,
+  "resource": "Shelf",
+  "routeKey": "reference",
+  "factory": false,
+  "controller": { "mode": "auto", "eagerLoad": ["notes"] },
+  "fields": {
+    "organisation_id": { "type": "foreignId", "required": true, "references": "organisations.id", "belongsTo": false },
+    "reference": { "type": "string", "format": "reference", "unique": true, "max": 40 },
+    "name": { "type": "string", "required": true, "max": 100 }
+  },
+  "relationships": {
+    "notes": { "type": "belongsToMany", "model": "Note", "pivot": { "table": "note_shelf" } }
+  }
+}

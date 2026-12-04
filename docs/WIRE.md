@@ -278,10 +278,17 @@ destroy, but `sync: ["endpoint"]` opts the relation into its own writes.
 **An owned related model.** When the related resource declares
 `controller.ownedBy` (section 9.2), a caller only ever sees and touches
 their own related rows through the relation, whatever the member's own
-visibility (a tenant-shared `Board` whose `Note`s are private to each user):
+visibility (a tenant-shared `Board` whose `Note`s are private to each user).
+This holds for every `belongsToMany` to such a model, whether or not its UDO
+writes it: a pivot is often declared on both sides with `sync` on one, and
+the side that only reads it is held to the same rule (a `Shelf` that
+eager-loads the `notes` each user files on it from `PUT
+/api/notes/{note}/shelves`):
 
-- the endpoint answers, and the relation's show and index eager loads, carry
-  only the authenticated user's related rows, and none for a guest;
+- the endpoint answers, and the show and index eager loads of every
+  `belongsToMany` (each relation on a dotted `eagerLoad` path too, on the
+  backends that load one), carry only the authenticated user's related rows,
+  and none for a guest;
 - a sync (`PUT`, or a payload key) replaces only the user's own links: the
   user's linked rows it does not list are detached and the rows it lists
   attached, while a link another user made stays, unseen; a guest's sync
@@ -303,7 +310,11 @@ Validation (section 8, the 422 body of 8.5):
 
 - Existence: when the resource is tenant-scoped with parent validation on
   (section 9.1), the related row must exist in the current tenant and not be
-  soft-deleted, read through the related model; otherwise a row with that id
+  soft-deleted, read through the related model. A resource outside tenancy
+  (`tenant: false`, or no tenant key) in a project with a tenant key and
+  parent validation on reads it so too whenever the related model is
+  tenant-scoped (its table has the tenant key), so a write from outside
+  tenancy never links another tenant's row. Otherwise a row with that id
   exists in the related table, read directly (a soft-deleted row counts, as
   `exists` counts it, section 8.1, though the answer leaves it out as every
   relation load does). Either way, when the related resource declares
@@ -806,7 +817,10 @@ resource:
   are `follower_id` and `followed_id`, and writes its `notes` outside
   tenancy through its endpoints. `Note` is private to its user
   (`controller.ownedBy`, user 7 signed in) and soft-deleted; the seed links
-  user 8's note to the shared board, which user 7 must never see or remove;
+  user 8's note to the shared board, which user 7 must never see or remove.
+  `Note` also writes its `shelves` through its endpoints, outside tenancy,
+  to the tenant-scoped `Shelf`, which declares the same pivot (`note_shelf`)
+  without `sync` and eager-loads it.
   `scenario.json`'s `checks` add a constraint the rules cannot see (author 4
   on no board), for a relation write that fails after its row is written.
   Its `scenario.json` seeds every table in order (`tables`), and its
@@ -1027,6 +1041,14 @@ corpus, checked by each live suite's model-types contract step)
   answer 200 and link it once, for a bare id and for an item
   (`concurrentAttach` in `tests/support/pivot-replay.ts`, run by every live
   suite).
+- [ ] WIRE-48 A `belongsToMany` to an `ownedBy` resource that its UDO does
+  not write, whose pivot the owned side writes, eager-loads only the user's
+  rows on show and index, and none for a guest; a write from outside tenancy
+  to a tenant-scoped related model finds another tenant's row invalid
+  (`pivot: a note's user files it on a shared shelf from the note's side,
+  and only they see it there`, `pivot: index loads only the user's own notes
+  through a relation the resource does not write`, `pivot: outside tenancy
+  another tenant's shelf is invalid, and is not linked`).
 
 **Frontends**
 

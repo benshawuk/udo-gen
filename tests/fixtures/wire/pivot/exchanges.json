@@ -1876,5 +1876,241 @@
         "bodyShape": "message"
       }
     }
+  },
+  {
+    "name": "pivot: a note's user files it on a shared shelf from the note's side, and only they see it there",
+    "as": 8,
+    "request": {
+      "method": "PUT",
+      "path": "/api/notes/nte-2026-0002/shelves",
+      "body": {
+        "ids": [
+          1
+        ]
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "data": [
+          {
+            "id": 1,
+            "organisation_id": 3,
+            "reference": "scc-2026-0001",
+            "name": "Reading",
+            "created_at": "2026-04-01T09:00:00.000000Z",
+            "updated_at": "2026-04-01T09:00:00.000000Z",
+            "pivot": {
+              "note_id": 2,
+              "shelf_id": 1
+            }
+          }
+        ]
+      }
+    },
+    "then": [
+      {
+        "request": {
+          "method": "GET",
+          "path": "/api/shelves/scc-2026-0001"
+        },
+        "response": {
+          "status": 200,
+          "body": {
+            "data": {
+              "id": 1,
+              "organisation_id": 3,
+              "reference": "scc-2026-0001",
+              "name": "Reading",
+              "created_at": "2026-04-01T09:00:00.000000Z",
+              "updated_at": "2026-04-01T09:00:00.000000Z",
+              "notes": [
+                {
+                  "id": 1,
+                  "user_id": 7,
+                  "reference": "nte-2026-0001",
+                  "title": "Mine",
+                  "created_at": "2026-04-01T09:00:00.000000Z",
+                  "updated_at": "2026-04-01T09:00:00.000000Z",
+                  "deleted_at": null,
+                  "pivot": {
+                    "shelf_id": 1,
+                    "note_id": 1
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "as": 8,
+        "request": {
+          "method": "GET",
+          "path": "/api/shelves/scc-2026-0001"
+        },
+        "response": {
+          "status": 200,
+          "body": {
+            "data": {
+              "id": 1,
+              "organisation_id": 3,
+              "reference": "scc-2026-0001",
+              "name": "Reading",
+              "created_at": "2026-04-01T09:00:00.000000Z",
+              "updated_at": "2026-04-01T09:00:00.000000Z",
+              "notes": [
+                {
+                  "id": 2,
+                  "user_id": 8,
+                  "reference": "nte-2026-0002",
+                  "title": "Another user's",
+                  "created_at": "2026-04-01T09:00:00.000000Z",
+                  "updated_at": "2026-04-01T09:00:00.000000Z",
+                  "deleted_at": null,
+                  "pivot": {
+                    "shelf_id": 1,
+                    "note_id": 2
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "as": null,
+        "request": {
+          "method": "GET",
+          "path": "/api/shelves/scc-2026-0001"
+        },
+        "response": {
+          "status": 200,
+          "body": {
+            "data": {
+              "id": 1,
+              "organisation_id": 3,
+              "reference": "scc-2026-0001",
+              "name": "Reading",
+              "created_at": "2026-04-01T09:00:00.000000Z",
+              "updated_at": "2026-04-01T09:00:00.000000Z",
+              "notes": []
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "name": "pivot: index loads only the user's own notes through a relation the resource does not write",
+    "request": {
+      "method": "GET",
+      "path": "/api/shelves"
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "data": [
+          {
+            "id": 1,
+            "organisation_id": 3,
+            "reference": "scc-2026-0001",
+            "name": "Reading",
+            "created_at": "2026-04-01T09:00:00.000000Z",
+            "updated_at": "2026-04-01T09:00:00.000000Z",
+            "notes": [
+              {
+                "id": 1,
+                "user_id": 7,
+                "reference": "nte-2026-0001",
+                "title": "Mine",
+                "created_at": "2026-04-01T09:00:00.000000Z",
+                "updated_at": "2026-04-01T09:00:00.000000Z",
+                "deleted_at": null,
+                "pivot": {
+                  "shelf_id": 1,
+                  "note_id": 1
+                }
+              }
+            ]
+          }
+        ],
+        "links": {
+          "first": "http://localhost/api/shelves?page=1",
+          "last": "http://localhost/api/shelves?page=1",
+          "prev": null,
+          "next": null
+        },
+        "meta": {
+          "current_page": 1,
+          "from": 1,
+          "last_page": 1,
+          "links": [
+            {
+              "url": null,
+              "label": "&laquo; Previous",
+              "page": null,
+              "active": false
+            },
+            {
+              "url": "http://localhost/api/shelves?page=1",
+              "label": "1",
+              "page": 1,
+              "active": true
+            },
+            {
+              "url": null,
+              "label": "Next &raquo;",
+              "page": null,
+              "active": false
+            }
+          ],
+          "path": "http://localhost/api/shelves",
+          "per_page": 25,
+          "to": 1,
+          "total": 1
+        }
+      }
+    }
+  },
+  {
+    "name": "pivot: outside tenancy another tenant's shelf is invalid, and is not linked",
+    "as": 8,
+    "request": {
+      "method": "PUT",
+      "path": "/api/notes/nte-2026-0002/shelves",
+      "body": {
+        "ids": [
+          2
+        ]
+      }
+    },
+    "response": {
+      "status": 422,
+      "body": {
+        "message": "The selected ids.0 is invalid.",
+        "errors": {
+          "ids.0": [
+            "The selected ids.0 is invalid."
+          ]
+        }
+      }
+    },
+    "then": {
+      "as": 8,
+      "request": {
+        "method": "POST",
+        "path": "/api/notes/nte-2026-0002/shelves",
+        "body": {
+          "ids": []
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "data": []
+        }
+      }
+    }
   }
 ]

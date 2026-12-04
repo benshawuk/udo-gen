@@ -623,6 +623,10 @@ pub fn current_tenant() -> Option<u64> {
             (add `in_tenant` or `without_trashed` when it has a tenant key or soft deletes); see src/udo/hooks.rs"
 )]
 pub trait TenantScope: Model + Sized {
+    /// Whether the model is tenant-scoped (`in_tenant` narrows a query), so a relation write from
+    /// a resource outside tenancy reads its ids in the current tenant (docs/WIRE.md section 5.4).
+    const TENANTED: bool = false;
+
     /// `query` narrowed to rows of `tenant`, or unchanged for a model without a tenant key.
     fn in_tenant(query: Builder<Self>, tenant: u64) -> Builder<Self> {
         let _ = tenant;
@@ -661,14 +665,14 @@ pub fn related<M: TenantScope>(tenant: Option<u64>) -> impl FnOnce(Builder<M>) -
 }
 
 /// `query` narrowed, for an `OWNED` model, to the rows `user` owns (none for a guest); unchanged
-/// for any other. A relation write's answer, the eager loads of a written relation and an owned
-/// sync read through it, so a row another user owns and has linked to a shared parent is never
+/// for any other. A relation write's answer, every belongsToMany's eager load and an owned sync
+/// read through it, so a row another user owns and has linked to a shared parent is never
 /// answered or replaced (docs/WIRE.md section 5.4).
 pub fn own<M: TenantScope>(query: Builder<M>, user: Option<u64>) -> Builder<M> {
     if M::OWNED { M::owned_by(query, user) } else { query }
 }
 
-/// The constraint for a written relation's eager load: the related rows a scoped model query
+/// The constraint for a belongsToMany's eager load: the related rows a scoped model query
 /// would load ([`related`]) that the user may see ([`own`]).
 pub fn related_own<M: TenantScope>(tenant: Option<u64>, user: Option<u64>) -> impl FnOnce(Builder<M>) -> Builder<M> {
     move |query| own(scoped(query, tenant), user)

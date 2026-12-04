@@ -222,15 +222,18 @@ client; it needs the generated controller, and it is offered whatever
 store, update and destroy, but a relation that says `"endpoint"` has opted
 into its own writes. A related id must name a row the caller may see: in
 the current tenant and not soft-deleted when the resource is tenant-scoped
-with parent validation on, and, whenever the related resource declares
+with parent validation on, or when it is outside tenancy and the related
+model is tenant-scoped, and, whenever the related resource declares
 `controller.ownedBy`, a row the caller owns (the related model carries its
 owner column, so this holds whichever UDO is generated first; `udo gen`
 refuses while that model's generated code predates the marker). Through
 such a relation each caller sees and touches only their own rows: the
 answers and the show and index eager loads carry only theirs (a guest's
-none), and a sync replaces only their links, keeping another user's. Every
+none), and a sync replaces only their links, keeping another user's. The
+eager loads are filtered so for every `belongsToMany` to an owned model,
+including one declared without `sync` on the side that only reads it. Every
 backend gives the same answers (docs/WIRE.md section 5.4, WIRE-37 to
-WIRE-47); the frontend types the payload keys in the write schemas. A json
+WIRE-48); the frontend types the payload keys in the write schemas. A json
 or binary pivot column is refused on a written relation, and so are
 `unique` and a `validation.backend` rule that reads a table (`unique:...`,
 `exists:...`) on its columns: those would check the owner's table rather

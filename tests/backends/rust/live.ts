@@ -53,6 +53,7 @@ export const UDOS = [
   'tests/fixtures/wire/pivot/Author.udo.json',
   'tests/fixtures/wire/pivot/Label.udo.json',
   'tests/fixtures/wire/pivot/Board.udo.json',
+  'tests/fixtures/wire/pivot/Shelf.udo.json',
   'tests/fixtures/wire/Project.udo.json',
   'tests/fixtures/wire/route-key/Matter.udo.json',
   'tests/fixtures/wire/route-key/Invoice.udo.json',

@@ -33,6 +33,14 @@ export interface PivotWrite {
    * only the current user's rows.
    */
   scoped: boolean;
+  /**
+   * When the resource is not tenant-scoped but the project has a tenant key
+   * and parent validation is on: that key. A related id is then read through
+   * the related model, as `scoped` reads it, whenever the related model is
+   * tenant-scoped (its table has the key), so a write from outside tenancy
+   * never links another tenant's row; null otherwise.
+   */
+  relatedTenantKey: string | null;
   /** The pivot columns an item may carry, each with its lead (WIRE 5.4). */
   columns: PivotWriteColumn[];
 }
@@ -48,6 +56,7 @@ export interface PivotWriteColumn {
 
 export function pivotWrites(doc: UdoDocument, config?: ProjectConfig): PivotWrite[] {
   const scoped = tenantColumn(doc, config) !== null && tenantParentValidation(doc, config);
+  const relatedTenant = relatedTenantKey(doc, config);
   return pivotSpecs(doc)
     .filter((spec) => spec.sync.length > 0)
     .map((spec) => {
@@ -62,12 +71,22 @@ export function pivotWrites(doc: UdoDocument, config?: ProjectConfig): PivotWrit
         payload: spec.sync.includes('payload'),
         endpoint: spec.sync.includes('endpoint'),
         scoped,
+        relatedTenantKey: relatedTenant,
         columns: spec.columns.map(([name, field]) => {
           const lead = field.required ? 'required' : field.nullable ? 'nullable' : 'sometimes';
           return { name, field, lead, rules: buildFieldRules(name, field).rules.filter((r) => r !== 'nullable') };
         }),
       };
     });
+}
+
+/**
+ * The project's tenant key when `doc` is not tenant-scoped but the project has
+ * tenancy with parent validation on (`PivotWrite.relatedTenantKey`), else null.
+ */
+export function relatedTenantKey(doc: UdoDocument, config?: ProjectConfig): string | null {
+  const key = config?.tenant?.key ?? null;
+  return key !== null && tenantColumn(doc, config) === null && tenantParentValidation(doc, config) ? key : null;
 }
 
 /** The relations a store or update body carries. */
@@ -117,8 +136,10 @@ export function phpRuleRows(
 
 /**
  * The PHP expression that checks one related id: through the model in the tenant, or on its
- * table directly, and only among the current user's rows when the related model is owned.
+ * table directly (through the model too when it is tenant-scoped, outside tenancy), and only
+ * among the current user's rows when the related model is owned.
  */
 export function phpExists(write: PivotWrite, receiver: '$this'): string {
-  return `${receiver}->existsRelatedItem(\\App\\Models\\${write.spec.model}::class, ${write.scoped})`;
+  const tenant = write.relatedTenantKey ? `, '${write.relatedTenantKey}'` : '';
+  return `${receiver}->existsRelatedItem(\\App\\Models\\${write.spec.model}::class, ${write.scoped}${tenant})`;
 }

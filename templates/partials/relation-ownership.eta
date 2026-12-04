@@ -1,11 +1,12 @@
     /**
      * A relation's query narrowed to the related rows the current user may
-     * see through it (udo-gen docs/WIRE.md section 5.4): when the related
-     * model's resource is owned (`controller.ownedBy`, which its udoOwnedBy()
-     * names), only the current user's rows, and none for a guest; any other
-     * relation as it is. A relation write's answer and the eager loads of a
-     * written relation read through it, so a row another user owns and has
-     * linked to a shared parent is never answered.
+     * see through it (udo-gen docs/WIRE.md section 5.4): for a belongsToMany
+     * whose related model's resource is owned (`controller.ownedBy`, which
+     * its udoOwnedBy() names), only the current user's rows, and none for a
+     * guest; any other relation as it is. A relation write's answer and the
+     * eager load of every belongsToMany, written here or not, read through
+     * it, so a row another user owns and has linked to a shared parent is
+     * never answered.
      *
      * @template TRelation of \Illuminate\Database\Eloquent\Relations\Relation
      *
@@ -15,7 +16,7 @@
     protected function udoOwnRelated(\Illuminate\Database\Eloquent\Relations\Relation $relation): \Illuminate\Database\Eloquent\Relations\Relation
     {
         $related = $relation->getRelated();
-        if (method_exists($related, 'udoOwnedBy')) {
+        if ($relation instanceof \Illuminate\Database\Eloquent\Relations\BelongsToMany && method_exists($related, 'udoOwnedBy')) {
             $user = auth()->id();
             if ($user === null) {
                 $relation->whereRaw('1 = 0');

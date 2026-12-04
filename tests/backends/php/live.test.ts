@@ -13,6 +13,7 @@ import {
   checkMigratedPivot,
   concurrentAttach,
   migratedPivotSeedSql,
+  pivotDir,
   pivotExchanges,
   pivotScenario,
   pivotSeedSql,
@@ -357,8 +358,8 @@ describe.skipIf(!LIVE)('laravel (PHP) relation writes live (UDO_LIVE_PHP=1)', ()
         "Route::delete('boards/{board}/labels', [BoardController::class, 'detachLabels']);\n",
     );
     expect(
-      readdirSync(join(pvApp, 'database/migrations')).filter((f) => /_create_(board_label|board_author|board_note|author_follows|author_note)_table\.php$/.test(f)),
-    ).toHaveLength(5);
+      readdirSync(join(pvApp, 'database/migrations')).filter((f) => /_create_(board_label|board_author|board_note|author_follows|author_note|note_shelf)_table\.php$/.test(f)),
+    ).toHaveLength(6);
     run('createdb', ['-h', '127.0.0.1', pvPg]);
     run('mariadb', ['-h127.0.0.1', '-uudo_verify', '-e', `create database ${pvMy}`], mariaEnv());
   }, 180_000);
@@ -389,6 +390,50 @@ describe.skipIf(!LIVE)('laravel (PHP) relation writes live (UDO_LIVE_PHP=1)', ()
       expect(concurrent, 'concurrent attaches of the same new id').toEqual([]);
     }, 180_000);
   }
+
+  it('loads only the user\'s own rows through every relation on a dotted eager-load path', async () => {
+    // Laravel loads a dotted entry's every relation; the other backends load one level (WIRE 5.3).
+    const text = readFileSync(join(pivotDir, 'Shelf.udo.json'), 'utf8').replace(/^\s*\/\/.*$/gm, '');
+    const doc = JSON.parse(text) as Record<string, unknown>;
+    delete doc.$schema;
+    doc.controller = { mode: 'auto', eagerLoad: ['notes.shelves'] };
+    const udoFile = join(pvApp, 'udo', 'Shelf.udo.json');
+    writeFileSync(udoFile, `${JSON.stringify(doc, null, 2)}\n`);
+    run('npx', ['tsx', 'src/cli.ts', 'gen', udoFile, '-o', pvApp, '--no-react-page']);
+    try {
+      for (const [driver, database, port] of [
+        ['postgres', pvPg, 18751 + (process.pid % 500) * 2],
+        ['mariadb', pvMy, 18752 + (process.pid % 500) * 2],
+      ] as const) {
+        const server = spawn('php', ['-S', `127.0.0.1:${port}`, '-t', 'public', 'public/index.php'], { cwd: pvApp, env: appEnv(driver, database), stdio: 'ignore' });
+        servers.push(server);
+        await new Promise((done) => setTimeout(done, 1500));
+        runPivotSql(driver, database, pivotSeedSql(driver), driver === 'mariadb' ? mariaEnv() : process.env);
+        const call = async (as: string, method: string, path: string, body?: unknown) => {
+          const res = await fetch(`http://127.0.0.1:${port}${path}`, {
+            method,
+            headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-Udo-User': as },
+            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+          });
+          return { status: res.status, body: (await res.json()) as { data: { notes?: { id: number; shelves?: { id: number }[] }[] } } };
+        };
+        // User 8 files their note on the shared shelf from the note's side.
+        expect((await call('8', 'PUT', '/api/notes/nte-2026-0002/shelves', { ids: [1] })).status, driver).toBe(200);
+        const seen = async (as: string) => {
+          const shown = await call(as, 'GET', '/api/shelves/scc-2026-0001');
+          expect(shown.status, driver).toBe(200);
+          return (shown.body.data.notes ?? []).map((n) => [n.id, (n.shelves ?? []).map((s) => s.id)]);
+        };
+        expect(await seen('7'), `${driver}: user 7`).toEqual([[1, [1]]]);
+        expect(await seen('8'), `${driver}: user 8`).toEqual([[2, [1]]]);
+        expect(await seen('guest'), `${driver}: a guest`).toEqual([]);
+        server.kill();
+      }
+    } finally {
+      writeFileSync(udoFile, readFileSync(join(pivotDir, 'Shelf.udo.json'), 'utf8'));
+      run('npx', ['tsx', 'src/cli.ts', 'gen', udoFile, '-o', pvApp, '--no-react-page']);
+    }
+  }, 180_000);
 
   it('runs `udo migrate` for a changed pivot table, migrates both databases again and writes the new columns', async () => {
     const udoFile = writeMigratedBoard(join(pvApp, 'udo'));

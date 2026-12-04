@@ -299,7 +299,11 @@ matching URPC methods, even on a `writes: "readonly"` resource. A related
 id must name a row the caller may see: when the related resource declares
 `controller.ownedBy`, only one the caller owns, and through the relation
 each caller then sees, syncs and detaches only their own rows (another
-user's links to a shared parent stay, unseen; a guest sees none). Name the pivot keys with
+user's links to a shared parent stay, unseen; a guest sees none). That holds
+for every `belongsToMany` to an owned model, even one declared without
+`sync` on the side that only eager-loads it. From a resource outside
+tenancy, a related id of a tenant-scoped model must be in the current
+tenant. Name the pivot keys with
 `foreignPivotKey` and `relatedPivotKey` when they are not the conventional
 `{model}_id` (a model related to itself must); when both sides declare the
 relation, the other side names the same two keys swapped. The wire contract

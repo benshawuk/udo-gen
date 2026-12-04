@@ -1,5 +1,5 @@
 {
-  "udos": ["Note.udo.json", "Author.udo.json", "Label.udo.json", "Board.udo.json"],
+  "udos": ["Note.udo.json", "Author.udo.json", "Label.udo.json", "Board.udo.json", "Shelf.udo.json", "Note.udo.json"],
   "baseUrl": "http://localhost",
   "config": { "tenant": { "key": "organisation_id" } },
   "authUserId": 7,
@@ -51,7 +51,15 @@
     ["board_author", [{ "board_id": 1, "author_id": 1 }]],
     ["author_follows", [{ "follower_id": 1, "followed_id": 2, "muted": false }]],
     ["board_note", [{ "board_id": 1, "note_id": 1 }, { "board_id": 1, "note_id": 2 }]],
-    ["author_note", []]
+    ["author_note", []],
+    [
+      "shelves",
+      [
+        { "id": 1, "organisation_id": 3, "reference": "scc-2026-0001", "name": "Reading", "created_at": "2026-04-01 09:00:00", "updated_at": "2026-04-01 09:00:00" },
+        { "id": 2, "organisation_id": 4, "reference": "abc-2026-0001", "name": "Another tenant's", "created_at": "2026-04-01 09:00:00", "updated_at": "2026-04-01 09:00:00" }
+      ]
+    ],
+    ["note_shelf", [{ "note_id": 1, "shelf_id": 1 }]]
   ],
   "checks": [["board_author", "board_author_udo_atomicity", "author_id <> 4"]]
 }

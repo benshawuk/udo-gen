@@ -20,6 +20,7 @@ import {
 } from '../../utils/naming.js';
 import { attribute, fieldIdent } from './syntax.js';
 import { pivotSpec, pivotTypeName, type PivotSpec } from '../../utils/pivot.js';
+import { relatedTenantKey } from '../pivot-writes.js';
 
 /**
  * Everything the laravel-rust renderers need to know about one UDO, worked out once: Rust names
@@ -154,6 +155,8 @@ export interface RustResource {
   softDeletes: boolean;
   tenant: string | null;
   scopeParents: boolean;
+  /** The project's tenant key when this resource is outside tenancy (see relatedTenantKey), else null. */
+  relatedTenantKey: string | null;
   ownedBy: string | null;
   writes: 'open' | 'readonly' | 'custom';
   controllerCustom: boolean;
@@ -632,6 +635,7 @@ export function describe(doc: UdoDocument, config?: ProjectConfig): RustResource
     softDeletes: doc.softDeletes ?? false,
     tenant,
     scopeParents: tenant !== null && tenantParentValidation(doc, config),
+    relatedTenantKey: relatedTenantKey(doc, config),
     ownedBy,
     writes: writesPolicy(doc),
     controllerCustom: controller === 'custom',

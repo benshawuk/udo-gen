@@ -116,7 +116,10 @@ describe('inResource: false and belongsTo in the plain resource', () => {
       controller: { mode: 'auto', eagerLoad: ['reviewed_by', 'owner', 'tags', 'owner'] },
     };
     expect(buildControllerBaseContext(reviewed).eagerLoad).toEqual(['reviewer', 'owner', 'tags']);
-    expect(await renderControllerBase(reviewed)).toContain("$query->with(['reviewer', 'owner', 'tags']);");
+    // A belongsToMany loads through udoOwnRelated (docs/WIRE.md 5.4).
+    expect(await renderControllerBase(reviewed)).toContain(
+      "$query->with([\n            'reviewer',\n            'owner',\n            'tags' => fn ($query) => $this->udoOwnRelated($query),\n        ]);",
+    );
   });
 });
 

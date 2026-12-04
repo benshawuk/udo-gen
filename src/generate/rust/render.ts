@@ -15,7 +15,6 @@ import {
   rustEndpointWrites,
   rustPayloadWrites,
   rustPivotWrites,
-  rustWrittenRelations,
   attachLines,
   lockLines,
   syncLines,
@@ -162,6 +161,8 @@ export function renderModel(doc: RustResource['doc'], config?: ProjectConfig): s
     const column = r.columns.find((c) => c.name === r.tenant)!;
     scopes.push(
       [
+        '    const TENANTED: bool = true;',
+        '',
         '    fn in_tenant(query: Builder<Self>, tenant: u64) -> Builder<Self> {',
         ...call('        ', 'query.filter', [`Self::${column.ident}.eq(tenant)`], ''),
         '    }',
@@ -776,15 +777,16 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
   // in the current tenant when the related model is tenant-scoped (`TenantScope`).
   const scope = r.tenant ? 'Some(tenant)' : 'None';
   const byHand = r.eagerLoad.filter((rel) => rel.required);
-  // A written relation's rows of an `OWNED` related model are the user's own (`wire::own`).
-  const written = rustWrittenRelations(r);
-  const eagerWritten = r.eagerLoad.some((rel) => !rel.required && written.has(rel.key));
+  // A belongsToMany's rows of an `OWNED` related model are the user's own (`wire::own`),
+  // whichever side writes the pivot (docs/WIRE.md 5.4).
+  const ownable = (rel: RustRelation) => rel.kind === 'belongsToMany';
+  const eagerWritten = r.eagerLoad.some((rel) => !rel.required && ownable(rel));
   /** The user eager loads read as, `user` or `Some(user)` for index's required one. */
   const eagerLinesFor = (viewer: string) =>
     r.eagerLoad
       .filter((rel) => !rel.required)
       .flatMap((rel) => {
-        const constraint = written.has(rel.key) ? `wire::related_own(${scope}, ${viewer})` : `wire::related(${scope})`;
+        const constraint = ownable(rel) ? `wire::related_own(${scope}, ${viewer})` : `wire::related(${scope})`;
         const arg = `${R}::${rel.field}.query(${constraint})`;
         const laid = call('    ', 'query = query.with', [arg], ';');
         // An argument still too long on its own line: rustfmt breaks it before `.query`.
@@ -793,7 +795,7 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
           : laid;
       });
   const eagerLines = eagerLinesFor('user');
-  /** The user a written relation's eager load reads as, read for it when the handler holds none. */
+  /** The user a belongsToMany's eager load reads as, read for it when the handler holds none. */
   const viewerLine = eagerWritten && !r.ownedBy ? assign('    ', 'let user', `${hooks.user}(&request).await?`) : [];
   /** A non-optional `belongsTo` eager load, by hand: the parents a scoped query sees, or `null`. */
   const n = (rel: RustRelation) => byHand.indexOf(rel);
@@ -865,10 +867,28 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
    * model that is `ownedBy` (WIRE 5.4): the user the handler already holds, or read for it.
    * `required` is the store's `user`, a plain id under `ownedBy`.
    */
-  const validateAs = (lhs: string, required: boolean): string[] => [
-    ...(r.ownedBy ? [] : assign('    ', 'let user', `${hooks.user}(&request).await?`)),
-    ...assign('    ', lhs, `wire::validate_as(&request, ${validateTenant}, ${r.ownedBy && required ? 'Some(user)' : 'user'}).await?`),
-  ];
+  const validateAs = (lhs: string, required: boolean, models: string[]): string[] => {
+    // Outside tenancy, a tenant-scoped related model's ids are read in the current tenant (WIRE 5.4).
+    const related = !r.tenant && r.relatedTenantKey !== null ? [...new Set(models)] : [];
+    return [
+      ...(r.ownedBy ? [] : assign('    ', 'let user', `${hooks.user}(&request).await?`)),
+      ...(related.length > 0
+        ? [
+            `    let tenant = if ${related.map((m) => `${m}::TENANTED`).join(' || ')} {`,
+            `        Some(${hooks.tenant}(&request).await?)`,
+            '    } else {',
+            '        None',
+            '    };',
+          ]
+        : []),
+      ...assign(
+        '    ',
+        lhs,
+        `wire::validate_as(&request, ${related.length > 0 ? 'tenant' : validateTenant}, ${r.ownedBy && required ? 'Some(user)' : 'user'}).await?`,
+      ),
+    ];
+  };
+  const payloadModels = rustPayloadWrites(r).map((w) => w.rel.model);
 
   const visible = [
     `/// The rows this API can see${r.softDeletes ? ': not soft-deleted' : ''}${r.tenant ? `${r.softDeletes ? ',' : ':'} in the current tenant` : ''}`,
@@ -942,7 +962,7 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
     ...tenantLine,
     ...userLine(true),
     ...(payload
-      ? validateAs(`let mut input: Store${R}`, true)
+      ? validateAs(`let mut input: Store${R}`, true, payloadModels)
       : assign('    ', `let input: Store${R}`, `wire::validate(&request, ${validateTenant}).await?`)),
     // The relations the body names are written in the row's transaction (WIRE 5.4).
     ...(payload ? ['    let relations = input.take_relations();'] : []),
@@ -991,7 +1011,7 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
     ...find,
     ...lookup('mut record', false),
     ...(payload
-      ? validateAs(`let mut input: Update${R}`, false)
+      ? validateAs(`let mut input: Update${R}`, false, payloadModels)
       : assign('    ', `let input: Update${R}`, `wire::validate(&request, ${validateTenant}).await?`)),
     ...owned('record'),
     ...(payload ? ['    let relations = input.take_relations();'] : []),
@@ -1267,7 +1287,7 @@ interface HandlerParts {
   find: string[];
   lookup: (binding: string, eager: boolean) => string[];
   owned: (binding: string) => string[];
-  validateAs: (lhs: string, required: boolean) => string[];
+  validateAs: (lhs: string, required: boolean, models: string[]) => string[];
   scope: string;
   hooks: { tenant: string; user: string };
 }
@@ -1300,7 +1320,7 @@ function relationHandlers(r: RustResource, p: HandlerParts, imports: Set<string>
       ...p.find,
       ...p.lookup('record', false),
       ...p.owned('record'),
-      ...p.validateAs(`let input: ${type}`, false),
+      ...p.validateAs(`let input: ${type}`, false, [w.rel.model]),
     ];
     const answer = `    ${w.snake}_answer(record.id${r.tenant ? ', tenant' : ''}, user).await`;
     out.push([

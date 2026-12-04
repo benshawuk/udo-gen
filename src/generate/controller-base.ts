@@ -17,9 +17,9 @@ export interface ControllerBaseContext {
   modelVar: string;
   eagerLoad: string[];
   /**
-   * The eagerLoad relations as `with` and `load` take them: a written
-   * relation (`pivot.sync`) through udoOwnRelated, so an owned related
-   * model's rows are the current user's only (docs/WIRE.md 5.4).
+   * The eagerLoad relations as `with` and `load` take them: every
+   * belongsToMany through udoOwnRelated, so an owned related model's rows
+   * are the current user's only (docs/WIRE.md 5.4); see eagerLoads.
    */
   eagerLoadList: string;
   defaultSortColumn: string | null;
@@ -92,13 +92,14 @@ export function buildControllerBaseContext(doc: UdoDocument, config?: ProjectCon
     }
   }
 
-  const written = new Set(doc.controller === 'custom' ? [] : pivotWrites(doc, config).map((w) => w.relation));
+  const loads = eagerLoads(doc, knobs.eagerLoad);
+  const owned = loads.some((l) => l.own);
   // One entry a line once any goes through udoOwnRelated; else the one-line list as before.
-  const eagerLoadList = knobs.eagerLoad.some((r) => written.has(r))
-    ? `[\n${knobs.eagerLoad
-        .map((r) => `            '${r}'${written.has(r) ? ' => fn ($query) => $this->udoOwnRelated($query)' : ''},\n`)
+  const eagerLoadList = owned
+    ? `[\n${loads
+        .map((l) => `            '${l.name}'${l.own ? ' => fn ($query) => $this->udoOwnRelated($query)' : ''},\n`)
         .join('')}        ]`
-    : `[${knobs.eagerLoad.map((r) => `'${r}'`).join(', ')}]`;
+    : `[${loads.map((l) => `'${l.name}'`).join(', ')}]`;
   return {
     resource: doc.resource,
     modelVar: pascalToCamel(doc.resource),
@@ -110,8 +111,36 @@ export function buildControllerBaseContext(doc: UdoDocument, config?: ProjectCon
     ownedBy: knobs.ownedBy,
     writes: writesPolicy(doc),
     emitWrites: offersWrites(doc),
-    ...pivotParts(doc, config, knobs.ownedBy, knobs.eagerLoad.some((r) => written.has(r))),
+    ...pivotParts(doc, config, knobs.ownedBy, owned),
   };
+}
+
+/**
+ * The entries `with` and `load` take for the eagerLoad list, each marked when it loads through
+ * udoOwnRelated (docs/WIRE.md 5.4): every belongsToMany, written or not, so an owned related
+ * model's rows are the current user's only, however the pivot was written. A dotted entry
+ * (`notes.labels`) loads every relation on its path, so each one is listed before it: the first
+ * through udoOwnRelated when the UDO declares it a belongsToMany, and each deeper one always,
+ * since only the related model knows its kind (udoOwnRelated leaves any other kind alone).
+ */
+export function eagerLoads(doc: UdoDocument, entries: string[]): { name: string; own: boolean }[] {
+  const manyToMany = new Set(modelRelations(doc).filter((rel) => rel.kind === 'belongsToMany').map((rel) => rel.key));
+  const out: { name: string; own: boolean }[] = [];
+  const add = (name: string, own: boolean) => {
+    const found = out.find((l) => l.name === name);
+    if (found) found.own ||= own;
+    else out.push({ name, own });
+  };
+  for (const entry of entries) {
+    const path = entry.split('.');
+    path.forEach((_, depth) => {
+      const name = path.slice(0, depth + 1).join('.');
+      const own = depth === 0 ? manyToMany.has(name) : true;
+      // A plain prefix is loaded by the entry itself; one through udoOwnRelated is listed.
+      if (name === entry || own) add(name, own);
+    });
+  }
+  return out;
 }
 
 export async function renderControllerBase(doc: UdoDocument, config?: ProjectConfig): Promise<string> {
@@ -145,7 +174,7 @@ function pivotParts(
   doc: UdoDocument,
   config: ProjectConfig | undefined,
   ownedBy: string | null,
-  eagerWritten: boolean,
+  eagerOwned: boolean,
 ): Pick<ControllerBaseContext, 'payload' | 'payloadStore' | 'payloadUpdate' | 'endpoints' | 'pivotMethods' | 'transactions'> {
   const R = doc.resource;
   const v = pascalToCamel(R);
@@ -367,7 +396,7 @@ function pivotParts(
     );
     out.push(partial('relation-sync').replace(/\n$/, ''));
   }
-  if (payload.length > 0 || endpoints.length > 0 || eagerWritten) {
+  if (payload.length > 0 || endpoints.length > 0 || eagerOwned) {
     out.push('', partial('relation-ownership').replace(/\n$/, ''));
   }
   if (endpoints.length > 0) {

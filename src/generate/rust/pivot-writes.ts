@@ -36,11 +36,6 @@ export function rustEndpointWrites(r: RustResource): RustPivotWrite[] {
   return r.controllerCustom ? [] : rustPivotWrites(r).filter((w) => w.write.endpoint);
 }
 
-/** The relations the resource writes, from its bodies or its endpoints, by key. */
-export function rustWrittenRelations(r: RustResource): Set<string> {
-  return new Set([...rustPayloadWrites(r), ...rustEndpointWrites(r)].map((w) => w.write.relation));
-}
-
 /**
  * The lines that lock `record`'s row in a relation write's transaction, so two relation writes
  * of one row run one after the other (docs/WIRE.md 5.4). `wire` is the runtime's path.
@@ -130,6 +125,17 @@ export function pivotColumn(r: RustResource, name: string, field: RustColumn['ud
     imports,
     inputImports: imports,
   };
+}
+
+/**
+ * Whether a related id is read in the current tenant, as Rust code: always under tenancy with
+ * parent validation; outside tenancy, with the project's tenant key and parent validation on,
+ * whenever the related model is tenant-scoped (`TenantScope::TENANTED`), so a write from outside
+ * tenancy never links another tenant's row; else never.
+ */
+export function relatedInTenant(r: RustResource, w: RustPivotWrite): string {
+  if (r.scopeParents) return 'true';
+  return r.relatedTenantKey !== null ? `${w.rel.model}::TENANTED` : 'false';
 }
 
 /**
@@ -248,10 +254,15 @@ export function relationInputItems(
     const M = w.rel.model;
     items.push(
       [
-        ...(r.scopeParents
+        ...(r.scopeParents || r.relatedTenantKey !== null
           ? [
               `/// Each id of \`${w.write.relation}\` must name a \`${M}\` row of the current tenant that is not soft-deleted`,
-              '/// (seen through `TenantScope`), and, when its resource is `ownedBy`, one the current user owns.',
+              ...(r.scopeParents
+                ? ['/// (seen through `TenantScope`), and, when its resource is `ownedBy`, one the current user owns.']
+                : [
+                    `/// (seen through \`TenantScope\`) when \`${M}\` is tenant-scoped, else a row of its table, read directly;`,
+                    '/// and, when its resource is `ownedBy`, one the current user owns.',
+                  ]),
               '/// It fails closed: validate with `runtime::validate_as`.',
             ]
           : [
@@ -264,7 +275,7 @@ export function relationInputItems(
         `impl ValidationRule for ${idRule(w)} {`,
         "    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {",
         ...letClosure('        ', 'find', 'key: u64', `${M}::query()`, `filter(${M}::id.eq(key))`),
-        `        runtime::exists_related(field, find, ${r.scopeParents}).await`,
+        `        runtime::exists_related(field, find, ${relatedInTenant(r, w)}).await`,
         '    }',
         '}',
       ].join('\n'),

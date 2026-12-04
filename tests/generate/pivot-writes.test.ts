@@ -882,8 +882,8 @@ describe('relation writes: laravel-rust', () => {
     );
     expect(shelves).not.toContain('    let user = crate::udo::hooks::current_user_id(&request).await?;');
     // The model whose constant it reads is imported, an eager-loaded one too.
-    expect(shelves).toContain('use crate::models::Note;');
-    expect(readFileSync(join(root, 'src/http/handlers/generated/boards.rs'), 'utf8')).toContain('use crate::models::Author;');
+    expect(shelves).toContain('use crate::models::{Note, Shelf};');
+    expect(readFileSync(join(root, 'src/http/handlers/generated/boards.rs'), 'utf8')).toContain('use crate::models::{Author, Board, Label, Note};');
     expect(readFileSync(join(root, 'src/models/generated/shelf.rs'), 'utf8')).toContain(
       '    const TENANTED: bool = true;\n\n    fn in_tenant(query: Builder<Self>, tenant: u64) -> Builder<Self> {',
     );

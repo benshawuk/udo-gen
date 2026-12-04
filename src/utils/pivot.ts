@@ -177,6 +177,9 @@ const FACET_REASON: Partial<Record<(typeof UNSUPPORTED_PIVOT_FACETS)[number], st
   cast: 'a pivot column cannot have cast: only the Laravel backend could apply it, so the Go and Rust backends would send and store a different value; give the column its type and nothing more',
 };
 
+/** Laravel rules that read a table, which an item of a relation write cannot carry. */
+const TABLE_RULES = ['unique', 'exists'];
+
 /** What the schema cannot say about a UDO's pivots: names that clash, and facets a pivot column cannot have. */
 export function pivotProblems(doc: UdoDocument): string[] {
   const problems: string[] = [];
@@ -213,6 +216,21 @@ export function pivotProblems(doc: UdoDocument): string[] {
       for (const [column, field] of spec.columns) {
         if (field.type === 'json' || field.type === 'binary') {
           problems.push(`${where}/columns/${column}: a ${field.type} pivot column cannot be written through sync yet; drop sync, or write the relation by hand`);
+        }
+        // An item's rules are a field's rules, which read the owner's table for
+        // these: a unique pivot column would be checked against the wrong table.
+        if (field.unique === true) {
+          problems.push(
+            `${where}/columns/${column}/unique: a pivot column written through sync cannot be unique (its rule would check the ${spec.ownerTable} table, not ${spec.table}); drop unique, or drop sync and write the relation by hand`,
+          );
+        }
+        for (const rule of field.validation?.backend ?? []) {
+          const name = rule.split(':')[0]!.trim();
+          if (TABLE_RULES.includes(name)) {
+            problems.push(
+              `${where}/columns/${column}/validation/backend: '${rule}' reads a table, which a pivot column written through sync cannot check; drop the rule, or drop sync and write the relation by hand`,
+            );
+          }
         }
       }
     }

@@ -97,6 +97,19 @@ describe('relation writes: the semantic checks', () => {
     expect(problems(widget({ sync: ['payload', 'payload'] })).join('\n')).toMatch(/sync/);
   });
 
+  it('refuses a unique pivot column, and a backend rule that reads a table, on a written relation', () => {
+    const columns = {
+      slot: { type: 'integer', nullable: true, unique: true },
+      code: { type: 'string', nullable: true, validation: { backend: ['exists:codes,code', 'alpha_dash'] } },
+    };
+    expect(problems(widget({ columns, sync: ['endpoint'] }))).toEqual([
+      '/relationships/tags/pivot/columns/slot/unique: a pivot column written through sync cannot be unique (its rule would check the widgets table, not tag_widget); drop unique, or drop sync and write the relation by hand',
+      "/relationships/tags/pivot/columns/code/validation/backend: 'exists:codes,code' reads a table, which a pivot column written through sync cannot check; drop the rule, or drop sync and write the relation by hand",
+    ]);
+    // Without sync nothing validates an item, so the facets are the table's alone.
+    expect(problems(widget({ columns }))).toEqual([]);
+  });
+
   it('refuses a payload key that is already a field', () => {
     const doc = widget({ sync: ['payload'] });
     (doc.fields as Record<string, object>).tag_ids = { type: 'json' };

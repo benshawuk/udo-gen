@@ -387,6 +387,35 @@ describe('relation writes: Laravel', () => {
     expect(injectRoutes(synced.contents, bare, CONFIG).contents).toBe(edited);
   });
 
+  it('recognises its own relation routes whatever the relation is called, so a later udo gen adds no duplicates', () => {
+    const doc: UdoDocument = {
+      udoVersion: 1,
+      resource: 'Widget',
+      fields: { name: { type: 'string', required: true } },
+      relationships: {
+        tags_2: { type: 'belongsToMany', model: 'Tag', pivot: { table: 'tag_widget', sync: ['endpoint'] } },
+        aBTest: { type: 'belongsToMany', model: 'Variant', pivot: { table: 'variant_widget', sync: ['endpoint'] } },
+      },
+    };
+    // The developer's own route on another path, with an action udo-gen could have named.
+    const mine = "Route::put('widgets/{widget}/covers', [WidgetController::class, 'syncTags2']);";
+    const first = injectRoutes('<?php\n', doc, CONFIG);
+    expect(first.contents).toContain("Route::put('widgets/{widget}/tags-2', [WidgetController::class, 'syncTags2']);");
+    expect(first.contents).toContain("Route::delete('widgets/{widget}/a-btest', [WidgetController::class, 'detachABTest']);");
+    const edited = first.contents.replace(
+      "Route::apiResource('widgets', WidgetController::class);\n",
+      `Route::apiResource('widgets', WidgetController::class);\n${mine}\n`,
+    );
+    let contents = injectRoutes(edited, doc, CONFIG).contents;
+    for (let run = 0; run < 3; run++) {
+      const again = injectRoutes(contents, doc, CONFIG);
+      expect(again.changed, `run ${run}`).toBe(false);
+      contents = again.contents;
+    }
+    expect(contents.split('\n').filter((l) => l.startsWith('Route::'))).toHaveLength(8);
+    expect(contents).toContain(mine);
+  });
+
   it('names the relation routes to add by hand when the route line is the developer\'s own', () => {
     const doc = load('Board');
     const mine = "<?php\n\nRoute::middleware('auth')->group(function () {\n    Route::apiResource('boards', BoardController::class);\n});\n";

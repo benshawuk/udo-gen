@@ -252,7 +252,10 @@ function isGeneratedRelationRoute(line: string, doc: UdoDocument, route: string)
   ).exec(line);
   if (!match) return false;
   const [, verb, segment, action, pascal] = match;
-  return RELATION_ACTION[verb!] === action && pascal!.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase() === segment;
+  // The segment and the action's name spell the relation alike but for case and separators
+  // (`tags_2` is `tags-2` and `syncTags2`, `aBTest` is `a-btest` and `syncABTest`), so they are
+  // compared without either: a route of the developer's own on another path stays.
+  return RELATION_ACTION[verb!] === action && pascal!.toLowerCase() === segment!.replace(/-/g, '');
 }
 
 /**

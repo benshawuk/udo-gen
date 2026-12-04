@@ -137,6 +137,15 @@ describe('planAndGenerateMany', () => {
     expect(plan.resources.flatMap((r) => r.actions).some((a) => a.kind === 'SKIP-PIVOT-PENDING')).toBe(false);
   });
 
+  it('settles a Laravel Go relation to a resource later in the batch with a second backend pass', async () => {
+    const root = project();
+    const plan = await planAndGenerateMany([customer, tag, order], { out: root, now: () => T0, backend: 'laravel-go' });
+    const model = readFileSync(join(root, 'models/customer_udo.go'), 'utf8');
+    expect(model).toContain("udogen.Many(m.Tags)");
+    const warnings = plan.resources.flatMap((r) => r.actions.map((a) => a.warning).filter(Boolean));
+    expect(warnings.join('\n')).not.toMatch(/Customer.*tags/i);
+  });
+
   it('writes what the single-file runs write, apart from the migration stamps', async () => {
     const batchRoot = project();
     const singleRoot = project();

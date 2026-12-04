@@ -275,14 +275,18 @@ export async function planAndGenerateMany(
   const migrationsDir = join(resolve(options.out), 'database/migrations');
 
   const resources: ResourcePlan[] = [];
+  const setups: ReturnType<typeof resolveRun>[] = [];
   let next = base;
   let last: ReturnType<typeof resolveRun> | null = null;
+  let backendWarned = false;
   for (const { path, doc } of ordered) {
     const before = new Set(helpers.list(migrationsDir));
     const at = next;
     const setup = resolveRun(doc, { ...options, config, now: () => new Date(at) });
     last = setup;
+    setups.push(setup);
     const planned = await planStages(setup, helpers, { frontendFinalize: false });
+    backendWarned ||= planned.some((p) => p.side === 'backend' && p.actions.some((a) => a.warning));
     resources.push({ resource: doc.resource, path, actions: planned.flatMap((p) => p.actions) });
     const stamps = helpers
       .list(migrationsDir)
@@ -290,6 +294,51 @@ export async function planAndGenerateMany(
       .map(migrationStampTime)
       .filter((t): t is number => t !== null);
     if (stamps.length > 0) next = Math.max(next + 1000, Math.max(...stamps) + 1000);
+  }
+
+  // A backend that reads the app for other models (Laravel Go declares a
+  // relation only once its model exists) leaves out, with a warning, each
+  // relation to a resource later in the batch. Once every resource has been
+  // written, one more pass over the backend settles them: its writes and
+  // warnings replace the first pass's, and its skips keep what the first
+  // pass did. Under --dry-run nothing was written, so there is nothing to settle.
+  if (backendWarned && !(options.dryRun ?? false)) {
+    for (let i = 0; i < setups.length; i++) {
+      const planned = await planStages(setups[i]!, helpers, { frontendArtifacts: false, frontendFinalize: false });
+      const again = planned.flatMap((p) => p.actions);
+      const changed = new Map(
+        again.filter((a) => a.kind === 'WRITE' || a.kind === 'PATCH' || a.kind === 'DELETE').map((a) => [a.path, a]),
+      );
+      const warnings = new Map(again.map((a) => [`${a.artifact}\0${a.path}`, a.warning]));
+      resources[i]!.actions = resources[i]!.actions.map((a) => {
+        const now = changed.get(a.path) ?? a;
+        const key = `${a.artifact}\0${a.path}`;
+        if (!warnings.has(key)) return now;
+        const warning = warnings.get(key);
+        const { warning: _old, ...rest } = now;
+        return warning ? { ...rest, warning } : rest;
+      });
+    }
+  }
+
+  // A relation to a resource later in the batch has its module by the end
+  // of the run: the "no module yet" warning is moot.
+  const inBatch = new Set(ordered.map((o) => o.doc.resource));
+  for (const r of resources) {
+    r.actions = r.actions.map((a) => {
+      if (!a.warning) return a;
+      const kept = a.warning
+        .split('\n')
+        .map((line) => line.replace(/^! /, ''))
+        .filter((line) => {
+          const target = /targets `([A-Za-z0-9]+)`, which has no module yet/.exec(line)?.[1];
+          return !(target && inBatch.has(target));
+        })
+        .join('\n! ');
+      if (kept === a.warning) return a;
+      const { warning: _dropped, ...rest } = a;
+      return kept ? { ...rest, warning: kept } : rest;
+    });
   }
 
   // A pivot one resource found waiting for its other table, and a later

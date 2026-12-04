@@ -102,6 +102,16 @@ most one" (or "exactly one"), so update enforces it against the stored row.
   is `KeptExclusive { others, prohibits, required }`.
 - The Zod `updateSchema` can only see the body: it refuses two filled columns
   and leaves the rest to the server, which is authoritative on update.
+- The check is not atomic (third review M1). Every backend reads the row,
+  validates and writes with no lock or transaction, and the database has no
+  `CHECK` (R7.1), so two concurrent updates of one row can each pass against
+  the same stored values and together leave two columns filled, or a required
+  group empty. WIRE 8.7 says so and gives the `CHECK` an app can add. Locking
+  the row for the update, or emitting the `CHECK`, is left for a later change.
+- Another user's row on an `ownedBy` resource is judged as empty, never read.
+  PHP and Rust still validate before their ownership 404, so a failing body
+  there answers 422 where Go answers 404 (third review M5); the ordering
+  predates this spec and is recorded in WIRE 8.7.
 
 Exchanges every live suite replays: `exclusive: an update that fills the other
 column while the row holds one fails on it`, `... that empties the only filled

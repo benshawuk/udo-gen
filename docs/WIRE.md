@@ -639,8 +639,12 @@ refuses the tenant key. Store and update check a group with Laravel's
   `prohibits` when another column of the group would hold a value (sent, or
   stored and not sent); in a `required` group a sent column that is not
   filled fails with `required_without_all` when no other column would hold
-  one. A row of another user (`ownedBy`, section 9.2) is not read: it answers
-  404.
+  one. A row of another user (`ownedBy`, section 9.2) is not read: it is
+  judged as holding no values. Its answer is still 404 on Go, which looks
+  the row up by owner before validating, but PHP and Rust validate the body
+  before their ownership check, so a body that fails validation answers 422
+  there, not 404. This ordering predates the stored-row check (`{"title": 5}`
+  behaves the same) and is a known gap against section 9.2.
 - The rules come after the column's other rules (section 8.1, row 10), so
   their messages come last for the column.
 
@@ -656,7 +660,17 @@ So on a berth whose `pontoon` is `P1`:
 | `{"length_m": 125}` | 200: the group is not touched |
 
 The database has no `CHECK` constraint, so a row written around the API can
-still break a group.
+still break a group. Nor is the update check atomic: each backend reads the
+row, validates against it and then writes, with no row lock or transaction,
+so two concurrent updates of one row can each pass against the same stored
+values and together break a group. On a berth at `(P1, null)`,
+`{"pontoon": null, "buoy": "B9"}` and `{"pontoon": "P2"}` sent at once can
+leave it at `(P2, B9)`; `{"pontoon": null, "buoy": "B9"}` and `{"buoy":
+null}` can leave a required group empty. This is the same race as Laravel's
+`unique` rule, without the index that backs `unique`. An app that needs the
+guarantee under concurrent writes adds a `CHECK` constraint in its own
+migration (PostgreSQL `num_nonnulls(a, b) <= 1`; MariaDB and MySQL 8.0.16+
+`CHECK ((a is not null) + (b is not null) <= 1)`).
 
 The TS module's `createSchema` runs the store check (`exclusiveGroups`), with
 the same messages on the same paths. Its `updateSchema` can only see the

@@ -470,6 +470,18 @@ describe('placement refuses when the table is already created under another name
     await expect(planAndGenerate(doc('Customer'), { out: root, now: at(0), backend: 'laravel' })).rejects.toThrow(/already creates customers/);
   });
 
+  it('PHP: a dependent dated after a create since dropped may have run, so it is not re-dated', async () => {
+    const root = project('laravel');
+    await planAndGenerateMany([doc('Order', { customer_id: fk('customers') }), doc('Region')], { out: root, now: at(0), backend: 'laravel' });
+    writeFileSync(join(dir(root), '2026_04_01_085900_make_crm_tables.php'), handWritten('.php', crm));
+    writeFileSync(join(dir(root), '2026_04_01_090002_drop_crm_tables.php'), handWritten('.php', { php: "        Schema::dropIfExists('customers');", go: '', rs: '' }));
+    const before = filesOf(root, '.php');
+    await expect(planAndGenerate(doc('Customer', { region_id: fk('regions') }), { out: root, now: at(0), backend: 'laravel' })).rejects.toThrow(
+      /make_crm_tables\.php creates customers before it, so it may well have run/,
+    );
+    expect(filesOf(root, '.php')).toEqual(before);
+  });
+
   it('PHP: a table created then dropped by the folder is created again', async () => {
     const root = project('laravel');
     mkdirSync(dir(root), { recursive: true });

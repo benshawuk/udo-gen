@@ -550,11 +550,24 @@ export function placeCreateMigration(o: PlaceOptions): CreatePlacement {
         `${between}. udo gen re-dates only its own migrations: give ${foreign.length === 1 ? 'that file' : 'those files'} a later stamp by hand, then run udo gen again.`,
     );
   }
+  // A moved migration ran if an earlier migration made what it needs (a table
+  // since dropped, so no longer in the folder's tables, still existed then).
+  const movedTables = new Set([...moved].flatMap((m) => m.creates));
+  for (const m of moved) {
+    for (const t of [...m.references, ...m.alters].filter((t) => t === o.table || movedTables.has(t))) {
+      const maker = migrations.find((x) => !moved.has(x) && x.time < m.time && x.creates.includes(t));
+      if (maker) {
+        throw new MigrationOrderError(
+          `The create migration of ${o.table} must run before ${rel(m)}, which needs ${t}, ${between}, so udo gen would re-date ${rel(m)}. ` +
+            `It will not: ${rel(maker)} creates ${t} before it, so it may well have run. Re-date the migrations by hand if you are sure they have not, then run udo gen again.`,
+        );
+      }
+    }
+  }
   // What udo gen cannot read could make the table (then what waits for it may
   // have run) or need a table a moved migration creates (the move would put it
   // after a migration that needs it): either way the move is not provably safe.
   const first = Math.min(...[...moved].map((m) => m.time));
-  const movedTables = new Set([...moved].flatMap((m) => m.creates));
   const doubtful = migrations.filter((m) => {
     if (moved.has(m)) return false;
     if (m.unreadable.length > 0) return m.time >= first || mentions(m, o.table);

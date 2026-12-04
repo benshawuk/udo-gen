@@ -154,7 +154,10 @@ if ($mode === 'writes') {
                 }
             });
         }
-        $validator = $factory->make($request->all(), $request->rules());
+        // Attribute names an app gives in lang/*/validation.php reach the
+        // validator as custom attributes, on store and on update alike.
+        $attributes = json_decode(getenv('UDO_WRITE_ATTRIBUTES') ?: '[]', true);
+        $validator = $factory->make($request->all(), $request->rules(), [], $attributes);
         $answer = ['name' => $x['name'], 'status' => 'passes', 'body' => null];
         if ($validator->fails()) {
             $failure = new Illuminate\Validation\ValidationException($validator);

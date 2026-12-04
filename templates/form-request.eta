@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Requests;
 
 <% if (it.usesExclusive) { %>use Illuminate\Contracts\Validation\ValidationRule;
+use Illuminate\Contracts\Validation\ValidatorAwareRule;
 use Illuminate\Database\Eloquent\Model;
 <% } %>use Illuminate\Foundation\Http\FormRequest;
 <% if (it.usesUniqueRule) { %>use Illuminate\Validation\Rule;
@@ -79,30 +80,40 @@ class <%= it.resource %>Request extends FormRequest
 
             return ! (is_null($value) || (is_string($value) && trim($value) === '') || (is_countable($value) && count($value) < 1));
         };
-        $check = function (string $attribute, mixed $value, \Closure $fail) use ($others, $prohibits, $required, $filled): void {
+        // :attribute is left for the validator, and the others are named as
+        // it names them, so lang/*/validation.php attributes apply as on store.
+        $check = function (string $attribute, mixed $value, \Closure $fail, \Closure $label) use ($others, $prohibits, $required, $filled): void {
             if (! $this->has($attribute)) {
                 return;
             }
-            $label = fn (string $column): string => str_replace('_', ' ', $column);
             $named = implode(' / ', array_map($label, $others));
             $another = array_filter($others, $filled) !== [];
             if ($prohibits && $another && $filled($attribute)) {
-                $fail('validation.prohibits')->translate(['attribute' => $label($attribute), 'other' => $named]);
+                $fail('validation.prohibits')->translate(['other' => $named]);
             } elseif ($required && ! $another && ! $filled($attribute)) {
-                $fail('validation.required_without_all')->translate(['attribute' => $label($attribute), 'values' => $named]);
+                $fail('validation.required_without_all')->translate(['values' => $named]);
             }
         };
 
-        return new class($check) implements ValidationRule
+        return new class($check) implements ValidationRule, ValidatorAwareRule
         {
             /** Run on null and on a blank value too, as required_without_all does. */
             public bool $implicit = true;
 
+            private ?\Illuminate\Validation\Validator $validator = null;
+
             public function __construct(private \Closure $check) {}
+
+            public function setValidator(\Illuminate\Validation\Validator $validator): static
+            {
+                $this->validator = $validator;
+
+                return $this;
+            }
 
             public function validate(string $attribute, mixed $value, \Closure $fail): void
             {
-                ($this->check)($attribute, $value, $fail);
+                ($this->check)($attribute, $value, $fail, fn (string $column): string => $this->validator?->getDisplayableAttribute($column) ?? str_replace('_', ' ', $column));
             }
         };
     }

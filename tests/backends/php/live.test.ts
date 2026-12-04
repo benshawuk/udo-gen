@@ -222,6 +222,33 @@ describe.skipIf(!LIVE)('laravel (PHP) route keys live (UDO_LIVE_PHP=1)', () => {
       }
     }, 120_000);
 
+    it(`names the group's columns by the app's attribute names on store and update alike on ${label}`, () => {
+      const wire = join(repo, 'tests/fixtures/wire');
+      const names = { pontoon: 'pontoon number', buoy: 'buoy tag' };
+      const answers = run('php', [join(here, 'verify.php'), app, driver, database, 'writes'], {
+        ...process.env,
+        UDO_WIRE_DIR: wire,
+        UDO_WRITE_ATTRIBUTES: JSON.stringify(names),
+      })
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line) as { name: string; status: number | 'passes'; body: { message: string; errors: Record<string, string[]> } | null });
+      const rename = (text: string) => text.replace(/\b(pontoon|buoy)\b/g, (column) => names[column as keyof typeof names]);
+      const expected = (JSON.parse(readFileSync(join(wire, 'exchanges.json'), 'utf8')) as {
+        name: string;
+        response: { status: number; body: { message: string; errors: Record<string, string[]> } };
+      }[]).filter((x) => x.name.startsWith('exclusive: ') && x.response.status === 422);
+      expect(expected.some((x) => x.name.startsWith('exclusive: an update'))).toBe(true);
+      for (const x of expected) {
+        const answer = answers.find((a) => a.name === x.name)!;
+        expect(answer.status, x.name).toBe(422);
+        expect(answer.body, x.name).toEqual({
+          message: rename(x.response.body.message),
+          errors: Object.fromEntries(Object.entries(x.response.body.errors).map(([k, v]) => [k, v.map(rename)])),
+        });
+      }
+    }, 120_000);
+
     it(`issues the next number inside a transaction that has already read, and after a lock wait, on ${label}`, () => {
       verify(driver, database, 'setup');
       const out = verify(driver, database, 'stale');

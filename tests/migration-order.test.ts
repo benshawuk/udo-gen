@@ -1,13 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { UdoDocument } from '../src/types.js';
 import { createEmitHelpers, planAndGenerate } from '../src/generate/index.js';
 import { pendingSchemaChange, planAndGenerateMany } from '../src/generate/batch.js';
-import { describeMigration, MigrationOrderError, orderProblems, readMigrations } from '../src/generate/migration-order.js';
+import { describeMigration, laterChanges, MigrationOrderError, moveMigrations, orderProblems, readMigrations } from '../src/generate/migration-order.js';
+import { patchRegistry } from '../src/generate/go/migration.js';
+import { formatStamp, stampTime } from '../src/generate/migration-stamp.js';
 import { readSnapshot } from '../src/generate/snapshot.js';
 
 /**
@@ -251,10 +253,14 @@ describe('udo check verifies the order rule over the whole folder', () => {
     writeUdos(root, [doc('Customer'), doc('Order', { customer_id: fk('customers') })]);
     expect(cli(['gen', 'udo/'], root).status).toBe(0);
     expect(JSON.parse(cli(['check', 'udo/', '--json'], root).stdout).errors).toEqual([]);
-    // Date the child before its parent by hand.
+    // Date the child before its parent by hand (on Go, its Name in migrations.All too: that is what Laravel Go orders by).
     const child = readdirSync(dir(root)).find((f) => f.endsWith(`_create_orders_table${ext}`))!;
     const early = `2001_01_01_000000${child.slice(17)}`;
     renameSync(join(dir(root), child), join(dir(root), early));
+    if (ext === '.go') {
+      const registry = join(dir(root), 'migrations.go');
+      writeFileSync(registry, readFileSync(registry, 'utf8').replace(child.slice(0, -3), early.slice(0, -3)));
+    }
     const check = cli(['check', 'udo/', '--json'], root);
     expect(check.status).toBe(1);
     const errors = JSON.parse(check.stdout).errors as { message: string; file: string; hint: string }[];
@@ -296,4 +302,359 @@ describe('the order rule refuses to re-date a migration udo-gen did not write', 
       planAndGenerate(doc('Customer', { region_id: fk('regions') }), { out: root, now: at(10), backend: 'laravel' }),
     ).rejects.toThrow(/udo gen re-dates only its own migrations: give that file a later stamp by hand/);
   });
+});
+
+/*
+ * Review 3. Each block names the finding it pins down; each scenario failed on
+ * 8ede1eb.
+ */
+
+/** Every stamped migration file of a format, with its contents. */
+const filesOf = (root: string, ext: string) =>
+  Object.fromEntries(
+    readdirSync(dir(root))
+      .filter((f) => f.endsWith(ext) && /^\d{4}_/.test(f))
+      .sort()
+      .map((f) => [f, readFileSync(join(dir(root), f), 'utf8')]),
+  );
+
+/** A hand-written migration in a backend's own format, around a body of Schema / schema / tx.schema() calls. */
+function handWritten(ext: string, body: { php: string; go: string; rs: string }, fn = 'handWritten'): string {
+  if (ext === '.php') {
+    return `<?php\n\nuse Illuminate\\Database\\Migrations\\Migration;\nuse Illuminate\\Database\\Schema\\Blueprint;\nuse Illuminate\\Support\\Facades\\Schema;\n\nreturn new class extends Migration\n{\n    public function up(): void\n    {\n${body.php}\n    }\n};\n`;
+  }
+  if (ext === '.go') {
+    return `package migrations\n\nimport (\n\t"context"\n\n\t"go.laravel.com/schema"\n)\n\nfunc ${fn}(ctx context.Context) error {\n${body.go}\n}\n`;
+  }
+  return `use laravel::db::AnyTransaction;\n\npub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {\n${body.rs}\n}\n`;
+}
+
+describe('re-dating never loses or overwrites a migration (review 3, C1)', () => {
+  const order_ = doc('Order', { customer_id: fk('customers') });
+  const region = doc('Region');
+  const shipment = doc('Shipment', { order_id: fk('orders') });
+  const customer = doc('Customer', { region_id: fk('regions') });
+
+  it.each(BACKENDS)('%s: migrations a teammate dated ahead of this clock, with a gap, all survive the move', async (backend, ext) => {
+    const root = project(backend);
+    // A teammate whose clock runs ahead writes Order and Region, then Shipment 4 s later.
+    await planAndGenerateMany([order_, region], { out: root, now: at(0), backend });
+    await planAndGenerate(shipment, { out: root, now: at(4), backend });
+    const before = filesOf(root, ext);
+    expect(Object.keys(before).map((f) => f.slice(11, 17))).toEqual(['090000', '090001', '090004']);
+    // Here the clock reads T0 again: no second is free before orders, so orders and shipments move.
+    const plan = await planAndGenerate(customer, { out: root, now: at(0), backend });
+    expect(order(root, ext)).toEqual(['create_regions_table', 'create_customers_table', 'create_orders_table', 'create_shipments_table']);
+    const after = filesOf(root, ext);
+    // Every moved file is there under a new name, with its contents, and every new name sorts after every old one.
+    const contents = (files: Record<string, string>, table: string) => Object.entries(files).find(([f]) => f.includes(`_create_${table}_table`))![1];
+    for (const table of ['orders', 'shipments', 'regions']) expect(contents(after, table)).toBe(contents(before, table));
+    const newest = Object.keys(before).sort().slice(-1)[0]!;
+    for (const name of Object.keys(after).filter((f) => !(f in before))) expect(name > newest).toBe(true);
+    expect(problems(root, ext)).toEqual([]);
+    expectRegistryMatches(root, ext);
+    const writes = plan.filter((a) => a.kind === 'WRITE' && /re-dated/.test(a.reason ?? ''));
+    expect(writes).toHaveLength(2);
+    expect(writes[0]!.reason).toContain('MySQL and MariaDB');
+  });
+
+  it('PHP: two alters of one table, with a gap, keep their own contents', async () => {
+    const root = project('laravel');
+    await planAndGenerateMany([order_, region], { out: root, now: at(0), backend: 'laravel' });
+    const alter = (column: string) =>
+      "<?php\n\n// Auto-generated ALTER migration from the Order UDO diff by udo-gen (`udo migrate`).\n\nuse Illuminate\\Database\\Migrations\\Migration;\nuse Illuminate\\Database\\Schema\\Blueprint;\nuse Illuminate\\Support\\Facades\\Schema;\n\n" +
+      `return new class extends Migration\n{\n    public function up(): void\n    {\n        Schema::table('orders', function (Blueprint $table) {\n            $table->string('${column}')->nullable();\n        });\n    }\n};\n`;
+    // Two seconds and four after create_orders: a gap, and one suffix.
+    const orders = stampTime(readdirSync(dir(root)).find((f) => f.includes('_create_orders_table'))!)!;
+    writeFileSync(join(dir(root), `${formatStamp(orders + 2000)}_alter_orders_table.php`), alter('note'));
+    writeFileSync(join(dir(root), `${formatStamp(orders + 4000)}_alter_orders_table.php`), alter('total'));
+    await planAndGenerate(customer, { out: root, now: at(0), backend: 'laravel' });
+    const alters = Object.entries(filesOf(root, '.php')).filter(([f]) => f.includes('_alter_orders_table'));
+    expect(alters.map(([, c]) => /\$table->string\('(\w+)'\)/.exec(c)![1])).toEqual(['note', 'total']);
+    expect(order(root, '.php')).toEqual(['create_regions_table', 'create_customers_table', 'create_orders_table', 'alter_orders_table', 'alter_orders_table']);
+    expect(problems(root, '.php')).toEqual([]);
+  });
+
+  it('moveMigrations refuses a move onto a name being removed, or its own, and writes nothing', () => {
+    const root = project('laravel');
+    mkdirSync(dir(root), { recursive: true });
+    writeFileSync(join(dir(root), '2026_04_01_090000_a.php'), 'a');
+    writeFileSync(join(dir(root), '2026_04_01_090001_b.php'), 'b');
+    const helpers = createEmitHelpers(true);
+    expect(() => moveMigrations(dir(root), 't', [{ from: '2026_04_01_090000_a.php', to: '2026_04_01_090000_a.php' }], helpers, 'migration')).toThrow(/new name is its old one/);
+    expect(() =>
+      moveMigrations(
+        dir(root),
+        't',
+        [
+          { from: '2026_04_01_090000_a.php', to: '2026_04_01_090001_b.php' },
+          { from: '2026_04_01_090001_b.php', to: '2026_04_01_090002_b.php' },
+        ],
+        helpers,
+        'migration',
+      ),
+    ).toThrow(/onto a migration that is being re-dated/);
+    expect(helpers.planned.size).toBe(0);
+  });
+
+  it('the Go registry renames every entry once, even along a chain', () => {
+    const before = 'package migrations\n\nimport "go.laravel.com/db"\n\nvar All = []db.Migration{\n\t{Name: "a", Run: fa},\n\t{Name: "b", Run: fb},\n}\n';
+    const { contents } = patchRegistry(before, [], [
+      { from: 'a', to: 'b' },
+      { from: 'b', to: 'c' },
+    ]);
+    expect([...contents.matchAll(/Name: "(\w)", Run: (\w+)/g)].map((m) => `${m[1]}=${m[2]}`)).toEqual(['b=fa', 'c=fb']);
+  });
+});
+
+describe('--force reads what a later migration adds from its column calls (review 3, I1)', () => {
+  const post = doc('Post', { draft: { type: 'text', nullable: true } });
+  const withStatus = doc('Post', { draft: { type: 'text', nullable: true }, status: { type: 'string', max: 20, default: 'draft' } });
+
+  it.each(BACKENDS)('%s: a later default equal to a column name leaves that column in the create migration', async (backend, ext) => {
+    const root = project(backend);
+    await planAndGenerate(post, { out: root, now: at(0), backend });
+    writeUdos(root, [withStatus]);
+    const migrate = cli(['migrate', 'udo/Post.udo.json'], root);
+    expect(migrate.status, migrate.stderr).toBe(0);
+    const plan = await planAndGenerate(withStatus, { out: root, now: at(60), backend, force: true });
+    const create = plan.find((a) => /create_posts_table/.test(a.path))!;
+    expect(create.reason).toContain('without status, which a later migration adds');
+    expect(create.reason).not.toMatch(/without[^.]*draft/);
+    const source = readFileSync(create.path, 'utf8');
+    expect(source).toMatch(/text\(\s*['"]draft['"]/i);
+    expect(source).not.toMatch(/['"]status['"]/);
+  }, 60_000);
+
+  it('laterChanges takes the column, never the default, the referenced table or the table', () => {
+    const root = project('laravel');
+    mkdirSync(dir(root), { recursive: true });
+    writeFileSync(join(dir(root), '2026_04_01_090000_create_posts_table.php'), handWritten('.php', { php: "Schema::create('posts', fn ($t) => $t->id());", go: '', rs: '' }));
+    writeFileSync(
+      join(dir(root), '2026_04_01_090001_alter_posts_table.php'),
+      "<?php\n// udo-gen (`udo migrate`)\nreturn new class extends Migration {\n public function up(): void {\n  Schema::table('posts', function (Blueprint $table) {\n   $table->string('status')->default('draft');\n   $table->foreignId('member_id')->nullable()->constrained('members');\n   $table->morphs('subject');\n   $table->timestamps();\n  });\n }\n};\n",
+    );
+    const later = laterChanges(dir(root), '.php', 'posts', '2026_04_01_090000_create_posts_table.php', createEmitHelpers(true));
+    expect(later.blocked).toBeNull();
+    expect([...later.names].sort()).toEqual(['created_at', 'member_id', 'status', 'subject_id', 'subject_type', 'updated_at']);
+  });
+});
+
+describe('placement refuses when the table is already created under another name (review 3, I2)', () => {
+  const crm = {
+    php: "        Schema::create('customers', function (Blueprint $table) {\n            $table->id();\n        });",
+    go: '\treturn schema.Create(ctx, "customers", func(table *schema.Blueprint) {\n\t\ttable.ID()\n\t})',
+    rs: '    tx.schema()\n        .create("customers", |table| {\n            table.id();\n        })\n        .await',
+  };
+
+  it.each(BACKENDS)('%s: a hand-written migration creating the table: nothing is re-dated or written', async (backend, ext) => {
+    const root = project(backend);
+    await planAndGenerateMany([doc('Order', { customer_id: fk('customers') }), doc('Region')], { out: root, now: at(0), backend });
+    writeFileSync(join(dir(root), `2026_04_01_085900_make_crm_tables${ext}`), handWritten(ext, crm, 'makeCrmTables'));
+    const before = filesOf(root, ext);
+    const run = planAndGenerate(doc('Customer', { region_id: fk('regions') }), { out: root, now: at(0), backend });
+    await expect(run).rejects.toThrow(MigrationOrderError);
+    await expect(planAndGenerate(doc('Customer', { region_id: fk('regions') }), { out: root, now: at(0), backend })).rejects.toThrow(
+      /make_crm_tables.* already creates customers.*nothing that needs the table is re-dated.*"typeOnly": true/,
+    );
+    expect(filesOf(root, ext)).toEqual(before);
+  });
+
+  it('PHP: raw SQL that creates the table counts, with no dependent waiting', async () => {
+    const root = project('laravel');
+    mkdirSync(dir(root), { recursive: true });
+    writeFileSync(
+      join(dir(root), '2026_04_01_085900_make_crm_tables.php'),
+      handWritten('.php', { php: "        DB::statement('CREATE TABLE IF NOT EXISTS customers (id bigint primary key)');", go: '', rs: '' }),
+    );
+    await expect(planAndGenerate(doc('Customer'), { out: root, now: at(0), backend: 'laravel' })).rejects.toThrow(/already creates customers/);
+  });
+
+  it('PHP: a table created then dropped by the folder is created again', async () => {
+    const root = project('laravel');
+    mkdirSync(dir(root), { recursive: true });
+    writeFileSync(join(dir(root), '2026_04_01_085900_make_crm_tables.php'), handWritten('.php', crm));
+    writeFileSync(join(dir(root), '2026_04_01_085901_drop_crm_tables.php'), handWritten('.php', { php: "        Schema::dropIfExists('customers');", go: '', rs: '' }));
+    await planAndGenerate(doc('Customer'), { out: root, now: at(0), backend: 'laravel' });
+    expect(order(root, '.php')).toContain('create_customers_table');
+    expect(problems(root, '.php')).toEqual([]);
+  });
+});
+
+describe('the parser reads the usual hand-written idioms, and says what it cannot (review 3, I3 and M3)', () => {
+  const php = (body: string) => describeMigration('2026_01_01_000000_x.php', handWritten('.php', { php: body, go: '', rs: '' }));
+
+  it('PHP: foreignIdFor, a bare constrained(), named arguments, foreignUuid', () => {
+    expect(php("Schema::create('invoices', function (Blueprint $table) {\n $table->foreignIdFor(Order::class)->constrained();\n $table->foreignIdFor(\\App\\Models\\TeamMember::class, 'owner_id')->constrained()->cascadeOnDelete();\n $table->foreignIdFor(Tag::class);\n});").references).toEqual(['orders', 'team_members']);
+    expect(php("Schema::create('x', function (Blueprint $table) {\n $table->foreignId('order_id')->constrained(column: 'id');\n $table->foreignId('buyer_id')->constrained(table: 'customers', column: 'id');\n $table->foreignUuid('region_uuid')->constrained(column: 'uuid');\n $table->foreignUlid('line_item_id')->constrained();\n});").references).toEqual(['orders', 'customers', 'regions', 'line_items']);
+  });
+
+  it('Go and Rust: a bare Constrained() / constrained()', () => {
+    const go = describeMigration('2026_01_01_000000_x.go', handWritten('.go', { php: '', go: '\treturn schema.Create(ctx, "invoices", func(table *schema.Blueprint) {\n\t\ttable.ForeignID("order_id").\n\t\t\tConstrained().CascadeOnDelete()\n\t\ttable.ForeignID("team_member_id").Constrained()\n\t})', rs: '' }));
+    expect(go).toMatchObject({ creates: ['invoices'], references: ['orders', 'team_members'], unreadable: [] });
+    const rs = describeMigration('2026_01_01_000000_x.rs', handWritten('.rs', { php: '', go: '', rs: '    tx.schema()\n        .create("invoices", |table| {\n            table\n                .foreign_id("order_id")\n                .constrained()\n                .cascade_on_delete();\n        })\n        .await' }));
+    expect(rs).toMatchObject({ creates: ['invoices'], references: ['orders'], unreadable: [] });
+  });
+
+  it('raw SQL creates and foreign keys, in each format', () => {
+    const sql = 'CREATE TABLE invoices (id bigint primary key, order_id bigint REFERENCES orders(id))';
+    expect(php(`DB::statement('${sql}');\nDB::statement(<<<'SQL'\nALTER TABLE "public"."lines" ADD CONSTRAINT fk FOREIGN KEY (tag_id) REFERENCES "tags" (id)\nSQL);`)).toMatchObject({
+      creates: ['invoices'],
+      alters: ['lines'],
+      references: ['orders', 'tags'],
+      unreadable: [],
+    });
+    expect(describeMigration('2026_01_01_000000_x.go', handWritten('.go', { php: '', go: `\t_, err := db.Exec(ctx, \`${sql}\`)\n\treturn err`, rs: '' }))).toMatchObject({ creates: ['invoices'], references: ['orders'], unreadable: [] });
+    expect(describeMigration('2026_01_01_000000_x.rs', handWritten('.rs', { php: '', go: '', rs: `    tx.query(r#"${sql}"#).execute().await?;\n    Ok(())` }))).toMatchObject({ creates: ['invoices'], references: ['orders'], unreadable: [] });
+  });
+
+  it('a table named by a variable, a constant or SQL built at run time is reported as unreadable', () => {
+    expect(php("Schema::create(self::TABLE, function (Blueprint $table) {\n $table->id();\n});").unreadable).toEqual(['Schema::create(self::TABLE, function (Blueprint $table) {']);
+    expect(php("$tableNames = config('permission.table_names');\nSchema::create($tableNames['roles'], function (Blueprint $table) {\n $table->id();\n});").unreadable).toHaveLength(1);
+    expect(php("DB::statement(\"CREATE TABLE {$this->table} (id int)\");").unreadable).toHaveLength(1);
+    expect(php("DB::statement('CREATE TABLE ' . $name . ' (id int)');").unreadable).toHaveLength(1);
+    expect(php("$table->foreignId('order_id')->constrained($this->orders);").unreadable).toHaveLength(1);
+    expect(describeMigration('2026_01_01_000000_x.go', handWritten('.go', { php: '', go: '\treturn schema.Create(ctx, tableName, func(table *schema.Blueprint) {})', rs: '' })).unreadable).toHaveLength(1);
+    expect(describeMigration('2026_01_01_000000_x.rs', handWritten('.rs', { php: '', go: '', rs: '    tx.schema().create(TABLE, |table| { table.id(); }).await' })).unreadable).toHaveLength(1);
+    // Eloquent's create() and a literal table are not.
+    expect(php("Schema::create('orders', fn ($t) => $t->id());\nOrder::query()->create(['name' => 'x']);").unreadable).toEqual([]);
+  });
+
+  it('a comment opener inside a string hides nothing (M3)', () => {
+    // Each format: a string holding `/*`, then a call, then a real comment.
+    const m = php("Schema::create('notes', function (Blueprint $table) {\n $table->string('pattern')->default('/*');\n});\nSchema::table('orders', function (Blueprint $table) {\n $table->string('x');\n});\n/** A docblock. */\nSchema::table('regions', fn ($t) => $t->string('y'));");
+    expect(m).toMatchObject({ creates: ['notes'], alters: ['orders', 'regions'] });
+    const go = describeMigration('2026_01_01_000000_x.go', 'func f(ctx context.Context) error {\n\tschema.Alter(ctx, "a", func(t *schema.Blueprint) { t.String("u").Default("/*") })\n\tschema.Alter(ctx, "orders", nil)\n\t/* a comment */\n\treturn schema.Alter(ctx, "regions", nil)\n}\n');
+    expect(go.alters).toEqual(['a', 'orders', 'regions']);
+    const rs = describeMigration('2026_01_01_000000_x.rs', "fn x<'a>(t: &'a str) { let c = '\"'; }\ntx.schema().alter(\"a\", |t| { t.string(\"/*\"); });\ntx.schema().alter(\"orders\", |t| { t.string(\"x\"); });\n/* a comment */\n// .create(\"ghost\"\ntx.schema().alter(\"regions\", |t| {})");
+    expect(rs).toMatchObject({ creates: [], alters: ['a', 'orders', 'regions'] });
+  });
+
+  it('PHP: placement refuses to move a migration past a hand-written one that needs it through foreignIdFor', async () => {
+    const root = project('laravel');
+    await planAndGenerateMany([doc('Order', { customer_id: fk('customers') }), doc('Region')], { out: root, now: at(0), backend: 'laravel' });
+    writeFileSync(
+      join(dir(root), '2026_04_01_090002_create_invoices_table.php'),
+      handWritten('.php', { php: "        Schema::create('invoices', function (Blueprint $table) {\n            $table->id();\n            $table->foreignIdFor(Order::class)->constrained();\n        });", go: '', rs: '' }),
+    );
+    const before = filesOf(root, '.php');
+    await expect(planAndGenerate(doc('Customer', { region_id: fk('regions') }), { out: root, now: at(0), backend: 'laravel' })).rejects.toThrow(
+      /create_invoices_table.*udo gen re-dates only its own migrations/,
+    );
+    expect(filesOf(root, '.php')).toEqual(before);
+  });
+
+  const unreadable = {
+    php: "        Schema::create(self::TABLE, function (Blueprint $table) {\n            $table->id();\n        });",
+    go: '\treturn schema.Create(ctx, invoicesTable, func(table *schema.Blueprint) {\n\t\ttable.ID()\n\t})',
+    rs: '    tx.schema().create(INVOICES, |table| { table.id(); }).await',
+  };
+
+  it.each(BACKENDS)('%s: placement will not re-date past a migration it cannot read, and check says it could not verify it', async (backend, ext) => {
+    const root = project(backend);
+    await planAndGenerateMany([doc('Order', { customer_id: fk('customers') }), doc('Region')], { out: root, now: at(0), backend });
+    writeFileSync(join(dir(root), `2026_04_01_090002_create_invoices${ext}`), handWritten(ext, unreadable, 'createInvoices'));
+    const before = filesOf(root, ext);
+    await expect(planAndGenerate(doc('Customer', { region_id: fk('regions') }), { out: root, now: at(0), backend })).rejects.toThrow(
+      /create_invoices.* names a table udo gen cannot read.*may need a table the re-dated migrations create/,
+    );
+    expect(filesOf(root, ext)).toEqual(before);
+    // udo check does not pass the file silently.
+    writeUdos(root, [doc('Order', { customer_id: fk('customers') }), doc('Region')]);
+    const check = JSON.parse(cli(['check', 'udo/', '--json'], root).stdout);
+    expect(check.warnings.map((w: { message: string }) => w.message).join('\n')).toMatch(/create_invoices\.(php|go|rs): could not verify its order/);
+  }, 60_000);
+});
+
+describe('a pivot whose table is new in the run is dated last (review 3, M1)', () => {
+  it.each(BACKENDS)('%s: a parent dated before its child still gets its pivot', async (backend, ext) => {
+    const root = project(backend);
+    await planAndGenerate(doc('Region'), { out: root, now: at(0), backend });
+    await planAndGenerate(doc('Order', { customer_id: fk('customers') }), { out: root, now: at(10), backend });
+    await planAndGenerate(doc('Tag'), { out: root, now: at(20), backend });
+    const customer = doc('Customer', {}, { relationships: { regions: { type: 'belongsToMany', model: 'Region' } } });
+    const plan = await planAndGenerate(customer, { out: root, now: at(30), backend });
+    const pivot = plan.find((a) => /pivot/.test(a.artifact) && /customer_region/.test(a.path));
+    expect(pivot?.kind, pivot?.warning).toBe('WRITE');
+    expect(order(root, ext)).toEqual(['create_regions_table', 'create_customers_table', 'create_orders_table', 'create_tags_table', 'create_customer_region_table']);
+    expect(problems(root, ext)).toEqual([]);
+    expectRegistryMatches(root, ext);
+  });
+});
+
+describe('udo check sees the migrations folder as the framework runs it (review 3, M2 and M6)', () => {
+  const customer = doc('Customer');
+  const order_ = doc('Order', { customer_id: fk('customers') });
+
+  it.each(BACKENDS)('%s: a resource with no create migration is an error', (backend, ext) => {
+    const root = project(backend);
+    writeUdos(root, [customer, order_]);
+    expect(cli(['gen', 'udo/'], root).status).toBe(0);
+    const gone = readdirSync(dir(root)).find((f) => f.endsWith(`_create_customers_table${ext}`))!;
+    rmSync(join(dir(root), gone));
+    if (ext === '.go') {
+      const registry = join(dir(root), 'migrations.go');
+      writeFileSync(registry, readFileSync(registry, 'utf8').replace(new RegExp(`.*${gone.slice(0, -3)}.*\\n`), ''));
+    }
+    const check = cli(['check', 'udo/', '--json'], root);
+    expect(check.status).toBe(1);
+    const errors = JSON.parse(check.stdout).errors as { message: string }[];
+    expect(errors.map((e) => e.message)).toContainEqual(expect.stringMatching(/Customer: no migration in database\/migrations creates its table customers/));
+  }, 60_000);
+
+  it('Go: migrations.All out of step with the files is an error, and the order is read by Name', () => {
+    const root = project('laravel-go');
+    writeUdos(root, [customer, order_]);
+    expect(cli(['gen', 'udo/'], root).status).toBe(0);
+    const registry = join(dir(root), 'migrations.go');
+    const original = readFileSync(registry, 'utf8');
+    const orders = readdirSync(dir(root)).find((f) => f.endsWith('_create_orders_table.go'))!;
+    const messages = () => (JSON.parse(cli(['check', 'udo/', '--json'], root).stdout).errors as { message: string }[]).map((e) => e.message);
+    // An entry whose file is gone (the build fails).
+    const kept = readFileSync(join(dir(root), orders), 'utf8');
+    rmSync(join(dir(root), orders));
+    expect(messages()).toContainEqual(expect.stringMatching(/migrations\.go lists .*create_orders_table, whose function createOrdersTable no stamped migration file defines/));
+    writeFileSync(join(dir(root), orders), kept);
+    // A file no entry lists (it never runs).
+    writeFileSync(registry, original.replace(/.*create_orders_table.*\n/, ''));
+    expect(messages()).toContainEqual(expect.stringMatching(/create_orders_table\.go is not listed in migrations\.All/));
+    // An entry renamed without its file: the Name decides the order, so the child now runs first.
+    writeFileSync(registry, original.replace(orders.slice(0, -3), `2001_01_01_000000_create_orders_table`));
+    const out = messages();
+    expect(out).toContainEqual(expect.stringMatching(/lists createOrdersTable as 2001_01_01_000000_create_orders_table, but it is defined in/));
+    expect(out).toContainEqual(expect.stringMatching(/2001_01_01_000000_create_orders_table\.go has a foreign key to customers/));
+  }, 90_000);
+
+  it('PHP: a directory registered with loadMigrationsFrom is checked with the rest, and one it cannot read is a warning', () => {
+    const root = project('laravel');
+    writeUdos(root, [customer]);
+    expect(cli(['gen', 'udo/'], root).status).toBe(0);
+    mkdirSync(join(root, 'app/Providers'), { recursive: true });
+    mkdirSync(join(root, 'database/migrations/tenant'), { recursive: true });
+    writeFileSync(
+      join(root, 'app/Providers/TenantServiceProvider.php'),
+      "<?php\nnamespace App\\Providers;\nclass TenantServiceProvider extends ServiceProvider {\n public function boot(): void {\n  $this->loadMigrationsFrom(database_path('migrations/tenant'));\n  $this->loadMigrationsFrom($this->app->basePath(config('tenancy.path')));\n }\n}\n",
+    );
+    writeFileSync(
+      join(root, 'database/migrations/tenant/2001_01_01_000000_create_visits_table.php'),
+      handWritten('.php', { php: "        Schema::create('visits', function (Blueprint $table) {\n            $table->foreignId('customer_id')->constrained();\n        });", go: '', rs: '' }),
+    );
+    const check = JSON.parse(cli(['check', 'udo/', '--json'], root).stdout);
+    expect(check.errors.map((e: { message: string }) => e.message)).toContainEqual(
+      expect.stringMatching(/^database\/migrations\/tenant\/2001_01_01_000000_create_visits_table\.php has a foreign key to customers/),
+    );
+    expect(check.warnings.map((w: { message: string }) => w.message).join('\n')).toMatch(/app\/Providers\/TenantServiceProvider\.php loads migrations from a directory udo check cannot read/);
+  }, 60_000);
+
+  it('PHP: a table created twice with no drop between is an error', () => {
+    const root = project('laravel');
+    writeUdos(root, [customer]);
+    expect(cli(['gen', 'udo/'], root).status).toBe(0);
+    writeFileSync(
+      join(dir(root), '2099_01_01_000000_make_customers.php'),
+      handWritten('.php', { php: "        Schema::create('customers', fn (Blueprint $table) => $table->id());", go: '', rs: '' }),
+    );
+    const errors = JSON.parse(cli(['check', 'udo/', '--json'], root).stdout).errors as { message: string }[];
+    expect(errors.map((e) => e.message)).toContainEqual(expect.stringMatching(/2099_01_01_000000_make_customers\.php creates customers, which .*create_customers_table\.php already creates/));
+  }, 60_000);
 });

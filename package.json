@@ -30,6 +30,7 @@
     "php/",
     "go/",
     "rust/",
+    "skills/",
     "bin/",
     "README.md",
     "LICENSE"

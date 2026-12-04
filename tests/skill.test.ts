@@ -1,0 +1,69 @@
+import { describe, expect, it } from 'vitest';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseUdoFile } from '../src/parse.js';
+
+/** The udo-author skill: valid frontmatter, and its four example blocks are one document. */
+
+const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const SKILL = readFileSync(join(repo, 'skills/udo-author/SKILL.md'), 'utf8');
+const has = (cmd: string, args: string[]) => spawnSync(cmd, args, { stdio: 'pipe' }).status === 0;
+
+function block(lang: string): string {
+  const section = SKILL.slice(SKILL.indexOf('## One model, four formats'), SKILL.indexOf('## Where custom code goes'));
+  const match = new RegExp('```' + lang + '\\n([\\s\\S]*?)\\n```').exec(section);
+  if (!match) throw new Error(`no ${lang} block in the four-formats section`);
+  return `${match[1]}\n`;
+}
+
+/** Drop $schema and spell out the defaults, so an explicit and an omitted default compare equal. */
+function normalise(doc: unknown): Record<string, unknown> {
+  const { $schema: _schema, ...rest } = JSON.parse(JSON.stringify(doc)) as Record<string, unknown>;
+  return { timestamps: true, transformer: 'auto', factory: 'auto', writes: 'open', ...rest };
+}
+
+describe('skills/udo-author/SKILL.md', () => {
+  it('has Claude Code skill frontmatter: a name and a description that says when to use it', () => {
+    const fm = /^---\nname: ([a-z0-9-]+)\ndescription: (.+)\n---\n/.exec(SKILL);
+    expect(fm?.[1]).toBe('udo-author');
+    expect(fm![2]!.length).toBeLessThanOrEqual(1024);
+    expect(fm![2]).toMatch(/^.*Use when /);
+  });
+
+  it('has no em or en dashes', () => {
+    expect(SKILL).not.toMatch(/[–—]/);
+  });
+
+  const dir = mkdtempSync(join(tmpdir(), 'udo-skill-'));
+  const write = (name: string, contents: string) => {
+    const path = join(dir, name);
+    writeFileSync(path, contents);
+    return path;
+  };
+  const json = () => {
+    const result = parseUdoFile(write('Order.udo.json', block('jsonc')));
+    expect(result.ok, result.ok ? '' : result.errors.join('\n')).toBe(true);
+    return result.ok ? normalise(result.document) : {};
+  };
+
+  it('the JSON example is a valid UDO', () => {
+    expect(json().resource).toBe('Order');
+  });
+
+  const formats: [string, string, string, boolean][] = [
+    ['PUDO', 'php', 'Order.pudo.php', has('php', ['-v'])],
+    ['GUDO', 'go', 'Order.gudo.go', has('go', ['version'])],
+    ['RUDO', 'rust', 'Order.rudo.rs', has(process.env.UDO_CARGO ?? 'cargo', ['--version'])],
+  ];
+  for (const [label, lang, file, available] of formats) {
+    (available ? it : it.skip)(`the ${label} example declares the same document`, () => {
+      const result = parseUdoFile(write(file, block(lang)));
+      expect(result.ok, result.ok ? '' : result.errors.join('\n')).toBe(true);
+      if (!result.ok) return;
+      expect(normalise(result.document)).toEqual(json());
+    }, 300_000);
+  }
+});

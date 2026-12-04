@@ -339,7 +339,13 @@ export const laravelAdapter: Adapter = {
           ];
         }
         return [
-          { artifact: 'routes', kind: 'SKIP-PATCH-PRESENT', path: routesPath, reason: result.reason },
+          {
+            artifact: 'routes',
+            kind: 'SKIP-PATCH-PRESENT',
+            path: routesPath,
+            reason: result.reason,
+            ...(result.warning ? { warning: result.warning } : {}),
+          },
         ];
       },
     },

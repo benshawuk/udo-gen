@@ -187,12 +187,27 @@ export function injectRoutes(
     : existing;
 
   if (hasRoute(outsideBlock, resource, route)) {
+    // An entry udo-gen appended itself (its sentinel outside any block, the
+    // historical append mode) keeps its apiResource line as it stands, and
+    // its relation routes follow the UDO.
+    if (!block) {
+      const upserted = upsertAppendedRelations(existing, doc, route, config);
+      if (upserted) return upserted;
+    }
+    const missing = pivotRouteLines(doc, config).filter((line) => !existing.includes(line));
     return {
       contents: existing,
       changed: false,
       reason: block
         ? 'Route already registered outside the managed block; left where it is.'
         : 'Route already present',
+      ...(missing.length > 0
+        ? {
+            warning:
+              `${resource}'s route is registered by hand outside udo-gen's routes, so its relation routes were not added. ` +
+              `Add them after its apiResource line:\n${missing.map((l) => `    ${l}`).join('\n')}`,
+          }
+        : {}),
     };
   }
 
@@ -216,6 +231,37 @@ export function injectRoutes(
   }
 
   return upsertIntoBlock(existing, block, { resource, lines }, middleware, use);
+}
+
+/**
+ * In append mode (no managed block), the entry udo-gen appended for a
+ * resource: its sentinel, its apiResource line (kept exactly as it stands,
+ * however the developer has changed it) and the relation routes after it,
+ * which are replaced by the ones the UDO now declares. Null when the
+ * sentinel is not directly followed by the resource's apiResource line (the
+ * developer moved it), which the caller reports instead.
+ */
+function upsertAppendedRelations(
+  existing: string,
+  doc: UdoDocument,
+  route: string,
+  config?: ProjectConfig,
+): RoutesInjection | null {
+  const lines = existing.split('\n');
+  const at = lines.findIndex((l) => l.trim() === sentinel(doc.resource));
+  if (at === -1) return null;
+  let i = at + 1;
+  while (i < lines.length && lines[i]!.trim() === '') i++;
+  const escaped = route.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  if (i >= lines.length || !new RegExp(`Route::apiResource\\(\\s*'${escaped}'`).test(lines[i]!)) return null;
+  const indent = /^\s*/.exec(lines[i]!)![0];
+  const relation = new RegExp(`^\\s*Route::(put|post|delete)\\(\\s*'${escaped}/\\{[^}]+\\}/[a-z0-9-]+'`);
+  let end = i + 1;
+  while (end < lines.length && relation.test(lines[end]!)) end++;
+  const fresh = pivotRouteLines(doc, config).map((l) => `${indent}${l}`);
+  const contents = [...lines.slice(0, i + 1), ...fresh, ...lines.slice(end)].join('\n');
+  if (contents === existing) return { contents: existing, changed: false, reason: 'Route already present' };
+  return { contents, changed: true, warning: NO_MIDDLEWARE_WARNING };
 }
 
 function upsertIntoBlock(

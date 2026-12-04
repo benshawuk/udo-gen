@@ -199,6 +199,56 @@ describe('relation writes: Laravel', () => {
     ]);
   });
 
+  it('adds the relation routes of a sync added later in append mode, after the apiResource line as it stands', () => {
+    const doc = load('Board');
+    const bare = { ...doc, relationships: { authors: doc.relationships!.authors! } };
+    const first = injectRoutes('<?php\n', bare, CONFIG);
+    expect(first.contents).toContain("// >>> udo-gen:Board\nRoute::apiResource('boards', BoardController::class);\n");
+    // The developer has changed the line since; it is kept as it is.
+    const edited = first.contents.replace("BoardController::class);", "BoardController::class)->except(['destroy']);") + "\nRoute::get('health', fn () => 'ok');\n";
+    const later = injectRoutes(edited, doc, CONFIG);
+    expect(later.changed).toBe(true);
+    expect(later.contents).toContain(
+      [
+        '// >>> udo-gen:Board',
+        "Route::apiResource('boards', BoardController::class)->except(['destroy']);",
+        "Route::put('boards/{board}/labels', [BoardController::class, 'syncLabels']);",
+        "Route::post('boards/{board}/labels', [BoardController::class, 'attachLabels']);",
+        "Route::delete('boards/{board}/labels', [BoardController::class, 'detachLabels']);",
+        "Route::put('boards/{board}/notes', [BoardController::class, 'syncNotes']);",
+        "Route::post('boards/{board}/notes', [BoardController::class, 'attachNotes']);",
+        "Route::delete('boards/{board}/notes', [BoardController::class, 'detachNotes']);",
+        '',
+        "Route::get('health', fn () => 'ok');",
+      ].join('\n'),
+    );
+    expect(injectRoutes(later.contents, doc, CONFIG).changed).toBe(false);
+    // Dropping sync again takes the routes away.
+    expect(injectRoutes(later.contents, bare, CONFIG).contents).toBe(edited);
+  });
+
+  it('names the relation routes to add by hand when the route line is the developer\'s own', () => {
+    const doc = load('Board');
+    const mine = "<?php\n\nRoute::middleware('auth')->group(function () {\n    Route::apiResource('boards', BoardController::class);\n});\n";
+    for (const config of [CONFIG, { ...CONFIG, routes: { middleware: ['auth:sanctum'] } }]) {
+      const result = injectRoutes(mine, doc, config);
+      expect(result.changed).toBe(false);
+      expect(result.contents).toBe(mine);
+      expect(result.warning).toContain("Board's route is registered by hand outside udo-gen's routes, so its relation routes were not added.");
+      expect(result.warning).toContain("    Route::put('boards/{board}/labels', [BoardController::class, 'syncLabels']);");
+    }
+  });
+
+  it('marks an owned model, so a relation write elsewhere links only the current user\'s rows', async () => {
+    const { root } = await generateAll('laravel');
+    const base = readFileSync(join(root, 'app/Models/Generated/NoteBase.php'), 'utf8');
+    expect(base).toContain("    public static function udoOwnedBy(): string\n    {\n        return 'user_id';\n    }");
+    expect(readFileSync(join(root, 'app/Models/Generated/AuthorBase.php'), 'utf8')).not.toContain('udoOwnedBy');
+    const controller = readFileSync(join(root, 'app/Http/Controllers/Generated/AuthorControllerBase.php'), 'utf8');
+    expect(controller).toContain("'ids.*' => ['bail', 'integer', $this->existsRelatedItem(\\App\\Models\\Note::class, false)],");
+    expect(controller).toContain('protected function existsRelatedItem(string $model, bool $scoped): \\Closure');
+  });
+
   it('passes the pivot keys a self relation names to belongsToMany', async () => {
     const { root } = await generateAll('laravel');
     const base = readFileSync(join(root, 'app/Models/Generated/AuthorBase.php'), 'utf8');

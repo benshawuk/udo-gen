@@ -70,6 +70,12 @@ export interface GenOptions {
    * `<out>/udo/config.json`; pass one explicitly to override.
    */
   config?: ProjectConfig;
+  /**
+   * The path of the UDO file being generated. A related model's UDO is looked
+   * for beside it (and in `<out>/udo`), so `udo gen` sees an `ownedBy` added
+   * to it since it was generated (see staleOwnershipMarkers).
+   */
+  source?: string;
 }
 
 /**
@@ -203,7 +209,10 @@ export async function planAndGenerate(
   const setup = resolveRun(doc, options);
   // Refused before anything is written: an owned related model whose generated code predates
   // the ownership marker would let another user's rows through (see staleOwnershipMarkers).
-  const stale = doc.typeOnly === true ? [] : staleOwnershipMarkers(doc, setup.ctx.root, setup.backend.name);
+  const stale =
+    doc.typeOnly === true
+      ? []
+      : staleOwnershipMarkers(doc, setup.ctx.root, setup.backend.name, undefined, { config: setup.ctx.config, source: options.source });
   if (stale.length > 0) throw new Error(stale.join('\n'));
   const planned = await planStages(setup, createEmitHelpers(setup.ctx.dryRun));
   return planned.flatMap((p) => p.actions);

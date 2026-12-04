@@ -322,8 +322,9 @@ Validation (section 8, the 422 body of 8.5):
   user's (a guest's write finds none, not even a row whose owner column is
   null), so a write never links another user's row. The related model's
   generated code names its owner column, so this holds whichever UDO is
-  generated first; `udo gen` refuses a UDO whose owned related model was
-  generated before that marker existed, naming the UDO to regenerate first.
+  generated first; `udo gen` refuses a UDO that writes or eager-loads an
+  owned related model generated before that marker existed (owned as the
+  related UDO now says), naming the UDO to regenerate first.
   The message is always `The selected {attribute} is invalid.`
 - `bail` stops an id at its first failure, so a non-integer id has one
   message and is never looked up.

@@ -311,9 +311,11 @@ is docs/WIRE.md section 5.4.
 
 Upgrading: the ownership check reads a marker that the related model's
 generated code carries, so regenerate an `ownedBy` model before a UDO that
-writes a relation to it; `udo gen` refuses that UDO, naming the model to
-regenerate first, while the related model's generated file predates the
-marker. A model related to itself through a pivot whose keys are not
+writes or eager-loads a relation to it; `udo gen` refuses that UDO, naming
+the model to regenerate first, while the related model's generated file
+predates the marker. It reads whether the model is owned from its UDO as it
+stands (beside the UDO being generated, or in `udo/`), so an `ownedBy` added
+later is seen. A model related to itself through a pivot whose keys are not
 named (`"pivot": "friendships"`, both keys `user_id`) used to validate but
 never worked at runtime; it is now refused. Name both keys
 (`"foreignPivotKey": "user_id", "relatedPivotKey": "friend_id"`, PUDO

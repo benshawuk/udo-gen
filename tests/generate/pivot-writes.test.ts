@@ -450,6 +450,49 @@ describe('relation writes: an owned related model generated before its marker', 
   }
 });
 
+describe('relation writes: a related model whose markers its generated code lacks', () => {
+  const owned = { laravel: 'app/Models/Generated/NoteBase.php', 'laravel-go': 'models/note_udo.go', 'laravel-rust': 'src/models/generated/note.rs' } as const;
+
+  for (const backend of ['laravel', 'laravel-go', 'laravel-rust'] as const) {
+    it(`reads ownership from the related UDO as it stands, so an ownedBy added since its generation is seen (${backend})`, async () => {
+      const root = skeleton(backend);
+      // Note first generated without ownedBy: no marker, and a snapshot that says not owned.
+      const unowned: UdoDocument = { ...load('Note'), controller: 'auto' };
+      for (const doc of [unowned, load('Author'), load('Label')]) {
+        await planAndGenerate(doc, { out: root, backend, now: NOW, reactPage: false });
+      }
+      expect(readFileSync(join(root, owned[backend]), 'utf8')).not.toMatch(/udoOwnedBy|UdoOwnedBy|OWNED/);
+      // ownedBy added to Note's UDO since: read beside the UDO being generated...
+      const beside = planAndGenerate(load('Board'), { out: root, backend, now: NOW, reactPage: false, source: join(pivotDir, 'Board.udo.json') });
+      await expect(beside).rejects.toThrow(`Board.notes writes Note, whose resource is private to each user (controller.ownedBy: user_id), but ${owned[backend]} has no `);
+      // ...or in the project's udo/ directory.
+      mkdirSync(join(root, 'udo'), { recursive: true });
+      writeFileSync(join(root, 'udo/Note.udo.json'), readFileSync(join(pivotDir, 'Note.udo.json'), 'utf8'));
+      await expect(planAndGenerate(load('Board'), { out: root, backend, now: NOW, reactPage: false })).rejects.toThrow("Run `udo gen` on Note's UDO first, then on Board's.");
+      // A belongsToMany that is only eager-loaded needs the marker too: its rows are answered.
+      await expect(planAndGenerate(load('Shelf'), { out: root, backend, now: NOW, reactPage: false })).rejects.toThrow(
+        'Shelf.notes loads Note, whose resource is private to each user',
+      );
+      await planAndGenerate(load('Note'), { out: root, backend, now: NOW, reactPage: false });
+      await expect(planAndGenerate(load('Board'), { out: root, backend, now: NOW, reactPage: false })).resolves.toBeDefined();
+    });
+  }
+
+  it('refuses a write from outside tenancy to a tenant-scoped model generated before its tenancy marker (laravel-rust)', async () => {
+    const root = skeleton('laravel-rust');
+    for (const name of ['Note', 'Shelf']) await planAndGenerate(load(name), { out: root, backend: 'laravel-rust', now: NOW, reactPage: false });
+    const path = join(root, 'src/models/generated/shelf.rs');
+    const current = readFileSync(path, 'utf8');
+    writeFileSync(path, current.replace('    const TENANTED: bool = true;\n\n', ''));
+    await expect(planAndGenerate(load('Note'), { out: root, backend: 'laravel-rust', now: NOW, reactPage: false })).rejects.toThrow(
+      'Note.shelves writes Shelf, which is tenant-scoped (organisation_id), from outside tenancy, but src/models/generated/shelf.rs has no `const TENANTED: bool = true`',
+    );
+    await planAndGenerate(load('Shelf'), { out: root, backend: 'laravel-rust', now: NOW, reactPage: false });
+    expect(readFileSync(path, 'utf8')).toBe(current);
+    await expect(planAndGenerate(load('Note'), { out: root, backend: 'laravel-rust', now: NOW, reactPage: false })).resolves.toBeDefined();
+  });
+});
+
 describe('relation writes: the frontend', () => {
   it('adds the payload keys to the write schemas and an item schema per relation written as items', async () => {
     const ts = await renderTsModule(load('Board'), CONFIG);

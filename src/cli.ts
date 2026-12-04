@@ -191,6 +191,7 @@ program
         reactPage: options.reactPage,
         frontendRoot: options.frontendRoot,
         config,
+        source: path,
       });
     } catch (e) {
       console.error(`${kleur.red('✗')} ${e instanceof Error ? e.message : String(e)}`);

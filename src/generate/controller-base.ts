@@ -6,7 +6,7 @@ import type { ProjectConfig } from '../config.js';
 import type { UdoDocument, WritesPolicy } from '../types.js';
 import { defaultTable, pascalToCamel, singularize, snakeToCamel } from '../utils/naming.js';
 import { modelRelations, offersWrites, writesPolicy } from '../utils/doc.js';
-import { endpointWrites, payloadWrites, phpExists, phpRuleRows, type PivotWrite } from './pivot-writes.js';
+import { endpointWrites, payloadWrites, phpExists, phpRuleRows, pivotWrites, type PivotWrite } from './pivot-writes.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const templateDir = resolve(here, '..', '..', 'templates');
@@ -16,6 +16,12 @@ export interface ControllerBaseContext {
   resource: string;
   modelVar: string;
   eagerLoad: string[];
+  /**
+   * The eagerLoad relations as `with` and `load` take them: a written
+   * relation (`pivot.sync`) through udoOwnRelated, so an owned related
+   * model's rows are the current user's only (docs/WIRE.md 5.4).
+   */
+  eagerLoadList: string;
   defaultSortColumn: string | null;
   defaultSortDirection: 'asc' | 'desc';
   pageSize: number;
@@ -86,17 +92,25 @@ export function buildControllerBaseContext(doc: UdoDocument, config?: ProjectCon
     }
   }
 
+  const written = new Set(doc.controller === 'custom' ? [] : pivotWrites(doc, config).map((w) => w.relation));
+  // One entry a line once any goes through udoOwnRelated; else the one-line list as before.
+  const eagerLoadList = knobs.eagerLoad.some((r) => written.has(r))
+    ? `[\n${knobs.eagerLoad
+        .map((r) => `            '${r}'${written.has(r) ? ' => fn ($query) => $this->udoOwnRelated($query)' : ''},\n`)
+        .join('')}        ]`
+    : `[${knobs.eagerLoad.map((r) => `'${r}'`).join(', ')}]`;
   return {
     resource: doc.resource,
     modelVar: pascalToCamel(doc.resource),
     eagerLoad: knobs.eagerLoad,
+    eagerLoadList,
     defaultSortColumn,
     defaultSortDirection,
     pageSize: knobs.pageSize,
     ownedBy: knobs.ownedBy,
     writes: writesPolicy(doc),
     emitWrites: offersWrites(doc),
-    ...pivotParts(doc, config, knobs.ownedBy),
+    ...pivotParts(doc, config, knobs.ownedBy, knobs.eagerLoad.some((r) => written.has(r))),
   };
 }
 
@@ -131,6 +145,7 @@ function pivotParts(
   doc: UdoDocument,
   config: ProjectConfig | undefined,
   ownedBy: string | null,
+  eagerWritten: boolean,
 ): Pick<ControllerBaseContext, 'payload' | 'payloadStore' | 'payloadUpdate' | 'endpoints' | 'pivotMethods' | 'transactions'> {
   const R = doc.resource;
   const v = pascalToCamel(R);
@@ -193,7 +208,7 @@ function pivotParts(
     for (const w of payload) {
       out.push(
         `        if (array_key_exists('${w.payloadKey}', $data)) {`,
-        `            $writes['${w.relation}'] = ${w.items ? `$this->pivotRecords($data['${w.payloadKey}'])` : `$data['${w.payloadKey}']`};`,
+        `            $writes['${w.relation}'] = ${w.items ? `$this->pivotRecords($data['${w.payloadKey}'])` : `array_fill_keys($data['${w.payloadKey}'], [])`};`,
         `            unset($data['${w.payloadKey}']);`,
         '        }',
       );
@@ -204,14 +219,19 @@ function pivotParts(
       '    }',
       '',
       '    /**',
-      '     * Syncs each relation a store or update body named.',
+      '     * Syncs each relation a store or update body named, the row locked first',
+      '     * (udoLockForRelations).',
       '     *',
-      '     * @param  array<string, array<int|string, mixed>>  $writes',
+      '     * @param  array<string, array<int|string, array<string, mixed>>>  $writes',
       '     */',
       `    protected function writeRelations(${R} $${v}, array $writes): void`,
       '    {',
+      '        if ($writes === []) {',
+      '            return;',
+      '        }',
+      `        $this->udoLockForRelations($${v});`,
       '        foreach ($writes as $relation => $records) {',
-      `            $${v}->{$relation}()->sync($records);`,
+      `            $this->udoSyncRelation($${v}->{$relation}(), $records);`,
       '        }',
       '    }',
     );
@@ -221,7 +241,14 @@ function pivotParts(
   const path = table.replace(/_/g, '-');
   for (const w of endpoints) {
     const list = w.items ? 'items' : 'ids';
-    const records = w.items ? `$this->pivotRecords($data['items'])` : `$data['ids']`;
+    const records = w.items ? `$this->pivotRecords($data['items'])` : `array_fill_keys($data['ids'], [])`;
+    /** A write's transaction: the row locked, then `write`. */
+    const transaction = (write: string) => [
+      `        DB::transaction(function () use ($${v}, $data): void {`,
+      `            $this->udoLockForRelations($${v});`,
+      `            ${write};`,
+      '        }, 5);',
+    ];
     const doc1 = (verb: string, what: string[]) => [
       '',
       '    /**',
@@ -236,7 +263,7 @@ function pivotParts(
       '    {',
       ...(ownership ? [ownership.replace(/\n$/, '')] : []),
       `        $data = $request->validate($this->${w.relation}Rules(${w.items ? `'${list}'` : ''}));`,
-      `        DB::transaction(fn () => $${v}->${w.relation}()->sync(${records}), 5);`,
+      ...transaction(`$this->udoSyncRelation($${v}->${w.relation}(), ${records})`),
       '',
       `        return $this->${w.relation}Response($${v});`,
       '    }',
@@ -245,7 +272,7 @@ function pivotParts(
       '    {',
       ...(ownership ? [ownership.replace(/\n$/, '')] : []),
       `        $data = $request->validate($this->${w.relation}Rules(${w.items ? `'${list}'` : ''}));`,
-      `        DB::transaction(fn () => $${v}->${w.relation}()->syncWithoutDetaching(${records}), 5);`,
+      ...transaction(`$${v}->${w.relation}()->syncWithoutDetaching(${records})`),
       '',
       `        return $this->${w.relation}Response($${v});`,
       '    }',
@@ -292,10 +319,10 @@ function pivotParts(
       '        ];',
       '    }',
       '',
-      '    /** The relation as it is, related id order, each row with its pivot (WIRE 5.3). */',
+      '    /** The relation as the current user sees it (udoOwnRelated), related id order, each row with its pivot (WIRE 5.3). */',
       `    protected function ${w.relation}Response(${R} $${v}): JsonResponse`,
       '    {',
-      `        $relation = $${v}->${w.relation}();`,
+      `        $relation = $this->udoOwnRelated($${v}->${w.relation}());`,
       '',
       "        return response()->json(['data' => $relation->orderBy($relation->getRelated()->getQualifiedKeyName())->get()]);",
       '    }',
@@ -323,6 +350,25 @@ function pivotParts(
       '        return $records;',
       '    }',
     );
+  }
+  if (payload.length > 0 || endpoints.length > 0) {
+    out.push(
+      '',
+      '    /**',
+      '     * Locks the row whose relations a write changes until its transaction',
+      '     * ends, so two relation writes of one row run one after the other: two',
+      '     * attaches of the same new id never both insert it (udo-gen docs/WIRE.md',
+      '     * section 5.4).',
+      '     */',
+      `    protected function udoLockForRelations(${R} $${v}): void`,
+      '    {',
+      `        $${v}->newQueryWithoutScopes()->whereKey($${v}->getKey())->lockForUpdate()->value($${v}->getKeyName());`,
+      '    }',
+    );
+    out.push(partial('relation-sync').replace(/\n$/, ''));
+  }
+  if (payload.length > 0 || endpoints.length > 0 || eagerWritten) {
+    out.push('', partial('relation-ownership').replace(/\n$/, ''));
   }
   if (endpoints.length > 0) {
     out.push('', partial('exists-related-item').replace(/\n$/, ''));

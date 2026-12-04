@@ -1,0 +1,35 @@
+
+    /**
+     * A relation write's sync (udo-gen docs/WIRE.md section 5.4): the relation
+     * becomes exactly the records sent. When the related model's resource is
+     * owned (its udoOwnedBy()), only the current user's links are replaced:
+     * a link another user made to a row of theirs is neither seen nor
+     * removed, and a guest removes none. Every id sent is already one of the
+     * user's own rows (existsRelatedItem).
+     *
+     * @param  \Illuminate\Database\Eloquent\Relations\BelongsToMany<\Illuminate\Database\Eloquent\Model, \Illuminate\Database\Eloquent\Model>  $relation
+     * @param  array<int|string, array<string, mixed>>  $records  each related id => its pivot values
+     */
+    protected function udoSyncRelation(\Illuminate\Database\Eloquent\Relations\BelongsToMany $relation, array $records): void
+    {
+        $related = $relation->getRelated();
+        if (! method_exists($related, 'udoOwnedBy')) {
+            $relation->sync($records);
+
+            return;
+        }
+        $user = auth()->id();
+        $linked = $relation->newPivotQuery()->pluck($relation->getRelatedPivotKeyName())->all();
+        $own = $user === null || $linked === []
+            ? []
+            : $related->newQueryWithoutScopes()
+                ->whereKey($linked)
+                ->where($related::udoOwnedBy(), $user)
+                ->pluck($related->getKeyName())
+                ->all();
+        $gone = array_values(array_diff($own, array_keys($records)));
+        if ($gone !== []) {
+            $relation->detach($gone);
+        }
+        $relation->syncWithoutDetaching($records);
+    }

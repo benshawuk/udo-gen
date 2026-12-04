@@ -33,7 +33,7 @@ abstract class <%= it.resource %>ControllerBase extends Controller
     {
         $query = <%= it.resource %>::query();
 <% if (it.ownedBy) { %>        $query->where('<%= it.ownedBy %>', auth()->id());
-<% } %><% if (it.eagerLoad.length > 0) { %>        $query->with([<%= it.eagerLoad.map(function (r) { return "'" + r + "'"; }).join(', ') %>]);
+<% } %><% if (it.eagerLoad.length > 0) { %>        $query->with(<%= it.eagerLoadList %>);
 <% } %><% if (it.defaultSortColumn) { %>        $query->orderBy('<%= it.defaultSortColumn %>', '<%= it.defaultSortDirection %>');
 <% } %>
         return <%= it.resource %>Resource::collection($query->paginate(<%= it.pageSize %>));
@@ -57,7 +57,7 @@ abstract class <%= it.resource %>ControllerBase extends Controller
     {
 <% if (it.ownedBy) { %>        $this->authorizeOwnership($<%= it.modelVar %>);
 
-<% } %><% if (it.eagerLoad.length > 0) { %>        $<%= it.modelVar %>->load([<%= it.eagerLoad.map(function (r) { return "'" + r + "'"; }).join(', ') %>]);
+<% } %><% if (it.eagerLoad.length > 0) { %>        $<%= it.modelVar %>->load(<%= it.eagerLoadList %>);
 <% } %>        return new <%= it.resource %>Resource($<%= it.modelVar %>);
     }
 <% if (it.emitWrites !== false) { %>

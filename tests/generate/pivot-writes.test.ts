@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync
 import { homedir, tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { createEmitHelpers, planAndGenerate, planPivotMigrations, type PlannedAction } from '../../src/generate/index.js';import { checkGoRegistry, orderProblems, readMigrations } from '../../src/generate/migration-order.js';
-import { planPivotChanges, snapshotAfter, snapshotWithoutMigration } from '../../src/generate/pivot-migrate.js';
+import { planPivotBatch, planPivotChanges, snapshotAfter, snapshotWithoutMigration } from '../../src/generate/pivot-migrate.js';
 import { readSnapshot, writeSnapshot } from '../../src/generate/snapshot.js';
 import { renderControllerBase } from '../../src/generate/controller-base.js';
 import { renderFormRequest } from '../../src/generate/form-request.js';
@@ -1182,6 +1182,30 @@ describe('udo migrate for pivots', () => {
     expect(other.warnings).toEqual([
       'Label.boards: pivot board_label adds colour; Board declares the table too, so its alter is written by `udo migrate` on Board (altered through Board), not here.',
     ]);
+  });
+
+  it('in a batch, plans both sides of a pivot by name, so the second defers to the first\'s alter in the same run', async () => {
+    const { root, label } = await twoSided();
+    const board = withColour(load('Board'), 'labels');
+    const labelNow = withColour(label, 'boards');
+    const none = { added: [], renamed: [], removed: [], changed: [] };
+    // Label is handed over first (as foreign-key order might), and still defers to Board.
+    const { plans, errors } = planPivotBatch(
+      [
+        { doc: labelNow, snapshot: label, diff: none },
+        { doc: board, snapshot: readSnapshot(root, 'Board')!, diff: none },
+      ],
+      root,
+    );
+    expect(errors).toEqual([]);
+    expect(plans.get('Board')!.changes.map((c) => c.spec.table)).toEqual(['board_label']);
+    expect(plans.get('Label')!.changes).toEqual([]);
+    expect(plans.get('Label')!.held).toEqual([]);
+    expect(plans.get('Label')!.warnings).toEqual([
+      'Label.boards: pivot board_label adds colour; Board declares the table too, so its alter is written by `udo migrate` on Board (altered through Board), not here.',
+    ]);
+    // Alone, Label's change is held until Board's snapshot has it.
+    expect(planPivotChanges(label, labelNow, root).held).toEqual([{ relation: 'boards', previous: 'boards' }]);
   });
 
   it('holds a pivot change the side that writes its alters has not made, and keeps it out of the snapshot', async () => {

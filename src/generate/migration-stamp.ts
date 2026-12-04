@@ -52,6 +52,9 @@ export function clockTime(now: Date | number): number {
 /** The stamp a file name starts with, e.g. `2026_12_04_101500`. */
 export const STAMP_LENGTH = 17;
 
+/** The compact stamp of a migration name, as `udo migrate` ends a Go function's name with it (`addProductsCategoryID20261204211410`). */
+export const compactStamp = (name: string): string => name.slice(0, STAMP_LENGTH).replace(/_/g, '');
+
 /** The stamped file names in a directory (none when it does not exist). */
 export function stampedNames(dir: string): string[] {
   return existsSync(dir) ? readdirSync(dir).filter((f) => stampTime(f) !== null) : [];

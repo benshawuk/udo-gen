@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import type { EmitHelpers, PlannedAction } from './adapter.js';
 import { callArguments, closingBracket, lex, literalValue, statementEnd, type Lexed } from './migration-source.js';
-import { formatStamp, nextStampTime, STAMP_LENGTH, stampTime } from './migration-stamp.js';
+import { compactStamp, formatStamp, nextStampTime, STAMP_LENGTH, stampTime } from './migration-stamp.js';
 import { defaultTable, pascalToSnake, pluralize } from '../utils/naming.js';
 
 /**
@@ -21,7 +21,11 @@ import { defaultTable, pascalToSnake, pluralize } from '../utils/naming.js';
  * the reading), the same way for the three formats:
  *
  * - creates: `Schema::create('t'`, `schema.Create(ctx, "t"`, `.create("t"`,
- *   a rename into `t`, raw SQL `CREATE TABLE t`;
+ *   a rename into `t`, raw SQL `CREATE TABLE t`, and the framework helpers
+ *   that make their own tables (Go's `session.CreateTable(ctx)`,
+ *   `queue.CreateTables`, `cache.CreateTables`; Rust's
+ *   `laravel::queue::tables!()` and the like; a Go `migrations.All` entry
+ *   that runs one directly);
  * - changes: `Schema::table('t'`, `DB::table('t'`, `schema.Alter(ctx, "t"`,
  *   `.alter("t"`, a rename out of `t`, raw SQL `ALTER TABLE t`;
  * - drops: `Schema::drop('t'` / `dropIfExists`, `schema.Drop(ctx, "t"` /
@@ -33,7 +37,12 @@ import { defaultTable, pascalToSnake, pluralize } from '../utils/naming.js';
  *   `.Constrained()` / `.constrained()` after a foreign id column (Go, Rust);
  *   raw SQL `REFERENCES t`.
  *
- * For a PHP migration only its `up()` counts. A table named by anything but
+ * Raw SQL is read only inside a call that runs SQL (`DB::statement`,
+ * `db.Exec`, `tx.query` and the like): any other string, a column comment or
+ * a log line, is not SQL whatever it says.
+ *
+ * For a PHP migration only its `up()` counts, with the methods of its own
+ * class it calls (one it calls but does not define is unreadable). A table named by anything but
  * a literal (a variable, a constant, `$tableNames['roles']`, SQL built at run
  * time) cannot be read: the migration lists what it could not read in
  * `unreadable`, `udo check` warns that it could not verify it, and placement
@@ -67,6 +76,10 @@ export interface MigrationInfo {
   generated: boolean;
   /** The UDO it was generated from, when it says. */
   resource: string | null;
+  /** The UDO whose create migration its header says udo-gen wrote it as (createdFor), or null. */
+  createdFor: string | null;
+  /** A Go migration that is only a `migrations.All` entry running a framework helper (`Run: session.CreateTable`): the registry file. */
+  registryOnly?: string;
   /** The source that runs (a PHP migration's `up()`), comments removed. */
   up: string;
   /** The whole source, comments removed (strings kept). */
@@ -83,17 +96,117 @@ const SQL_QUOTE_OPEN = '(?:\\\\?[`"\\[])?';
 const SQL_QUOTE_CLOSE = '(?:\\\\?[`"\\]])?';
 const SQL_IDENT = `${SQL_QUOTE_OPEN}(?:\\w+${SQL_QUOTE_CLOSE}\\.${SQL_QUOTE_OPEN})?(\\w+)${SQL_QUOTE_CLOSE}`;
 
-/** A PHP migration's `up()` body (the whole source for another format, or a PHP file without one). */
-function upPart(lexed: Lexed, ext: string): Lexed {
-  if (ext !== '.php') return lexed;
-  const head = /\bfunction\s+up\s*\(/.exec(lexed.mask);
-  if (!head) return lexed;
-  const paramsOpen = head.index + head[0].length - 1;
-  const afterParams = closingBracket(lexed.mask, paramsOpen);
+/** The body of a PHP method (`function name(...) {...}`) in a lexed source, or null. */
+function methodBody(lexed: Lexed, name: string): Lexed | null {
+  const head = new RegExp(`\\bfunction\\s+${name}\\s*\\(`).exec(lexed.mask);
+  if (!head) return null;
+  const afterParams = closingBracket(lexed.mask, head.index + head[0].length - 1);
   const brace = lexed.mask.indexOf('{', afterParams);
-  if (brace === -1) return lexed;
+  if (brace === -1) return null;
   const end = closingBracket(lexed.mask, brace);
   return { code: lexed.code.slice(brace, end), mask: lexed.mask.slice(brace, end) };
+}
+
+/** Methods a PHP migration's `up()` may call that change no table (Laravel's Migration). */
+const MIGRATION_METHODS = new Set(['getConnection', 'shouldRun']);
+
+/**
+ * What runs when a migration runs: a PHP migration's `up()` body, with the
+ * body of every method of its own class that it calls (`$this->createTables()`,
+ * `self::x()`, `static::x()`) read in after it, as many levels deep as they
+ * go; the whole source for another format, or a PHP file without `up()`. A
+ * method `up()` calls that the file does not define (an inherited one) is
+ * reported in `unreadable`: udo gen cannot see what it does.
+ */
+function upPart(lexed: Lexed, ext: string): { lexed: Lexed; unreadable: string[] } {
+  if (ext !== '.php') return { lexed, unreadable: [] };
+  const up = methodBody(lexed, 'up');
+  if (!up) return { lexed, unreadable: [] };
+  const unreadable: string[] = [];
+  const seen = new Set(['up']);
+  let code = up.code;
+  let mask = up.mask;
+  for (let i = 0, parts = [up]; i < parts.length; i++) {
+    const part = parts[i]!;
+    for (const call of part.mask.matchAll(/(?:\$this\s*->|\b(?:self|static)\s*::)\s*(\w+)\s*\(/g)) {
+      const name = call[1]!;
+      if (seen.has(name) || MIGRATION_METHODS.has(name)) continue;
+      seen.add(name);
+      const body = methodBody(lexed, name);
+      if (!body) {
+        unreadable.push(snippet(part.code, call.index ?? 0));
+        continue;
+      }
+      parts.push(body);
+      code += `\n${body.code}`;
+      mask += `\n${body.mask}`;
+    }
+  }
+  return { lexed: { code, mask }, unreadable };
+}
+
+/**
+ * Framework helpers that create tables of their own, by the table names they
+ * use when the app's config does not rename them (SESSION_TABLE,
+ * DB_QUEUE_TABLE and the like): Laravel Go's `session.CreateTable(ctx)` and
+ * friends (go.laravel.com v0.1), and Laravel Rust's `laravel::queue::tables!()`
+ * and friends (laravel-rust-database-macros 0.1).
+ */
+const HELPER_TABLES: Record<string, string[]> = {
+  session: ['sessions'],
+  queue: ['jobs', 'failed_jobs', 'job_batches', 'job_batch_jobs'],
+  cache: ['cache', 'cache_locks'],
+  feature: ['features'],
+  workflow: ['workflow_runs', 'workflow_steps', 'workflow_waits', 'workflow_resumes', 'workflow_attributes'],
+};
+const GO_HELPER_FUNC: Record<string, string> = { session: 'CreateTable', queue: 'CreateTables', cache: 'CreateTables', feature: 'CreateTable', workflow: 'CreateTables' };
+
+/** The tables a Go `migrations.All` entry's Run creates when it is a framework helper itself (`session.CreateTable`), or null. */
+export function goHelperTables(run: string): string[] | null {
+  const m = /^(\w+)\.(\w+)$/.exec(run);
+  return m && GO_HELPER_FUNC[m[1]!] === m[2] ? HELPER_TABLES[m[1]!]! : null;
+}
+
+/** The tables a migration makes through framework helpers, each with the position of its call. */
+function helperCreates(whole: Lexed, up: Lexed, ext: string): { at: number; table: string }[] {
+  const out: { at: number; table: string }[] = [];
+  if (ext === '.go') {
+    // The package as the file imports it (an alias included), and by its own name.
+    const alias = new Map(Object.keys(HELPER_TABLES).map((pkg) => [pkg, pkg]));
+    for (const m of whole.code.matchAll(/(?:^|[\s(])(\w+)?\s*"go\.laravel\.com\/(session|queue|cache|feature|workflow)"/gm)) {
+      if (m[1] && m[1] !== '_') alias.set(m[1], m[2]!);
+    }
+    for (const m of matches(up, /\b(\w+)\s*\.\s*(CreateTables?)\s*\(/g)) {
+      const pkg = alias.get(m[1]!);
+      if (pkg && GO_HELPER_FUNC[pkg] === m[2]) for (const table of HELPER_TABLES[pkg]!) out.push({ at: m.index ?? 0, table });
+    }
+  } else if (ext === '.rs') {
+    for (const m of matches(up, /\b(session|queue|cache|feature|workflow)\s*::\s*(tables?)\s*!/g)) {
+      if ((m[2] === 'table') === (m[1] === 'session' || m[1] === 'feature')) for (const table of HELPER_TABLES[m[1]!]!) out.push({ at: m.index ?? 0, table });
+    }
+  }
+  return out;
+}
+
+/**
+ * The UDO a create migration's header says udo-gen wrote it for: the header
+ * comment of `udo gen`'s create migration on each backend (the PHP one
+ * before 0.x named the UDO's file instead). Null for anything else: a
+ * framework or hand-written migration, an alter, a pivot.
+ */
+export function createdForOf(source: string, ext: string, lexed: Lexed = lex(source, ext)): string | null {
+  const headers = [
+    /Auto-generated from the (\w+) UDO by udo-gen\./,
+    /Auto-generated from udo\/(\w+)\.udo\.json by udo-gen\./,
+    /Code generated by udo-gen from the (\w+) UDO\. udo gen writes this file once;/,
+    /Generated once by udo-gen from the (\w+) UDO\./,
+  ];
+  for (const header of headers) {
+    const m = header.exec(source);
+    // Only in a comment: the lexer blanks comments out of `code`.
+    if (m && lexed.code[m.index] !== source[m.index]) return m[1]!;
+  }
+  return null;
 }
 
 const unique = <T>(xs: T[]): T[] => [...new Set(xs)];
@@ -137,13 +250,13 @@ function snippet(code: string, at: number): string {
 export function describeMigration(name: string, source: string, dir = ''): MigrationInfo {
   const ext = name.slice(name.lastIndexOf('.'));
   const whole = lex(source, ext);
-  const up = upPart(whole, ext);
-  const unreadable: string[] = [];
+  const { lexed: up, unreadable } = upPart(whole, ext);
   const events: { at: number; kind: 'create' | 'drop'; table: string }[] = [];
   const creates: string[] = [];
   const alters: string[] = [];
   const drops: string[] = [];
   const references: string[] = [];
+
 
   // Schema builder calls: the table is the first argument (after Go's ctx).
   const builder = /(?:\b|::|->|\.)\s*(create|table|alter|drop|dropIfExists|drop_if_exists|DropIfExists|rename)\s*\(/gi;
@@ -194,6 +307,12 @@ export function describeMigration(name: string, source: string, dir = ''): Migra
       creates.push(to);
       events.push({ at, kind: 'drop', table: literal }, { at: at + 1, kind: 'create', table: to });
     }
+  }
+
+  // Tables a framework helper creates (Go's session.CreateTable, Rust's queue::tables!).
+  for (const { at, table } of helperCreates(whole, up, ext)) {
+    creates.push(table);
+    events.push({ at, kind: 'create', table });
   }
 
   // Foreign keys, column by column: the chain from `foreignId(...)` (and the
@@ -252,8 +371,22 @@ export function describeMigration(name: string, source: string, dir = ''): Migra
     references.push(m[1]!);
   }
 
-  // Raw SQL, wherever a string holds it.
-  const sql = (pattern: string) => matches(up, new RegExp(pattern, 'gi'), true);
+  // Raw SQL: the strings of a call that runs SQL (DB::statement, db.Exec,
+  // tx.query and the like). Any other string (a comment(), a log line) is
+  // not SQL, whatever it says.
+  const rawCall =
+    ext === '.php'
+      ? /(?:\bDB\s*::\s*(?:connection\s*\([^)]*\)\s*->\s*)?|->\s*)(?:statement|unprepared|exec)\s*\(/g
+      : ext === '.go'
+        ? /\.\s*(?:Exec|ExecContext|Unprepared)\s*\(/g
+        : /(?:\bsqlx\s*::\s*query(?:_as|_scalar)?|\.\s*(?:query|execute)|\b(?:raw|query)\s*!)\s*\(/g;
+  const rawCalls = matches(up, rawCall);
+  const spans = rawCalls.map((m) => {
+    const open = (m.index ?? 0) + m[0].length - 1;
+    return [open, closingBracket(up.mask, open)] as const;
+  });
+  const inRawCall = (at: number) => spans.some(([from, to]) => at > from && at < to);
+  const sql = (pattern: string) => matches(up, new RegExp(pattern, 'gi'), true).filter((m) => inRawCall(m.index ?? 0));
   for (const m of sql(`\\bcreate\\s+(?:or\\s+replace\\s+)?(?:(?:global\\s+|local\\s+)?temp(?:orary)?\\s+|unlogged\\s+)?table\\s+(?:if\\s+not\\s+exists\\s+)?${SQL_IDENT}`)) {
     creates.push(m[1]!);
     events.push({ at: m.index ?? 0, kind: 'create', table: m[1]! });
@@ -284,13 +417,9 @@ export function describeMigration(name: string, source: string, dir = ''): Migra
     if (stringEnds || /[{$%]/.test(up.code[next] ?? '')) unreadable.push(snippet(up.code, m.index ?? 0));
   }
   // A raw-SQL call whose SQL is not a literal at all.
-  const rawCall =
-    ext === '.php'
-      ? /\bDB\s*::\s*(?:connection\s*\([^)]*\)\s*->\s*)?(?:statement|unprepared)\s*\(/g
-      : ext === '.go'
-        ? /\.\s*(?:Exec|ExecContext|Unprepared)\s*\(/g
-        : /(?:\bsqlx\s*::\s*query(?:_as|_scalar)?|\.\s*query)\s*\(/g;
-  for (const m of matches(up, rawCall)) {
+  for (const m of rawCalls) {
+    // Rust's `.execute()` runs the query before it: its SQL is that call's.
+    if (ext === '.rs' && /^\.\s*execute/.test(m[0])) continue;
     const args = callArguments(up, (m.index ?? 0) + m[0].length - 1);
     const sqlArg = ext === '.go' && args.length >= 2 ? args[1]! : (args[0] ?? '');
     if (sqlArg !== '' && !/^(?:b?r#*)?['"`]|^<<</.test(sqlArg) && !sqlArg.startsWith('|')) unreadable.push(snippet(up.code, m.index ?? 0));
@@ -308,6 +437,7 @@ export function describeMigration(name: string, source: string, dir = ''): Migra
     references: unique(references).filter((t) => !createdNet.includes(t)),
     generated: /udo-gen|`udo migrate`/.test(source),
     resource: /\bfrom the (\w+) UDO\b/.exec(source)?.[1] ?? null,
+    createdFor: createdForOf(source, ext, whole),
     up: up.code,
     text: whole.code,
     unreadable: unique(unreadable),
@@ -327,12 +457,38 @@ const byStem = (a: MigrationInfo, b: MigrationInfo) => (a.stem < b.stem ? -1 : a
 export function readMigrations(dirs: string | string[], ext: string, helpers: Pick<EmitHelpers, 'list' | 'read'>): MigrationInfo[] {
   const out: MigrationInfo[] = [];
   for (const dir of unique(typeof dirs === 'string' ? [dirs] : dirs)) {
+    const files = new Set<string>();
     for (const name of helpers.list(dir)) {
       if (!name.endsWith(ext) || stampTime(name) === null) continue;
+      files.add(name);
       out.push(describeMigration(name, helpers.read(join(dir, name)) ?? '', dir));
     }
+    if (ext === '.go') out.push(...goRegistryHelpers(dir, files, helpers));
   }
   return out.sort(byStem);
+}
+
+/**
+ * The Go `migrations.All` entries that run a framework helper directly
+ * (`{Name: "..._create_sessions_table", Run: session.CreateTable}`, as
+ * go.laravel.com documents), each as a migration with no file of its own.
+ */
+function goRegistryHelpers(dir: string, files: Set<string>, helpers: Pick<EmitHelpers, 'read'>): MigrationInfo[] {
+  const registry = join(dir, 'migrations.go');
+  const source = helpers.read(registry);
+  if (source === null) return [];
+  const out: MigrationInfo[] = [];
+  for (const entry of readGoRegistry(source) ?? []) {
+    const tables = goHelperTables(entry.run);
+    if (!tables || files.has(`${entry.name}.go`) || stampTime(`${entry.name}.go`) === null) continue;
+    out.push({
+      ...describeMigration(`${entry.name}.go`, '', dir),
+      creates: tables,
+      events: tables.map((table) => ({ kind: 'create' as const, table })),
+      registryOnly: registry,
+    });
+  }
+  return out;
 }
 
 /** Whether a migration's code mentions a table's name as a quoted string at all. */
@@ -426,6 +582,38 @@ export function orderProblemHint(p: OrderProblem, backend: string): string {
   );
 }
 
+/**
+ * Why a migration that creates a resource's table is not that resource's own
+ * create migration from udo gen, or null when it is: its header says udo-gen
+ * wrote it for this UDO, and it creates only this table, all of it read.
+ * udo gen re-emits (under --force) only its own; anything else (the
+ * framework's `create_users_table`, which also makes `sessions`; a
+ * hand-written migration; another UDO's) is left exactly as it is.
+ */
+export function notOwnCreate(m: MigrationInfo, resource: string, table: string): string | null {
+  const others = m.creates.filter((t) => t !== table);
+  if (m.createdFor === null) {
+    return `udo-gen did not write it (it is the framework's or hand-written${others.length > 0 ? `, and it also creates ${others.join(', ')}` : ''})`;
+  }
+  if (m.createdFor !== resource) return `udo-gen wrote it for the ${m.createdFor} UDO, not ${resource}`;
+  if (others.length > 0) return `it also creates ${others.join(', ')}`;
+  if (!m.creates.includes(table)) return `udo gen cannot read it as creating ${table}`;
+  if (m.unreadable.length > 0 || m.drops.length > 0) return 'it has been changed by hand';
+  return null;
+}
+
+/** The ways out when a table's create migration is not the resource's own from udo gen (the framework's, hand-written). */
+export function notOwnHint(table: string, file: string, backend: string): string {
+  const registry = backend === 'laravel-go' ? ', and its entry in database/migrations/migrations.go' : '';
+  return (
+    `If ${table} is a table the app or its framework already has (a new app's users, sessions, jobs or cache tables included), describe the UDO "typeOnly": true ` +
+    '(frontend types only), and add any column it lacks with a migration of your own that alters the table, never a second create. ' +
+    `To give the resource a table of its own instead, set its "table" to another name (a job board's Job: "table": "job_posts"). ` +
+    `Only if ${file} is a migration of yours that has not run anywhere, and you want udo gen to write ${table}'s create migration: ` +
+    `delete it${registry} (moving any other table it creates into a migration of its own) and run udo gen again.`
+  );
+}
+
 /** A create migration that cannot be placed by the order rule. */
 export class MigrationOrderError extends Error {
   constructor(message: string) {
@@ -459,12 +647,98 @@ export interface PlaceOptions {
   helpers: Pick<EmitHelpers, 'list' | 'read'>;
   /** The backend's name, for its fix hints. */
   backend: string;
+  /** The database the app migrates (databaseOf); unknown when not given. */
+  database?: DatabaseKind;
 }
 
-/** The note every re-dating carries: why the move is safe, and the one database state in which it is not. */
-export const REDATE_CAVEAT =
-  'On MySQL and MariaDB a migrate that already failed on it (a foreign key to a table that did not exist yet) can have left its table behind, ' +
-  'since each DDL statement commits at once: drop that half-made table before migrating again.';
+/** Whether the app's database is SQLite, as far as its config says, and where it says so. */
+export interface DatabaseKind {
+  /** True for SQLite, false for another database, null when the config does not say. */
+  sqlite: boolean | null;
+  /** Where that was read (`DB_CONNECTION=sqlite in .env`), for messages. */
+  said: string | null;
+}
+
+/** A `.env` file's values (no interpolation; quotes and trailing comments removed). */
+function envValues(source: string): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const line of source.split(/\r?\n/)) {
+    const m = /^\s*(?:export\s+)?([A-Z0-9_]+)\s*=\s*(.*)$/.exec(line);
+    if (!m) continue;
+    let value = m[2]!.trim();
+    const quoted = /^(['"])(.*)\1/.exec(value);
+    value = quoted ? quoted[2]! : value.replace(/\s+#.*$/, '');
+    out.set(m[1]!, value);
+  }
+  return out;
+}
+
+/**
+ * The database an app migrates, read from its config: SQLite matters, since
+ * it accepts a foreign key to a table that does not exist yet, so a
+ * migration dated before its parent can have run there (Laravel's default
+ * for a new app: `DB_CONNECTION=sqlite`, and `env('DB_CONNECTION', 'sqlite')`
+ * in config/database.php).
+ *
+ * - `.env` (or `.env.example` when there is none): `DB_CONNECTION`, or the
+ *   scheme of `DB_URL` / `DATABASE_URL` (Laravel Go and Rust);
+ * - Laravel: else config/database.php's default, else Laravel's own default
+ *   (sqlite) when the project is a Laravel app (it has `artisan`);
+ * - else unknown.
+ */
+export function databaseOf(root: string, backend: string, helpers: Pick<EmitHelpers, 'read'>): DatabaseKind {
+  for (const file of ['.env', '.env.example']) {
+    const source = helpers.read(join(root, file));
+    if (source === null) continue;
+    const env = envValues(source);
+    const connection = env.get('DB_CONNECTION');
+    if (connection) return { sqlite: /^sqlite/i.test(connection), said: `DB_CONNECTION=${connection} in ${file}` };
+    for (const key of ['DB_URL', 'DATABASE_URL']) {
+      const url = env.get(key);
+      const scheme = url ? /^([a-z0-9+]+):/i.exec(url)?.[1] : undefined;
+      if (scheme) return { sqlite: /^sqlite/i.test(scheme), said: `${key}=${scheme}:... in ${file}` };
+    }
+    break;
+  }
+  if (backend !== 'laravel') return { sqlite: null, said: null };
+  const config = helpers.read(join(root, 'config/database.php'));
+  const fallback = config === null ? null : /['"]default['"]\s*=>\s*(?:env\s*\(\s*['"]DB_CONNECTION['"]\s*,\s*)?['"](\w+)['"]/.exec(config);
+  if (fallback) return { sqlite: fallback[1] === 'sqlite', said: `config/database.php's default connection (${fallback[1]})` };
+  if (config === null && helpers.read(join(root, 'artisan')) !== null) return { sqlite: true, said: "Laravel's default connection (sqlite: no DB_CONNECTION in .env)" };
+  return { sqlite: null, said: null };
+}
+
+/** How to rebuild a development database on a backend. */
+const freshCommand = (backend: string) =>
+  backend === 'laravel' ? '`php artisan migrate:fresh`' : backend === 'laravel-go' ? '`go run . migrate:fresh`' : '`cargo run -- migrate:fresh`';
+
+/**
+ * The note a re-dated migration carries: why the move is safe, and the
+ * database states in which it is not, for what the migration is: a create
+ * can leave its table behind half made, an alter only what it added (never
+ * a reason to drop the table it changes).
+ */
+export function redateCaveat(m: MigrationInfo, source: string, backend: string, database: DatabaseKind = { sqlite: null, said: null }): string {
+  let mysql: string;
+  if (m.creates.length > 0) {
+    const tables = m.creates.join(', ');
+    mysql =
+      `On MySQL and MariaDB, which commit each DDL statement at once, a migrate that already stopped on it (a foreign key to a table that did not exist yet) ` +
+      `can have left ${tables} behind, half made and empty: drop ${m.creates.length === 1 ? 'that table' : 'those tables'} before migrating again.`;
+  } else {
+    const ext = m.name.slice(m.name.lastIndexOf('.'));
+    const added = m.alters.flatMap((t) => columnsAdded(upPart(lex(source, ext), ext).lexed, ext, t).columns.map((c) => `${t}.${c}`));
+    const what = added.length > 0 ? `${added.length === 1 ? 'the column' : 'the columns'} it adds (${added.join(', ')})` : 'what it adds';
+    mysql =
+      `On MySQL and MariaDB, which commit each DDL statement at once, a migrate that already stopped on it can have left ${what} behind: ` +
+      `drop ${added.length === 1 ? 'that column' : 'those'} before migrating again, never the table ${m.alters.join(', ')} itself, which keeps its rows.`;
+  }
+  const sqlite =
+    database.sqlite === false
+      ? ''
+      : ` On SQLite, which accepts a foreign key to a table that does not exist yet, it can have run: then the next migrate stops on it (table or column already there), so rebuild that development database with ${freshCommand(backend)}.`;
+  return mysql + sqlite;
+}
 
 /**
  * Where a new create migration for `table` goes, by the order rule:
@@ -502,10 +776,7 @@ export function placeCreateMigration(o: PlaceOptions): CreatePlacement {
   if (madeBy) {
     throw new MigrationOrderError(
       `${rel(madeBy)} already creates ${o.table}, so udo gen writes no create migration for it (a second one stops the next migrate with "table already exists"), ` +
-        'and nothing that needs the table is re-dated. ' +
-        `If ${o.table} is a table the app already has, describe its UDO "typeOnly": true (frontend types only), or remove the UDO. ` +
-        `If ${rel(madeBy)} has not run anywhere yet and creates only ${o.table}, rename it to ${madeBy.name.slice(0, STAMP_LENGTH)}${suffix} ` +
-        `(keep its stamp${o.backend === 'laravel-go' ? ', and its Name in database/migrations/migrations.go' : ''}): udo gen then takes it as the create migration and leaves it alone.`,
+        `and nothing that needs the table is re-dated. ${notOwnHint(o.table, rel(madeBy), o.backend)}`,
     );
   }
 
@@ -543,6 +814,11 @@ export function placeCreateMigration(o: PlaceOptions): CreatePlacement {
     );
   }
   const between = `and after ${parents.map((p) => rel(p.creator)).join(', ')}, which ${parents.length === 1 ? 'creates a table' : 'create tables'} it references, and no second is free between them`;
+  /** The by-hand fix: the waiting migrations re-dated after the parents, so udo gen finds a free second between. */
+  const byHand =
+    `give ${moved.size === 1 ? `${rel([...moved][0]!)} a stamp` : `${[...moved].map(rel).join(', ')} stamps (in that order)`} after ` +
+    `${parents.length === 1 ? rel(parents[0]!.creator) : `${parents.map((p) => rel(p.creator)).join(' and ')}`} by hand ` +
+    `(keep the rest of each name${o.backend === 'laravel-go' ? ', and rename its Name in database/migrations/migrations.go with it' : ''})`;
   const foreign = [...moved].filter((m) => !m.generated || m.dir !== o.dir);
   if (foreign.length > 0) {
     throw new MigrationOrderError(
@@ -559,7 +835,7 @@ export function placeCreateMigration(o: PlaceOptions): CreatePlacement {
       if (maker) {
         throw new MigrationOrderError(
           `The create migration of ${o.table} must run before ${rel(m)}, which needs ${t}, ${between}, so udo gen would re-date ${rel(m)}. ` +
-            `It will not: ${rel(maker)} creates ${t} before it, so it may well have run. Re-date the migrations by hand if you are sure they have not, then run udo gen again.`,
+            `It will not: ${rel(maker)} creates ${t} before it, so it may well have run. If you are sure no database has run it, ${byHand}, then run udo gen again: it dates the ${o.table} create migration between them.`,
         );
       }
     }
@@ -584,8 +860,19 @@ export function placeCreateMigration(o: PlaceOptions): CreatePlacement {
       `The create migration of ${o.table} must run before ${[...dependents].map(rel).join(', ')}, which ${dependents.length === 1 ? 'needs' : 'need'} it, ` +
         `${between}, so udo gen would re-date ${moved.size === 1 ? 'that migration' : 'those migrations'}. It will not: ${rel(d)} ${why}, ` +
         `so it may ${d.time >= first ? 'need a table the re-dated migrations create, and would end up before them' : `already create ${o.table}, in which case they may have run`}. ` +
-        `Re-date the migrations by hand (each to a stamp after the new ${o.table} create migration, with ${parents.length === 1 ? 'its parent' : 'its parents'} before it), ` +
-        'or spell out the table names in that migration, then run udo gen again.',
+        `Spell out the table names in that migration, or ${byHand}, then run udo gen again: it dates the ${o.table} create migration between them.`,
+    );
+  }
+
+  // On SQLite a foreign key to a missing table is accepted, so what waits
+  // for the table may well have run: re-dating it would stop the next migrate.
+  if (o.database?.sqlite === true) {
+    throw new MigrationOrderError(
+      `The create migration of ${o.table} must run before ${[...dependents].map(rel).join(', ')}, which ${dependents.length === 1 ? 'needs' : 'need'} it, ` +
+        `${between}, so udo gen would re-date ${moved.size === 1 ? 'that migration' : 'those migrations'}. It will not: the app's database is SQLite (${o.database.said}), ` +
+        `which accepts a foreign key to a table that does not exist yet, so ${moved.size === 1 ? 'it' : 'they'} may well have run already, and a re-dated copy would stop the next migrate. ` +
+        `${byHand.charAt(0).toUpperCase()}${byHand.slice(1)}, then run udo gen again: it dates the ${o.table} create migration between them. ` +
+        `A development database that has run them then needs rebuilding (${freshCommand(o.backend)}).`,
     );
   }
 
@@ -607,7 +894,15 @@ export function placeCreateMigration(o: PlaceOptions): CreatePlacement {
  * being removed, or an existing file's: that is an error, and nothing is
  * written.
  */
-export function moveMigrations(dir: string, table: string, moves: MigrationMove[], helpers: EmitHelpers, artifact: string): PlannedAction[] {
+export function moveMigrations(
+  dir: string,
+  table: string,
+  moves: MigrationMove[],
+  helpers: EmitHelpers,
+  artifact: string,
+  backend = '',
+  database: DatabaseKind = { sqlite: null, said: null },
+): PlannedAction[] {
   const froms = new Set(moves.map((m) => m.from));
   const tos = new Set(moves.map((m) => m.to));
   const contents = moves.map(({ from, to }) => {
@@ -616,20 +911,22 @@ export function moveMigrations(dir: string, table: string, moves: MigrationMove[
     if (helpers.read(join(dir, to)) !== null) throw new Error(`Re-dating ${from} to ${to} would overwrite an existing migration.`);
     const text = helpers.read(join(dir, from));
     if (text === null) throw new Error(`Re-dating ${from}: the file is not there.`);
-    return text;
+    return { text, renamed: from.endsWith('.go') ? redateGoFunctions(text, from, to) : text };
   });
   if (tos.size !== moves.length) throw new Error('Re-dating would write two migrations under one name.');
   const actions: PlannedAction[] = [];
   moves.forEach(({ from, to }, i) => {
-    helpers.writeIfNeeded(join(dir, to), contents[i]!);
+    const { text, renamed } = contents[i]!;
+    helpers.writeIfNeeded(join(dir, to), renamed);
+    const stamped = renamed !== text ? ' (its function renamed with the new stamp)' : '';
     actions.push({
       artifact,
       kind: 'WRITE',
       path: join(dir, to),
-      contents: contents[i]!,
+      contents: renamed,
       reason:
-        `re-dated from ${from} to run after the create migration of ${table}, which it needs ` +
-        `(no migration creates ${table} yet, so it cannot have run). ${REDATE_CAVEAT}`,
+        `re-dated from ${from}${stamped} to run after the create migration of ${table}, which it needs ` +
+        `(no migration creates ${table} yet, so on PostgreSQL, MySQL and MariaDB it cannot have run). ${redateCaveat(describeMigration(from, text, dir), text, backend, database)}`,
     });
   });
   for (const { from, to } of moves) {
@@ -638,6 +935,13 @@ export function moveMigrations(dir: string, table: string, moves: MigrationMove[
     actions.push({ artifact, kind: 'DELETE', path: join(dir, from), reason: `re-dated as ${to}` });
   }
   return actions;
+}
+
+/** A re-dated Go migration with every function named by its old stamp renamed by its new one. */
+export function redateGoFunctions(source: string, from: string, to: string): string {
+  const old = compactStamp(from);
+  const next = compactStamp(to);
+  return source.replace(new RegExp(`\\b(func\\s+[A-Za-z_]\\w*?)${old}\\b`, 'g'), `$1${next}`);
 }
 
 /** The tables a document's foreign keys point at. */
@@ -738,7 +1042,7 @@ export function laterChanges(
       return { names, blocked: `${MIGRATIONS_DIR}/${m.name} does more to ${table} than add columns` };
     }
     const ext_ = m.name.slice(m.name.lastIndexOf('.'));
-    const added = columnsAdded(upPart(lex(helpers.read(join(dir, m.name)) ?? '', ext_), ext_), ext_, table);
+    const added = columnsAdded(upPart(lex(helpers.read(join(dir, m.name)) ?? '', ext_), ext_).lexed, ext_, table);
     if (added.blocked) return { names, blocked: `${MIGRATIONS_DIR}/${m.name} does more to ${table} than add columns (${added.blocked})` };
     for (const c of added.columns) names.add(c);
   }
@@ -807,12 +1111,19 @@ export function checkGoRegistry(dir: string, helpers: Pick<EmitHelpers, 'list' |
   const problems: GoRegistryProblem[] = [];
   const defined = new Map<string, { file: MigrationInfo; body: string }>();
   for (const file of files) {
+    if (file.registryOnly) continue;
     for (const [fn, body] of goFunctions(helpers.read(join(dir, file.name)) ?? '')) defined.set(fn, { file, body });
   }
   const registered = new Set<string>();
   const runs: MigrationInfo[] = [];
   for (const entry of entries) {
     const def = defined.get(entry.run);
+    const helper = def ? undefined : files.find((f) => f.registryOnly && f.stem === entry.name);
+    if (helper) {
+      // A framework helper run straight from the registry (`Run: session.CreateTable`).
+      runs.push(helper);
+      continue;
+    }
     if (!def) {
       problems.push({
         message: `${MIGRATIONS_DIR}/migrations.go lists ${entry.name}, whose function ${entry.run} no stamped migration file defines, so the app does not build.`,
@@ -829,10 +1140,10 @@ export function checkGoRegistry(dir: string, helpers: Pick<EmitHelpers, 'list' |
         hint: `Give each migration a file of its own, named as its entry (${entry.name}.go).`,
       });
     }
-    runs.push({ ...describeMigration(`${entry.name}.go`, def.body, dir), generated: def.file.generated, resource: def.file.resource });
+    runs.push({ ...describeMigration(`${entry.name}.go`, def.body, dir), generated: def.file.generated, resource: def.file.resource, createdFor: def.file.createdFor });
   }
   for (const file of files) {
-    if (!registered.has(file.name)) {
+    if (!file.registryOnly && !registered.has(file.name)) {
       problems.push({
         message: `${MIGRATIONS_DIR}/${file.name} is not listed in migrations.All, so it never runs.`,
         file: `${MIGRATIONS_DIR}/${file.name}`,

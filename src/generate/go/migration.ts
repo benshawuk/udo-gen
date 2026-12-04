@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { formatStamp } from '../migration-stamp.js';
+import { compactStamp, formatStamp, stampTime } from '../migration-stamp.js';
 import type { UdoDocument, UdoField } from '../../types.js';
 import type { UdoDiff } from '../migration-alter.js';
 import { fitName, goName, goString, importBlock, indexName, tableOf } from './names.js';
@@ -320,6 +320,14 @@ export function patchRegistry(
   if (renames.length > 0) {
     const to = new Map(renames.map((r) => [goString(r.from), goString(r.to)]));
     contents = contents.replace(/Name: ("(?:[^"\\]|\\.)*")/g, (whole, name: string) => (to.has(name) ? `Name: ${to.get(name)}` : whole));
+    // A function named by its stamp (`udo migrate`'s) is renamed with its file (redateGoFunctions).
+    const from = new Map(renames.map((r) => [r.to, r.from]));
+    contents = contents.replace(/(Name: "([^"\\]*)"\s*,\s*Run:\s*)(\w+)/g, (whole, head: string, name: string, fn: string) => {
+      const old = from.get(name);
+      if (old === undefined || stampTime(old) === null || stampTime(name) === null) return whole;
+      const stamp = compactStamp(old);
+      return fn.endsWith(stamp) ? `${head}${fn.slice(0, -stamp.length)}${compactStamp(name)}` : whole;
+    });
   }
   const start = contents.search(/var\s+All\s*=\s*\[\]db\.Migration\{/);
   if (start === -1) {

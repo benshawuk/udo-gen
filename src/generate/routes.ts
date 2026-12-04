@@ -28,7 +28,7 @@ const BLOCK_HEADER = [
   '// more than the group (extra endpoints, nested prefixes) belongs outside them.',
 ].join('\n');
 
-const NO_MIDDLEWARE_WARNING =
+export const NO_MIDDLEWARE_WARNING =
   'Route appended outside every middleware group. Declare routes.middleware in ' +
   'udo/config.json (e.g. ["auth:sanctum"]) to have udo-gen maintain one guarded block.';
 

@@ -55,6 +55,8 @@ export interface CheckReport {
   warnings: string[];
   /** 0 fresh, 1 stale or unresolved. (Bad input throws a CheckInputError, which carries its own exit code.) */
   exitCode: 0 | 1;
+  /** What decides whether the checked UDOs generate routes: each one's `typeOnly` and `controller`. */
+  routed: { typeOnly?: boolean; controller?: unknown }[];
 }
 
 /**
@@ -254,5 +256,6 @@ export async function checkProject(paths: string[], options: CheckOptions): Prom
     errorDiagnostics,
     warnings,
     exitCode: stale.length > 0 || errors.length > 0 ? 1 : 0,
+    routed: docs.map((d) => ({ typeOnly: d.doc.typeOnly, controller: d.doc.controller })),
   };
 }

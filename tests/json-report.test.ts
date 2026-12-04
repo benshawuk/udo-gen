@@ -128,6 +128,31 @@ describe('--json', () => {
     expect(open(report(cli(['check', 'udo/', '--json'], root)))).toBe(false);
   }, 90_000);
 
+  it.each([
+    ['laravel', '"auth:sanctum"', 'throttle:api'],
+    ['laravel-go', '"auth.Via(hooks.User)"', 'middleware.Throttle{}'],
+  ])('%s: the public-API warning says it once, keys on auth, and is quiet with no routes', (backend, auth, throttle) => {
+    const root = project({ Tag: tag });
+    const config = (middleware: string | null) =>
+      writeFileSync(join(root, 'udo/config.json'), JSON.stringify({ backend, ...(middleware === null ? {} : { routes: { middleware: JSON.parse(`[${middleware}]`) } }) }));
+    const messages = (r: { warnings: { message: string }[] }) => r.warnings.map((w) => w.message);
+    config(null);
+    const first = messages(report(cli(['gen', 'udo/Tag.udo.json', '--json'], root)));
+    expect(first.filter((m) => m.startsWith('The generated API is public'))).toHaveLength(1);
+    expect(first.join('\n')).not.toMatch(/outside every middleware group/);
+    // A throttle is no auth.
+    config(JSON.stringify(throttle));
+    const throttled = messages(report(cli(['gen', 'udo/', '--json'], root)));
+    expect(throttled.join('\n')).toContain(`names no auth middleware (only ${throttle})`);
+    config(auth);
+    expect(messages(report(cli(['gen', 'udo/', '--json'], root))).join('\n')).not.toContain('The generated API is public');
+    // No resource that generates routes: nothing is public.
+    config(null);
+    writeFileSync(join(root, 'udo/Tag.udo.json'), JSON.stringify({ ...tag, controller: 'custom' }));
+    expect(messages(report(cli(['gen', 'udo/', '--json'], root))).join('\n')).not.toContain('The generated API is public');
+    expect(messages(report(cli(['check', 'udo/', '--json'], root))).join('\n')).not.toContain('The generated API is public');
+  }, 120_000);
+
   it('plain-text validation names the file, the path and the fix', () => {
     const root = project({ Bad: { udoVersion: 1, resource: 'Bad', fields: { title: { type: 'strng' } } } });
     const result = cli(['validate', 'udo/Bad.udo.json'], root);

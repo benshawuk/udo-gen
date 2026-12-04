@@ -2,6 +2,8 @@
 import { Command, CommanderError } from 'commander';
 import kleur from 'kleur';
 import { gudoSetupHint } from './generate/go/names.js';
+import { NO_MIDDLEWARE_WARNING as GO_NO_MIDDLEWARE } from './generate/go/routes.js';
+import { NO_MIDDLEWARE_WARNING as LARAVEL_NO_MIDDLEWARE } from './generate/routes.js';
 import { parseUdoFile } from './parse.js';
 import { documentWarnings } from './authoring/result.js';
 import { loadProjectConfig, publicApiWarning, resolveFrontendSettings, type ProjectConfig } from './config.js';
@@ -390,8 +392,15 @@ program
       );
     };
 
-    let docs: LoadedUdo[];
+    let docs: LoadedUdo[] = [];
     const udoArg = paths.length === 1 ? paths[0]! : 'udo/';
+    /** An action's warning, unless it is the routes' "no middleware group" one, which the public-API warning says better. */
+    const warnAction = (action: PlannedAction, resource?: string) => {
+      if (!action.warning) return;
+      const routes = action.warning === LARAVEL_NO_MIDDLEWARE || action.warning === GO_NO_MIDDLEWARE;
+      if (routes && publicApiWarning(config, backend.name, docs.map((d) => d.doc))) return;
+      out.warn(action.warning, resource ? { resource } : undefined);
+    };
     if (isSingleFile(paths)) {
       // One file: exactly the classic single run.
       const result = parseUdoFile(paths[0]!);
@@ -412,7 +421,7 @@ program
       out.log(header);
       for (const action of plan) record(action, result.document.resource, '  ');
       summarise(plan, 1);
-      for (const action of plan) if (action.warning) out.warn(action.warning, { resource: result.document.resource });
+      for (const action of plan) warnAction(action, result.document.resource);
     } else {
       docs = loadOrFail(out, paths, 'generating').docs;
       let batch;
@@ -461,9 +470,9 @@ program
       }
       summarise(all, batch.resources.length);
       for (const r of [...batch.resources, ...batch.deferred]) {
-        for (const action of r.actions) if (action.warning) out.warn(action.warning, { resource: r.resource });
+        for (const action of r.actions) warnAction(action, r.resource);
       }
-      for (const action of batch.finalize) if (action.warning) out.warn(action.warning);
+      for (const action of batch.finalize) warnAction(action);
     }
 
     for (const { path, doc } of docs) {
@@ -475,10 +484,8 @@ program
       const hint = gudoSetupHint(options.out, docs[0]?.path ?? paths[0]!);
       if (hint) out.warn(`${hint} \`udo init\` adds them.`);
     }
-    if (docs.some((d) => d.doc.typeOnly !== true)) {
-      const open = publicApiWarning(config, backend.name);
-      if (open) out.warn(open);
-    }
+    const open = publicApiWarning(config, backend.name, docs.map((d) => d.doc));
+    if (open) out.warn(open);
     out.finish(0);
   });
 
@@ -753,7 +760,7 @@ program
       }
       for (const warning of report.warnings) out.warn(warning);
       if (!options.frontendOnly && report.documents.length > 0) {
-        const open = publicApiWarning(config, backend.name);
+        const open = publicApiWarning(config, backend.name, report.routed);
         if (open) out.warn(open);
       }
 

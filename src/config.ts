@@ -265,22 +265,31 @@ export function configProblems(config: ProjectConfig): string[] {
   return problems;
 }
 
+/** Whether a middleware entry authenticates: Laravel's `auth` / `auth:*`, Laravel Go's `auth.` expressions, Laravel Rust's `Authenticate`. */
+function authenticates(entry: string): boolean {
+  return /^auth(:|$)/.test(entry) || /\bauth(\.|::)|Authenticate|MissingGuard/.test(entry);
+}
+
 /**
  * The warning every `udo gen` and `udo check` prints while the generated
- * routes have no middleware (no `routes.middleware`, or an empty one, and for
- * laravel-rust no `rust.middleware` either): anyone can then read and write
- * every generated resource. Null once some middleware is named.
+ * routes are public: no middleware entry authenticates (`routes.middleware`,
+ * and for laravel-rust `rust.middleware` when set; a throttle alone still
+ * lets anyone in). Null once one does, or when none of `docs` generates
+ * routes (each is type-only or has `controller: "custom"`).
  */
-export function publicApiWarning(config: ProjectConfig, backend: string): string | null {
-  const middleware = backend === 'laravel-rust' && config.rust?.middleware?.length ? config.rust.middleware : config.routes?.middleware;
-  if (middleware && middleware.length > 0) return null;
+export function publicApiWarning(config: ProjectConfig, backend: string, docs?: { typeOnly?: boolean; controller?: unknown }[]): string | null {
+  if (docs && !docs.some((d) => d.typeOnly !== true && (d.controller ?? 'auto') !== 'custom')) return null;
+  const middleware =
+    (backend === 'laravel-rust' && config.rust?.middleware?.length ? config.rust.middleware : config.routes?.middleware) ?? [];
+  if (middleware.some(authenticates)) return null;
   const how: Record<string, string> = {
     laravel: '"routes": { "middleware": ["auth:sanctum"] } with Sanctum installed',
     'laravel-go': '"routes": { "middleware": ["auth"] } and hooks.User in udogen/hooks/hooks.go',
     'laravel-rust': '"routes": { "middleware": ["auth"] } and "rust": { "guard": "..." } naming your RequestGuard',
   };
+  const names = middleware.length === 0 ? 'names no middleware' : `names no auth middleware (only ${middleware.join(', ')})`;
   return (
-    'The generated API is public: routes.middleware in udo/config.json names no middleware, so anyone can list, create, change and delete every generated resource. ' +
+    `The generated API is public: routes.middleware in udo/config.json ${names}, so anyone can list, create, change and delete every generated resource. ` +
     `Put it behind auth before it is reachable (${how[backend] ?? 'routes.middleware'}; the udo-author skill has the recipe).`
   );
 }

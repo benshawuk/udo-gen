@@ -1,11 +1,11 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { planAndGenerate, planPivotMigrations, type PlannedAction } from '../../src/generate/index.js';
 import { planPivotChanges } from '../../src/generate/pivot-migrate.js';
-import { readSnapshot } from '../../src/generate/snapshot.js';
+import { readSnapshot, writeSnapshot } from '../../src/generate/snapshot.js';
 import { renderControllerBase } from '../../src/generate/controller-base.js';
 import { renderFormRequest } from '../../src/generate/form-request.js';
 import { injectRoutes, parseEntries } from '../../src/generate/routes.js';
@@ -361,6 +361,32 @@ describe('relation writes: laravel-go', () => {
     expect(readFileSync(join(root, 'routes/api.go'), 'utf8')).toContain('\tboards.Routes(route)\n');
   });
 
+  it('marks an owned model, checks related ids through it, and attaches without detaching', async () => {
+    const { root } = await generateAll('laravel-go');
+    expect(readFileSync(join(root, 'models/note_udo.go'), 'utf8')).toContain('func (Note) UdoOwnedBy() string {\n\treturn "user_id"\n}');
+    expect(readFileSync(join(root, 'models/author_udo.go'), 'utf8')).not.toContain('UdoOwnedBy');
+    const forms = readFileSync(join(root, 'handlers/authors/forms_udo.go'), 'utf8');
+    // Outside tenancy the table is read directly: a soft-deleted row counts, as Laravel's exists rule counts it.
+    expect(forms).toContain('rule.Each(udogen.ExistsRelated[models.Note]("notes", user, signedIn)).Invalid(');
+    expect(forms).not.toContain('deleted_at');
+    const runtime = readFileSync(join(root, 'udogen/udogen_udo.go'), 'utf8');
+    expect(runtime).toContain('if owned, ok := any(&m).(interface{ UdoOwnedBy() string }); ok {');
+    const attach = runtime.slice(runtime.indexOf('func Attach['), runtime.indexOf('// Boolean is'));
+    expect(attach).toContain('model.UpdateJoinRow(ctx, m, relation, key, values)');
+    expect(attach).toContain('model.AttachWith(ctx, m, relation, fresh)');
+    expect(attach).not.toContain('SyncWith');
+  });
+
+  it('keeps the relation bodies generated under request: "custom"', async () => {
+    const { root } = await generateAll('laravel-go');
+    const custom = { ...load('Author'), request: 'custom' as const, writes: 'readonly' as const };
+    await planAndGenerate(custom, { out: root, backend: 'laravel-go', now: NOW, reactPage: false });
+    const forms = readFileSync(join(root, 'handlers/authors/forms_udo.go'), 'utf8');
+    expect(forms).toContain('type NotesIDs struct {');
+    expect(forms).toContain('type FollowsItems struct {');
+    expect(forms).not.toContain('StoreAuthor');
+  });
+
   it('keeps a resource without relation writes on route.Resource', async () => {
     const { root } = await generateAll('laravel-go');
     const doc = load('Label');
@@ -403,6 +429,38 @@ describe('relation writes: laravel-rust', () => {
     const routes = readFileSync(join(root, 'src/routes/udo.rs'), 'utf8');
     expect(routes).toContain('route.put("/boards/{board}/labels", boards::sync_labels);');
     expect(routes).toContain('route.delete("/authors/{author}/follows", authors::detach_follows);');
+  });
+
+  it('marks an owned model, checks every related id through it, and attaches a repeated id once', async () => {
+    const { root } = await generateAll('laravel-rust');
+    const note = readFileSync(join(root, 'src/models/generated/note.rs'), 'utf8');
+    expect(note).toContain('    const OWNED: bool = true;\n\n    fn owned_by(query: Builder<Self>, user: u64) -> Builder<Self> {\n        query.filter(Self::user_id.eq(user))\n    }');
+    const input = readFileSync(join(root, 'src/http/handlers/generated/authors_input.rs'), 'utf8');
+    expect(input).toContain('pub struct NotesIdExists;');
+    expect(input).toContain('        runtime::exists_related(field, find, false).await');
+    const handlers = readFileSync(join(root, 'src/http/handlers/generated/boards.rs'), 'utf8');
+    expect(handlers).toContain('wire::validate_as(&request, Some(tenant), user).await?');
+    expect(handlers).toContain('        let mut linked: Vec<u64> = rows.iter().map(|row| row.id).collect();');
+    expect(handlers).toContain('            if !linked.contains(&link) {\n                record.notes().attach(link).await?;\n                linked.push(link);');
+    const runtime = readFileSync(join(root, 'src/udo/runtime.rs'), 'utf8');
+    expect(runtime).toContain('pub async fn exists_related<M, F>(');
+  });
+
+  it('keeps the relation bodies generated under request: "custom"', async () => {
+    const root = skeleton('laravel-rust');
+    await generateAll('laravel-rust', root);
+    const custom = { ...load('Author'), request: 'custom' as const, writes: 'readonly' as const };
+    await planAndGenerate(custom, { out: root, backend: 'laravel-rust', now: NOW, reactPage: false });
+    const input = readFileSync(join(root, 'src/http/handlers/generated/authors_input.rs'), 'utf8');
+    expect(input).toContain('pub struct NotesIds {');
+    expect(input).toContain('pub struct FollowsItems {');
+    expect(input).not.toContain('StoreAuthor');
+    expect(readFileSync(join(root, 'src/http/handlers/generated/authors.rs'), 'utf8')).toContain('use super::authors_input::{');
+    expect(readFileSync(join(root, 'src/http/handlers/generated/mod.rs'), 'utf8')).toContain('authors_input');
+    // Without an endpoint relation the module goes, as before.
+    const bare = { ...custom, relationships: {}, controller: { mode: 'auto' as const } };
+    await planAndGenerate(bare, { out: root, backend: 'laravel-rust', now: NOW, reactPage: false });
+    expect(existsSync(join(root, 'src/http/handlers/generated/authors_input.rs'))).toBe(false);
   });
 
   const rustfmt = (() => {

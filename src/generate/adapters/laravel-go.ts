@@ -31,6 +31,7 @@ import {
 import { DEFAULT_API_ROUTES, patchRoutes } from '../go/routes.js';
 import { planPivotMigrations } from '../pivot-migration.js';
 import { pivotDocument } from '../../utils/pivot.js';
+import { goEndpointWrites } from '../go/pivot-writes.js';
 
 /**
  * The Laravel Go backend adapter (go.laravel.com v0.1): models, migrations,
@@ -298,7 +299,9 @@ export const laravelGoAdapter: Adapter = {
       mode: 'regenerate',
       path: (ctx) => join(pkgDir(ctx), 'forms_udo.go'),
       render: (ctx) => renderForms(res(ctx)),
-      optOut: (ctx) => ((ctx.doc.request ?? 'auto') === 'custom' ? 'request: "custom" in UDO' : null),
+      // Under request: "custom" it holds only the relation endpoints' bodies, when there are any.
+      optOut: (ctx) =>
+        (ctx.doc.request ?? 'auto') === 'custom' && goEndpointWrites(res(ctx)).length === 0 ? 'request: "custom" in UDO' : null,
     },
     {
       name: 'go-resource',

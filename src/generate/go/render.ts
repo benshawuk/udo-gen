@@ -611,8 +611,11 @@ export function renderForms(r: GoResource): string {
   const writable = r.fields.filter((f) => !f.serverManaged);
   const names = formNames(r);
   const body: string[] = [];
+  // Under request: "custom" the store and update forms are the developer's; the relation
+  // endpoints' bodies stay generated, so a relation given sync later still compiles.
+  const custom = (r.doc.request ?? 'auto') === 'custom';
 
-  for (const update of [false, true]) {
+  for (const update of custom ? [] : [false, true]) {
     const type = update ? names.update : names.store;
     // The route key is fixed once created: an update drops it unread.
     const fields = update ? writable.filter((f) => f !== r.routeKey) : writable;

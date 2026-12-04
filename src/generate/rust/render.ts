@@ -435,7 +435,7 @@ function columnField(r: RustResource, c: RustColumn, update: boolean, warnings: 
 }
 
 /** The items of an input module (structs, `WireInput`, `position`, tenant rules) and their imports. */
-function inputParts(r: RustResource): { imports: Set<string>; items: string; warnings: InputWarning[] } {
+function inputParts(r: RustResource, relations = true): { imports: Set<string>; items: string; warnings: InputWarning[] } {
   const warnings: InputWarning[] = [];
   const store = inputStruct(r, false, warnings);
   const update = inputStruct(r, true, [] as InputWarning[]);
@@ -474,7 +474,7 @@ function inputParts(r: RustResource): { imports: Set<string>; items: string; war
   }
   const fields = r.columns.filter((c) => !c.serverManaged && c.udo.type !== 'binary');
   const positions = fields.map((c, i) => `        ${str(c.name)} => ${i},`);
-  const relationItems = relationInputItems(r, imports, (c, required) => columnField(r, c, !required, []));
+  const relationItems = relations ? relationInputItems(r, imports, (c, required) => columnField(r, c, !required, [])) : [];
   for (const rule of ['StrictBoolean', 'TimeOfDay', 'JsonArray']) {
     if (relationItems.join('\n').includes(rule)) imports.add(`crate::udo::runtime::${rule}`);
   }
@@ -516,16 +516,38 @@ function inputParts(r: RustResource): { imports: Set<string>; items: string; war
 
 export function renderInput(doc: RustResource['doc'], config?: ProjectConfig): { contents: string; warnings: InputWarning[] } {
   const r = describe(doc, config);
-  const { imports, items, warnings } = inputParts(r);
+  const { imports, items, warnings } = r.requestCustom ? relationInputParts(r) : inputParts(r);
   return {
     contents: render('input', {
       resource: r.resource,
       uses: useBlock(imports).join('\n'),
       items,
-      binary: r.columns.filter((c) => c.udo.type === 'binary').map((c) => c.name),
+      binary: r.requestCustom ? [] : r.columns.filter((c) => c.udo.type === 'binary').map((c) => c.name),
     }),
     warnings,
   };
+}
+
+/**
+ * Under `request: "custom"` the store and update inputs are the developer's, but the relation
+ * endpoints' bodies are not: they stay generated, so a relation given `sync: ["endpoint"]` later
+ * still compiles.
+ */
+function relationInputParts(r: RustResource): { imports: Set<string>; items: string; warnings: InputWarning[] } {
+  const imports = new Set<string>(['crate::udo::runtime']);
+  const items = relationInputItems(r, imports, (c, required) => columnField(r, c, !required, []));
+  const text = items.join('\n');
+  for (const rule of ['StrictBoolean', 'TimeOfDay', 'JsonArray']) {
+    if (text.includes(rule)) imports.add(`crate::udo::runtime::${rule}`);
+  }
+  if (text.includes('Sometimes')) imports.add('laravel::validation::Sometimes');
+  return { imports, items: items.join('\n\n'), warnings: [] };
+}
+
+/** Whether the generated input module is written: always, but under `request: "custom"` only for relation endpoints. */
+export function hasInputModule(doc: RustResource['doc'], config?: ProjectConfig): boolean {
+  const r = describe(doc, config);
+  return !r.requestCustom || rustEndpointWrites(r).length > 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -1163,7 +1185,8 @@ export function renderHandlersExtension(doc: RustResource['doc'], config?: Proje
     items.push(parts.items);
   }
   if (r.requestCustom && writes) {
-    const parts = inputParts(r);
+    // The relation endpoints' bodies stay in the generated input module.
+    const parts = inputParts(r, false);
     parts.imports.forEach((i) => imports.add(i));
     items.push(parts.items);
   }
@@ -1237,7 +1260,8 @@ function relationHandlers(r: RustResource, p: HandlerParts, imports: Set<string>
   if (writes.length === 0) return [];
   imports.add('serde_json::json');
   const R = r.resource;
-  const input = r.requestCustom ? `super::super::${r.module}` : `super::${r.module}_input`;
+  // The relation bodies are generated under request: "custom" too (relationInputParts).
+  const input = `super::${r.module}_input`;
   const out: string[][] = [];
   for (const w of writes) {
     imports.add(`crate::models::${w.rel.model}`);

@@ -20,6 +20,7 @@ import {
   upsertModuleBlock,
 } from '../rust/patch.js';
 import {
+  hasInputModule,
   missingFieldHooks,
   renderFields,
   renderHandlers,
@@ -248,7 +249,8 @@ export const laravelRustAdapter: Adapter = {
       mode: 'custom',
       check: true,
       render: (ctx) => renderInput(ctx.doc, ctx.config).contents,
-      enabled: (ctx) => (ctx.doc.request ?? 'auto') !== 'custom',
+      // Under request: "custom" it holds only the relation endpoints' bodies, when there are any.
+      enabled: (ctx) => hasInputModule(ctx.doc, ctx.config),
       emit(ctx, helpers): PlannedAction[] {
         const path = join(ctx.root, 'src/http/handlers/generated', `${r(ctx).module}_input.rs`);
         const { contents, warnings } = renderInput(ctx.doc, ctx.config);
@@ -345,7 +347,7 @@ export const laravelRustAdapter: Adapter = {
         const handlersDir = join(root, 'src/http/handlers/generated');
         const stale = [
           ...((ctx.doc.factory ?? 'auto') === false ? [[modelsDir, `${res.snake}_factory`, 'factory: false']] : []),
-          ...(res.requestCustom ? [[handlersDir, `${res.module}_input`, 'request: "custom"']] : []),
+          ...(!hasInputModule(ctx.doc, ctx.config) ? [[handlersDir, `${res.module}_input`, 'request: "custom"']] : []),
           ...(res.transformerCustom ? [[handlersDir, `${res.module}_resource`, 'transformer: "custom"']] : []),
         ] as [string, string, string][];
         const removed: Record<string, string[]> = { [modelsDir]: [], [handlersDir]: [] };
@@ -370,7 +372,7 @@ export const laravelRustAdapter: Adapter = {
           write(helpers, 'rust-modules', join(modelsDir, 'mod.rs'), generatedManifest(modelsDir, modelFiles, removed[modelsDir]), 'WRITE', note(modelsDir)),
         );
         const handlerFiles = [
-          ...(res.requestCustom ? [] : [`${res.module}_input`]),
+          ...(hasInputModule(ctx.doc, ctx.config) ? [`${res.module}_input`] : []),
           ...(res.transformerCustom ? [] : [`${res.module}_resource`]),
           ...(res.controllerCustom ? [] : [res.module]),
         ];

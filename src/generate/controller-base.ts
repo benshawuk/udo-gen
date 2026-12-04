@@ -7,7 +7,7 @@ import type { UdoDocument, WritesPolicy } from '../types.js';
 import { defaultTable, snakeToCamel } from '../utils/naming.js';
 import { routeWildcard } from '../utils/laravel-singular.js';
 import { indexScopes, modelRelations, offersWrites, writesPolicy } from '../utils/doc.js';
-import { endpointWrites, payloadWrites, phpExists, phpRuleRows, pivotWrites, type PivotWrite } from './pivot-writes.js';
+import { endpointWrites, payloadWrites, phpExists, phpRuleRows, pivotWrites, syncTenantKey, type PivotWrite } from './pivot-writes.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const templateDir = resolve(here, '..', '..', 'templates');
@@ -200,6 +200,9 @@ function pivotParts(
   const v = modelVarOf(doc);
   const payload = offersWrites(doc) ? payloadWrites(doc, config) : [];
   const endpoints = doc.controller === 'custom' ? [] : endpointWrites(doc, config);
+  // Outside tenancy a sync replaces only the links to the current tenant's rows (WIRE 5.4).
+  const syncTenant = syncTenantKey(doc, config);
+  const syncTenantArg = syncTenant !== null ? `, '${syncTenant}'` : '';
   const out: string[] = [];
   const ownership = ownedBy ? `        $this->authorizeOwnership($${v});\n\n` : '';
 
@@ -285,7 +288,7 @@ function pivotParts(
       '        }',
       `        $this->udoLockForRelations($${v});`,
       '        foreach ($writes as $relation => $records) {',
-      `            $this->udoSyncRelation($${v}->{$relation}(), $records);`,
+      `            $this->udoSyncRelation($${v}->{$relation}(), $records${syncTenantArg});`,
       '        }',
       '    }',
     );
@@ -317,7 +320,7 @@ function pivotParts(
       '    {',
       ...(ownership ? [ownership.replace(/\n$/, '')] : []),
       `        $data = $request->validate($this->${w.relation}Rules(${w.items ? `'${list}'` : ''}));`,
-      ...transaction(`$this->udoSyncRelation($${v}->${w.relation}(), ${records})`),
+      ...transaction(`$this->udoSyncRelation($${v}->${w.relation}(), ${records}${syncTenantArg})`),
       '',
       `        return $this->${w.relation}Response($${v});`,
       '    }',

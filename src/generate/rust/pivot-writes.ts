@@ -23,7 +23,8 @@ export function rustPivotWrites(r: RustResource): RustPivotWrite[] {
   return pivotWrites(r.doc)
     .map((write) => {
       const rel = r.relations.find((candidate) => candidate.key === write.relation && candidate.kind === 'belongsToMany');
-      return rel ? { write, rel, name: write.pascal, snake: rel.field } : null;
+      // The resource knows the project's tenancy, which pivotWrites is not handed here.
+      return rel ? { write: { ...write, syncTenantKey: r.syncTenantKey }, rel, name: write.pascal, snake: rel.field } : null;
     })
     .filter((w): w is RustPivotWrite => w !== null);
 }
@@ -76,17 +77,28 @@ export function attachLines(w: RustPivotWrite, indent: string, record: string): 
   ];
 }
 
+/** Whether a sync of `w` replaces only the current tenant's links: from a resource outside tenancy (WIRE 5.4). */
+export const syncsInTenant = (w: RustPivotWrite): boolean => w.write.syncTenantKey !== null;
+
 /**
- * A relation write's sync of `links` (WIRE 5.4): `sync` itself, except that for an `OWNED`
- * related model only the user's links are replaced: the user's linked rows not sent are
- * detached, then the ones sent attached, so another user's link is neither seen nor removed.
+ * A relation write's sync of `links` (WIRE 5.4): `sync` itself, except that only the links the
+ * caller can see are replaced: for an `OWNED` related model the user's, and from a resource
+ * outside tenancy (`syncsInTenant`), for a `TENANTED` one the current tenant's (`tenant`, an
+ * `Option<u64>`). Those linked rows not sent are detached, then the ones sent attached, so
+ * another user's, or another tenant's, link is neither seen nor removed.
  */
-export function syncLines(w: RustPivotWrite, indent: string, record: string, user: string, wire: string): string[] {
+export function syncLines(w: RustPivotWrite, indent: string, record: string, user: string, wire: string, tenant = 'tenant'): string[] {
   const i = indent;
   const M = w.rel.model;
+  const inTenant = syncsInTenant(w);
   return [
-    `${i}if ${M}::OWNED {`,
-    `${i}    let own = ${wire}::own(${record}.${w.snake}().query(), ${user}).get().await?;`,
+    inTenant ? `${i}if ${M}::OWNED || ${M}::TENANTED {` : `${i}if ${M}::OWNED {`,
+    ...(inTenant
+      ? [
+          `${i}    let rows = ${wire}::tenant_rows(${record}.${w.snake}().query(), ${tenant});`,
+          `${i}    let own = ${wire}::own(rows, ${user}).get().await?;`,
+        ]
+      : [`${i}    let own = ${wire}::own(${record}.${w.snake}().query(), ${user}).get().await?;`]),
     ...(w.write.items
       ? [
           `${i}    let sent: Vec<u64> = links.iter().map(|(id, _)| *id).collect();`,
@@ -251,8 +263,10 @@ export function relationInputItems(
     imports.add(`crate::models::${w.rel.model}`);
     ['Field', 'RuleError', 'ValidationRule'].forEach((n) => imports.add(`laravel::validation::${n}`));
     const M = w.rel.model;
-    // `M::TENANTED` reads the trait's constant.
-    if (relatedInTenant(r, w).endsWith('::TENANTED')) imports.add('crate::udo::runtime::TenantScope');
+    // `M::TENANTED` reads the trait's constant (the rule's, and an outside-tenancy payload sync's).
+    if (relatedInTenant(r, w).endsWith('::TENANTED') || (payloadNames.has(w.write.relation) && syncsInTenant(w))) {
+      imports.add('crate::udo::runtime::TenantScope');
+    }
     items.push(
       [
         ...(r.scopeParents || r.relatedTenantKey !== null
@@ -284,6 +298,7 @@ export function relationInputItems(
   }
   if (payload.length > 0) {
     const R = r.resource;
+    const payloadInTenant = payload.some(syncsInTenant);
     imports.add(`crate::models::${R}`);
     imports.add('laravel::db::AnyTransaction');
     const fields = payload.map((w) => `    ${w.write.payloadKey}: Sometimes<Vec<${w.write.items ? itemType(w) : 'u64'}>>,`);
@@ -310,19 +325,14 @@ export function relationInputItems(
         "    /// Syncs each relation the body names: absent, a relation is left alone; an empty list",
         "    /// detaches every row (every one of `user`'s own, when the related model is `OWNED`). Run",
         '    /// it in the transaction `tx` that writes the row, which it locks first.',
+        ...(payloadInTenant
+          ? ["    /// Outside tenancy, of a `TENANTED` related model only `tenant`'s links are replaced."]
+          : []),
         ...(() => {
-          const line = `    pub async fn write(self, tx: &mut AnyTransaction<'_>, record: &${R}, user: Option<u64>) -> laravel::Result<()> {`;
+          const params = ['self', "tx: &mut AnyTransaction<'_>", `record: &${R}`, 'user: Option<u64>', ...(payloadInTenant ? ['tenant: Option<u64>'] : [])];
+          const line = `    pub async fn write(${params.join(', ')}) -> laravel::Result<()> {`;
           // rustfmt puts each parameter on its own line once the signature is too long.
-          return line.length <= MAX_WIDTH
-            ? [line]
-            : [
-                '    pub async fn write(',
-                '        self,',
-                "        tx: &mut AnyTransaction<'_>,",
-                `        record: &${R},`,
-                '        user: Option<u64>,',
-                '    ) -> laravel::Result<()> {',
-              ];
+          return line.length <= MAX_WIDTH ? [line] : ['    pub async fn write(', ...params.map((p) => `        ${p},`), '    ) -> laravel::Result<()> {'];
         })(),
         ...(payload.length === 1
           ? [`        let Sometimes::Present(list) = self.${payload[0]!.write.payloadKey} else {`, '            return Ok(());', '        };']

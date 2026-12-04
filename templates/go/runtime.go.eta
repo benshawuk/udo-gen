@@ -1509,22 +1509,49 @@ func LockForRelations(ctx context.Context, table string, id int64) error {
 // none. Every key in links is already one of the user's rows (ExistsRelated).
 // user is asked for the current user only when M is owned.
 func Sync[M, T any](ctx context.Context, m *T, p Pivot, parentID int64, relatedTable string, links map[int64]db.Values, user func() (int64, bool)) error {
+	return syncSeen[M](ctx, m, p, parentID, relatedTable, links, user, "", nil, false)
+}
+
+// SyncInTenant is Sync from a resource outside tenancy whose related model M
+// is tenant-scoped (its table has tenantColumn): only the links to the
+// current tenant's rows are replaced, the ones the answer and the eager load
+// read, so a link made from another tenant is neither seen nor removed, and
+// without a current tenant (hasTenant false) none is (docs/WIRE.md section
+// 5.4). Every key in links is already a row of the current tenant
+// (ExistsRelated in the tenant).
+func SyncInTenant[M, T any](ctx context.Context, m *T, p Pivot, parentID int64, relatedTable, tenantColumn string, tenant any, hasTenant bool, links map[int64]db.Values, user func() (int64, bool)) error {
+	return syncSeen[M](ctx, m, p, parentID, relatedTable, links, user, tenantColumn, tenant, hasTenant)
+}
+
+// syncSeen replaces the links the caller can see (Sync, SyncInTenant): every
+// link, unless M is owned (the user's own) or tenantColumn is given (the
+// current tenant's).
+func syncSeen[M, T any](ctx context.Context, m *T, p Pivot, parentID int64, relatedTable string, links map[int64]db.Values, user func() (int64, bool), tenantColumn string, tenant any, hasTenant bool) error {
 	owner := ownerOf[M]()
-	if owner == "" {
+	if owner == "" && tenantColumn == "" {
 		_, err := model.SyncWith(ctx, m, p.Relation, links)
 
 		return err
 	}
 	var own []int64
-	if user, signedIn := user(); signedIn {
-		// The user's linked rows in one query through the join table, soft-deleted ones
+	userID, signedIn := int64(0), true
+	if owner != "" {
+		userID, signedIn = user()
+	}
+	if signedIn && (tenantColumn == "" || hasTenant) {
+		// The caller's linked rows in one query through the join table, soft-deleted ones
 		// included (no related scope applies), however many rows m links.
-		var err error
-		own, err = db.Table(p.Table).
+		query := db.Table(p.Table).
 			Join(relatedTable, relatedTable+".id", "=", p.Table+"."+p.RelatedColumn).
-			WhereEq(p.Table+"."+p.ParentColumn, parentID).
-			WhereEq(relatedTable+"."+owner, user).
-			Pluck[int64](ctx, p.Table+"."+p.RelatedColumn)
+			WhereEq(p.Table+"."+p.ParentColumn, parentID)
+		if owner != "" {
+			query = query.WhereEq(relatedTable+"."+owner, userID)
+		}
+		if tenantColumn != "" {
+			query = query.WhereEq(relatedTable+"."+tenantColumn, tenant)
+		}
+		var err error
+		own, err = query.Pluck[int64](ctx, p.Table+"."+p.RelatedColumn)
 		if err != nil {
 			return err
 		}

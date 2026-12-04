@@ -22,7 +22,8 @@ export function goPivotWrites(r: GoResource): GoPivotWrite[] {
   return pivotWrites(r.doc)
     .map((write) => {
       const rel = r.relations.find((candidate) => candidate.key === write.relation && candidate.pivot);
-      return rel ? { write, rel, name: write.pascal } : null;
+      // The resource knows the project's tenancy, which pivotWrites is not handed here.
+      return rel ? { write: { ...write, syncTenantKey: r.syncTenantKey }, rel, name: write.pascal } : null;
     })
     .filter((w): w is GoPivotWrite => w !== null);
 }
@@ -276,6 +277,7 @@ export function writeRelationsMethod(r: GoResource, type: string, imports: Set<s
     '\t\treturn nil',
     '\t}',
     userLine,
+    ...(writes.some((w) => syncTenantColumn(w) !== null) ? ['\ttenant, hasTenant := hooks.CurrentTenant(r)'] : []),
     `\tif err := udogen.LockForRelations(ctx, ${goString(r.table)}, m.ID); err != nil {`,
     '\t\treturn err',
     '\t}',
@@ -284,9 +286,7 @@ export function writeRelationsMethod(r: GoResource, type: string, imports: Set<s
     const f = fields[i]!;
     const links = w.write.items ? `${linksFunc(w)}(list)` : 'udogen.Links(list)';
     L.push(`\tif list, ok := f.${f.name}.Get(); ok {`);
-    L.push(
-      `\t\tif err := udogen.Sync[models.${w.rel.model}](ctx, m, ${pivotVar(w)}, m.ID, ${goString(w.rel.table)}, ${links}, user); err != nil {`,
-    );
+    L.push(`\t\tif err := ${syncCall(w, 'm', 'm.ID', links)}; err != nil {`);
     L.push('\t\t\treturn err');
     L.push('\t\t}');
     L.push('\t}');
@@ -296,6 +296,27 @@ export function writeRelationsMethod(r: GoResource, type: string, imports: Set<s
   L.push('}');
   L.push('');
   return L;
+}
+
+/**
+ * The tenant column a sync replaces only the current tenant's links by: from a resource outside
+ * tenancy, the project's tenant key when the related table has it (the column its answer and eager
+ * load read in, WIRE 5.4); null otherwise, when every link the caller can see is the member's.
+ */
+export function syncTenantColumn(w: GoPivotWrite): string | null {
+  return w.write.syncTenantKey !== null && w.rel.tenantColumn === w.write.syncTenantKey ? w.rel.tenantColumn : null;
+}
+
+/**
+ * The call that syncs `links` to `record` (a pointer) with id `id`: udogen.Sync, or
+ * udogen.SyncInTenant with the `tenant, hasTenant` the caller holds (see syncTenantColumn).
+ */
+export function syncCall(w: GoPivotWrite, record: string, id: string, links: string): string {
+  const head = `[models.${w.rel.model}](ctx, ${record}, ${pivotVar(w)}, ${id}, ${goString(w.rel.table)}`;
+  const tenant = syncTenantColumn(w);
+  return tenant !== null
+    ? `udogen.SyncInTenant${head}, ${goString(tenant)}, tenant, hasTenant, ${links}, user)`
+    : `udogen.Sync${head}, ${links}, user)`;
 }
 
 /** The relations the resource writes, from its bodies or its endpoints, by key. */
@@ -338,6 +359,7 @@ export function relationActions(r: GoResource, imports: Set<string>, M: string):
       L.push('\t\treturn fail');
       L.push('\t}');
       if (user) L.push(userLine);
+      if (user && syncTenantColumn(w) !== null) L.push('\ttenant, hasTenant := hooks.CurrentTenant(r)');
       L.push(`\tform, err := r.Validate[${form}]()`);
       L.push('\tif err != nil {');
       L.push(`\t\treturn udogen.InvalidIn(err, ${goString(form === idsBody(w) ? 'ids' : 'items')}, ${goString(w.write.items && form !== idsBody(w) ? 'items.*.id' : 'ids.*')}${w.write.items && form !== idsBody(w) ? `, ${w.write.columns.map((c) => goString(`items.*.${c.name}`)).join(', ')}` : ''})`);
@@ -356,13 +378,9 @@ export function relationActions(r: GoResource, imports: Set<string>, M: string):
     action(
       `udoSync${w.name}`,
       'PUT',
-      `the ${w.write.relation} become exactly the ones sent (the user's own, when the related model is owned).`,
+      `the ${w.write.relation} become exactly the ones sent (the user's own, when the related model is owned${syncTenantColumn(w) !== null ? "; the current tenant's, outside tenancy" : ''}).`,
       body,
-      [
-        ...locked,
-        '',
-        `return udogen.Sync[models.${w.rel.model}](ctx, &row, ${pivotVar(w)}, row.ID, ${goString(w.rel.table)}, ${links ?? 'udogen.Links(form.IDs)'}, user)`,
-      ],
+      [...locked, '', `return ${syncCall(w, '&row', 'row.ID', links ?? 'udogen.Links(form.IDs)')}`],
       true,
     );
     action(

@@ -948,6 +948,18 @@ pub fn own<M: TenantScope>(query: Builder<M>, user: Option<u64>) -> Builder<M> {
     if M::OWNED { M::owned_by(query, user) } else { query }
 }
 
+/// `query` narrowed, for a `TENANTED` model, to the rows of `tenant`, soft-deleted ones included;
+/// unchanged for any other model or without a tenant. A sync from a resource outside tenancy reads
+/// through it, so it replaces only the links to the current tenant's rows, the ones its answer and
+/// eager load read, and a link made from another tenant is neither seen nor removed (docs/WIRE.md
+/// section 5.4).
+pub fn tenant_rows<M: TenantScope>(query: Builder<M>, tenant: Option<u64>) -> Builder<M> {
+    match tenant {
+        Some(tenant) if M::TENANTED => M::in_tenant(query, tenant),
+        _ => query,
+    }
+}
+
 /// The constraint for a belongsToMany's eager load: the related rows a scoped model query
 /// would load ([`related`]) that the user may see ([`own`]).
 pub fn related_own<M: TenantScope>(tenant: Option<u64>, user: Option<u64>) -> impl FnOnce(Builder<M>) -> Builder<M> {

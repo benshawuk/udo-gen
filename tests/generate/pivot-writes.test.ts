@@ -240,8 +240,16 @@ describe('relation writes: Laravel', () => {
       "                ->join($related->getTable(), $related->getQualifiedKeyName(), '=', $relation->getQualifiedRelatedPivotKeyName())",
     );
     expect(php).not.toContain('->whereKey($linked)');
-    expect(php).toContain('        $gone = array_values(array_diff($own, array_keys($records)));');
+    expect(php).toContain('        $gone = array_values(array_diff($seen, array_keys($records)));');
     expect(php).toContain('        $relation->syncWithoutDetaching($records);');
+    // Under tenancy every link is to the member's tenant's rows: no tenant key is passed.
+    expect(php).toContain('$this->udoSyncRelation($board->notes(), array_fill_keys($data[\'ids\'], []))');
+    expect(php).toContain('$this->udoSyncRelation($board->{$relation}(), $records);');
+    // Outside tenancy a sync replaces only the links to the current tenant's rows, read through
+    // the related model's tenant scope (soft-deleted rows included).
+    const note = await renderControllerBase(load('Note'), CONFIG);
+    expect(note).toContain("$this->udoSyncRelation($note->shelves(), array_fill_keys($data['ids'], []), 'organisation_id')");
+    expect(note).toContain('->withoutGlobalScope(\\Illuminate\\Database\\Eloquent\\SoftDeletingScope::class)');
     // A UDO whose eager loads write nothing keeps the one-line list.
     const author = await renderControllerBase(load('Author'), CONFIG);
     expect(author).toContain("        $author->load([\n            'follows' => fn ($query) => $this->udoOwnRelated($query),\n        ]);");
@@ -728,10 +736,15 @@ describe('relation writes: laravel-go', () => {
     const sync = runtime.slice(runtime.indexOf('func Sync['), runtime.indexOf('// Attach is'));
     // The user's linked rows in one query through the join table, not a list of every linked id.
     expect(sync).toContain(
-      '\t\town, err = db.Table(p.Table).\n\t\t\tJoin(relatedTable, relatedTable+".id", "=", p.Table+"."+p.RelatedColumn).\n\t\t\tWhereEq(p.Table+"."+p.ParentColumn, parentID).\n\t\t\tWhereEq(relatedTable+"."+owner, user).',
+      '\t\tquery := db.Table(p.Table).\n\t\t\tJoin(relatedTable, relatedTable+".id", "=", p.Table+"."+p.RelatedColumn).\n\t\t\tWhereEq(p.Table+"."+p.ParentColumn, parentID)\n\t\tif owner != "" {\n\t\t\tquery = query.WhereEq(relatedTable+"."+owner, userID)\n\t\t}',
     );
     expect(sync).not.toContain('WhereIn("id"');
-    expect(sync).toContain('\tif owner == "" {\n\t\t_, err := model.SyncWith(ctx, m, p.Relation, links)\n\n\t\treturn err\n\t}\n\tvar own []int64\n\tif user, signedIn := user(); signedIn {');
+    // Neither owned nor read in a tenant: Laravel Go's own sync, and the user is never read.
+    expect(sync).toContain('\tif owner == "" && tenantColumn == "" {\n\t\t_, err := model.SyncWith(ctx, m, p.Relation, links)\n\n\t\treturn err\n\t}');
+    expect(sync).toContain('\tif owner != "" {\n\t\tuserID, signedIn = user()\n\t}');
+    // Outside tenancy, only the current tenant's links; none without a tenant.
+    expect(sync).toContain('\tif signedIn && (tenantColumn == "" || hasTenant) {');
+    expect(sync).toContain('\t\t\tquery = query.WhereEq(relatedTable+"."+tenantColumn, tenant)');
     expect(sync).toContain('return Attach(ctx, m, p, parentID, links)');
   });
 
@@ -753,6 +766,15 @@ describe('relation writes: laravel-go', () => {
     const tenanted = '\t\tif !hasTenant {\n\t\t\treturn q.WhereRaw("1 = 0")\n\t\t}\n\t\tq = q.WhereEq("shelves.organisation_id", tenant)\n\n\t\treturn q.OrderBy("shelves.id")';
     expect(noteHandlers).toContain(tenanted);
     expect(noteHandlers).toContain('\t\t\treturn q.WhereEq("shelves.organisation_id", tenant)\n\t\t})\n}');
+    // Outside tenancy a sync replaces only the links to the current tenant's shelves.
+    expect(noteHandlers).toContain(
+      '\tuser := func() (int64, bool) { return hooks.CurrentUser(r) }\n\ttenant, hasTenant := hooks.CurrentTenant(r)\n\tform, err := r.Validate[ShelvesIDs]()',
+    );
+    expect(noteHandlers).toContain(
+      'return udogen.SyncInTenant[models.Shelf](ctx, &row, udoShelvesPivot, row.ID, "shelves", "organisation_id", tenant, hasTenant, udogen.Links(form.IDs), user)',
+    );
+    // Under tenancy every link is the member's tenant's: the plain sync.
+    expect(readFileSync(join(root, 'handlers/boards/boards_udo.go'), 'utf8')).not.toContain('SyncInTenant');
     expect(readFileSync(join(root, 'handlers/authors/authors_udo.go'), 'utf8')).not.toContain('CurrentTenant');
     // Without auth middleware no guard runs and auth.User panics: the scaffolded hook answers a guest instead.
     expect(readFileSync(join(root, 'udogen/hooks/hooks.go'), 'utf8')).toContain('\tif auth.ID(r) == "" {\n\t\treturn 0, false\n\t}\n\tuser := models.CurrentUser(r)');
@@ -992,6 +1014,33 @@ describe('relation writes: laravel-rust', () => {
     }
     return null;
   })();
+  it('outside tenancy, syncs only the links to the current tenant\'s rows, from the endpoint and from a body', async () => {
+    const { root } = await generateAll('laravel-rust');
+    const handlers = readFileSync(join(root, 'src/http/handlers/generated/notes.rs'), 'utf8');
+    expect(handlers).toContain(
+      '        if Shelf::OWNED || Shelf::TENANTED {\n            let rows = wire::tenant_rows(record.shelves().query(), tenant);\n            let own = wire::own(rows, user).get().await?;',
+    );
+    // Under tenancy the member's links are all its tenant's: only an owned model's are narrowed.
+    expect(readFileSync(join(root, 'src/http/handlers/generated/boards.rs'), 'utf8')).not.toContain('tenant_rows');
+    // A body that syncs the relation from outside tenancy hands the tenant to the write.
+    const note = load('Note');
+    (note.relationships!.shelves!.pivot as UdoPivot).sync = ['payload', 'endpoint'];
+    await planAndGenerate(note, { out: root, backend: 'laravel-rust', now: NOW, reactPage: false });
+    const input = readFileSync(join(root, 'src/http/handlers/generated/notes_input.rs'), 'utf8');
+    expect(input).toContain('        tenant: Option<u64>,\n    ) -> laravel::Result<()> {');
+    expect(input).toContain('        let rows = runtime::tenant_rows(record.shelves().query(), tenant);');
+    const store = readFileSync(join(root, 'src/http/handlers/generated/notes.rs'), 'utf8');
+    expect(store).toContain('        relations.write(tx, &created, Some(user), tenant).await?;');
+    expect(store).toContain('        relations.clone().write(tx, &row, user, tenant).await');
+    if (rustfmt !== null) {
+      for (const file of [input, store]) {
+        const res = spawnSync(rustfmt.cmd, ['--edition', '2024', '--config', 'max_width=120'], { input: file, env: rustfmt.env, encoding: 'utf8' });
+        expect(res.status, res.stderr).toBe(0);
+        expect(res.stdout).toBe(file);
+      }
+    }
+  });
+
   it.runIf(rustfmt !== null)('writes Rust exactly as rustfmt would', async () => {
     const { root } = await generateAll('laravel-rust');
     const rust = files(join(root, 'src')).filter((f) => f.endsWith('.rs') && /generated|routes/.test(f));

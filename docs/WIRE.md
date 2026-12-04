@@ -311,6 +311,19 @@ eager-loads the `notes` each user files on it from `PUT
 Another user's link is as invisible to the caller as that user's row is to
 show (section 9.2): it is never answered, eager-loaded or removed.
 
+**A tenant-scoped related model, from outside tenancy.** A resource outside
+tenancy (`tenant: false`, or no tenant key) in a project with a tenant key
+can be linked to the rows of several tenants, each linked by a caller in its
+own tenant (a `Note` filed on shelves). Its relation answers and eager loads
+carry only the current tenant's related rows (section 5.3), and the same rule
+holds for its writes: a sync (`PUT`, or a payload key), an empty one too,
+replaces only the links to the current tenant's rows, soft-deleted ones
+included, while a link to another tenant's row stays, unseen. An attach and a
+detach touch only the current tenant's rows through the existence rule below
+when parent validation is on. With an owned related model both rules apply:
+the caller's own rows in the current tenant. Under tenancy every link is to a
+row of the member's own tenant already, so nothing more is needed there.
+
 The authenticated user is read only for a relation to an owned model. A
 project without authentication (no `routes.middleware`, the default for a
 new project) writes, answers and eager-loads every other relation, and a
@@ -1321,6 +1334,11 @@ corpus, checked by each live suite's model-types contract step)
   tenant's rows, while a link to another tenant's row stays (`pivot: outside
   tenancy a relation write's answer and the eager load hold only the current
   tenant's shelves`).
+- [ ] WIRE-57 From a resource outside tenancy, a sync of a tenant-scoped
+  related model, an empty one too, replaces only the links to the current
+  tenant's rows and keeps the link another tenant made, read from the pivot
+  table itself (`pivot: outside tenancy a sync replaces only the current
+  tenant's shelves, and keeps the link another tenant made`).
 
 **Frontends**
 

@@ -19,6 +19,7 @@ import {
   attachLines,
   lockLines,
   syncLines,
+  syncsInTenant,
   rulePositionCall,
 } from './pivot-writes.js';
 import { readTenantKey } from '../pivot-writes.js';
@@ -948,6 +949,9 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
     ];
   };
   const payloadModels = rustPayloadWrites(r).map((w) => w.rel.model);
+  // Outside tenancy a payload sync replaces only the current tenant's links, so it takes the tenant (WIRE 5.4).
+  const payloadInTenant = rustPayloadWrites(r).some(syncsInTenant);
+  const payloadTenantArg = payloadInTenant ? ', tenant' : '';
 
   const scopeNames = indexScopes(doc);
   const scopes = scopeNames.map((name) => `${scopeSnake(name)}_scope`);
@@ -1056,7 +1060,7 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
     ...tenantLine,
     ...userLine(true),
     ...(payload
-      ? validateAs(`let mut input: Store${R}`, true, payloadModels)
+      ? validateAs(`let mut input: Store${R}`, true, payloadModels, payloadInTenant)
       : assign('    ', `let input: Store${R}`, `wire::validate(&request, ${validateTenant}).await?`)),
     // The relations the body names are written in the row's transaction (WIRE 5.4).
     ...(payload ? ['    let relations = input.take_relations();'] : []),
@@ -1072,7 +1076,7 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
           ...(payload
             ? [
                 `        let created = create.${r.routeKey!.ident}(reference).await?;`,
-                `        relations.write(tx, &created, ${r.ownedBy ? 'Some(user)' : 'user'}).await?;`,
+                `        relations.write(tx, &created, ${r.ownedBy ? 'Some(user)' : 'user'}${payloadTenantArg}).await?;`,
                 '        Ok(created)',
               ]
             : [`        create.${r.routeKey!.ident}(reference).await`]),
@@ -1086,7 +1090,7 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
             `        let ${managed.length > 0 ? 'mut ' : ''}create = ${R}::create().fill(input);`,
             ...managed.map((l) => `    ${l}`),
             '        let created = create.await?;',
-            `        relations.write(tx, &created, ${r.ownedBy ? 'Some(user)' : 'user'}).await?;`,
+            `        relations.write(tx, &created, ${r.ownedBy ? 'Some(user)' : 'user'}${payloadTenantArg}).await?;`,
             '        Ok(created)',
             '    })',
             '    .await?;',
@@ -1122,11 +1126,11 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
             grouped.map((c) => `column(${str(c.name)}, &record.${c.ident})`),
           ),
           ...(payload
-            ? validateAs(`let mut input: Update${R}`, false, payloadModels, false, true)
+            ? validateAs(`let mut input: Update${R}`, false, payloadModels, payloadInTenant, true)
             : assign('    ', `let input: Update${R}`, `wire::validate_update(&request, ${validateTenant}, stored).await?`)),
         ]
       : payload
-        ? validateAs(`let mut input: Update${R}`, false, payloadModels)
+        ? validateAs(`let mut input: Update${R}`, false, payloadModels, payloadInTenant)
       : assign('    ', `let input: Update${R}`, `wire::validate(&request, ${validateTenant}).await?`)),
     ...owned('record'),
     ...(payload ? ['    let relations = input.take_relations();'] : []),
@@ -1142,7 +1146,7 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
                 '        let mut changes = row.update().fill(input.clone());',
                 ...setHashed('changes', false, true).map((l) => `    ${l}`),
                 '        changes.await?;',
-                '        relations.clone().write(tx, &row, user).await',
+                `        relations.clone().write(tx, &row, user${payloadTenantArg}).await`,
                 '    })',
                 '    .await?;',
               ]
@@ -1155,7 +1159,7 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
             // A fresh copy each attempt: the model holds what a rolled-back attempt wrote.
             '        let mut row = record.clone();',
             '        row.update().fill(input.clone()).await?;',
-            '        relations.clone().write(tx, &row, user).await',
+            `        relations.clone().write(tx, &row, user${payloadTenantArg}).await`,
             '    })',
             '    .await?;',
           ]

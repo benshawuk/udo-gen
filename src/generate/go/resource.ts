@@ -12,7 +12,7 @@ import {
 } from '../../utils/doc.js';
 import { deriveBelongsTo, pascalToSnake, snakeToCamel, snakeToPascal, singularize } from '../../utils/naming.js';
 import { pivotSpec, pivotTypeName } from '../../utils/pivot.js';
-import { readTenantKey, relatedTenantKey } from '../pivot-writes.js';
+import { readTenantKey, relatedTenantKey, syncTenantKey } from '../pivot-writes.js';
 import { goName, goNameFromCamel, goSnake, handlerPackage, modelFile, routeParam, routePath, tableOf, type ModelInfo } from './names.js';
 import { goType, goValue, modelPointer, STRING_TYPES, type GoType, type GoValueStruct } from './types.js';
 
@@ -145,6 +145,8 @@ export interface GoResource {
   scopeParents: boolean;
   /** The project's tenant key when this resource is outside tenancy (see relatedTenantKey), else null. */
   relatedTenantKey: string | null;
+  /** The project's tenant key when this resource is not tenant-scoped (see syncTenantKey), else null. */
+  syncTenantKey: string | null;
   defaultSort: { column: string; desc: boolean } | null;
   pageSize: number;
   /** False: index answers the whole collection (docs/WIRE.md section 7.4). */
@@ -485,6 +487,7 @@ export function buildGoResource(
     ownedBy: ownedByColumn(doc),
     scopeParents: tenant !== null && tenantParentValidation(doc, config),
     relatedTenantKey: relatedTenantKey(doc, config),
+    syncTenantKey: syncTenantKey(doc, config),
     defaultSort,
     pageSize: knobs.pageSize,
     paginate: knobs.paginate,

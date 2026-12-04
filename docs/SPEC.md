@@ -232,9 +232,12 @@ such a relation each caller sees and touches only their own rows: the
 answers and the show and index eager loads carry only theirs (a guest's
 none), and a sync replaces only their links, keeping another user's. The
 eager loads are filtered so for every `belongsToMany` to an owned model,
-including one declared without `sync` on the side that only reads it. Every
-backend gives the same answers (docs/WIRE.md section 5.4, WIRE-43 to
-WIRE-56); the frontend types the payload keys in the write schemas. A json
+including one declared without `sync` on the side that only reads it. From
+a resource outside tenancy, a tenant-scoped related model is held to the
+same rule by tenant: the answers and eager loads carry the current tenant's
+rows, and a sync replaces only the links to them, keeping the links another
+tenant made. Every backend gives the same answers (docs/WIRE.md section 5.4,
+WIRE-43 to WIRE-57); the frontend types the payload keys in the write schemas. A json
 or binary pivot column is refused on a written relation, and so are
 `unique` and a `validation.backend` rule that reads a table (`unique:...`,
 `exists:...`) on its columns: those would check the owner's table rather

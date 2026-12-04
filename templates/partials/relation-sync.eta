@@ -1,34 +1,51 @@
-
     /**
      * A relation write's sync (udo-gen docs/WIRE.md section 5.4): the relation
-     * becomes exactly the records sent. When the related model's resource is
-     * owned (its udoOwnedBy()), only the current user's links are replaced:
-     * a link another user made to a row of theirs is neither seen nor
-     * removed, and a guest removes none. Every id sent is already one of the
-     * user's own rows (existsRelatedItem).
+     * becomes exactly the records sent, as far as the caller can see it. When
+     * the related model's resource is owned (its udoOwnedBy()), only the
+     * current user's links are replaced: a link another user made to a row of
+     * theirs is neither seen nor removed, and a guest removes none. Given the
+     * project's tenant key (a resource outside tenancy) and a related table
+     * that has it, only the links to the current tenant's rows are replaced,
+     * as the related model's tenant scope reads them: a link made from another
+     * tenant is neither seen nor removed. Every id sent is already one the
+     * caller may link (existsRelatedItem).
      *
      * @param  \Illuminate\Database\Eloquent\Relations\BelongsToMany<\Illuminate\Database\Eloquent\Model, \Illuminate\Database\Eloquent\Model>  $relation
      * @param  array<int|string, array<string, mixed>>  $records  each related id => its pivot values
      */
-    protected function udoSyncRelation(\Illuminate\Database\Eloquent\Relations\BelongsToMany $relation, array $records): void
+    protected function udoSyncRelation(\Illuminate\Database\Eloquent\Relations\BelongsToMany $relation, array $records, ?string $tenantKey = null): void
     {
+        static $tenanted = [];
         $related = $relation->getRelated();
-        if (! method_exists($related, 'udoOwnedBy')) {
+        $owned = method_exists($related, 'udoOwnedBy');
+        $inTenant = $tenantKey !== null
+            && ($tenanted[$related::class.'.'.$tenantKey] ??= $related->getConnection()->getSchemaBuilder()->hasColumn($related->getTable(), $tenantKey));
+        if (! $owned && ! $inTenant) {
             $relation->sync($records);
 
             return;
         }
-        $user = auth()->id();
-        // The user's linked rows in one query through the pivot table, soft-deleted ones
-        // included (no related scope applies), however many rows the member links.
-        $own = $user === null
-            ? []
-            : $relation->newPivotQuery()
-                ->join($related->getTable(), $related->getQualifiedKeyName(), '=', $relation->getQualifiedRelatedPivotKeyName())
-                ->where($related->qualifyColumn($related::udoOwnedBy()), $user)
-                ->pluck($relation->getQualifiedRelatedPivotKeyName())
-                ->all();
-        $gone = array_values(array_diff($own, array_keys($records)));
+        $user = $owned ? auth()->id() : null;
+        $seen = [];
+        if (! $owned || $user !== null) {
+            // The caller's linked rows in one query through the pivot table, soft-deleted ones
+            // included (no soft-delete scope applies), however many rows the member links.
+            $query = $relation->newPivotQuery()
+                ->join($related->getTable(), $related->getQualifiedKeyName(), '=', $relation->getQualifiedRelatedPivotKeyName());
+            if ($owned) {
+                $query->where($related->qualifyColumn($related::udoOwnedBy()), $user);
+            }
+            if ($inTenant) {
+                $query->whereIn(
+                    $related->getQualifiedKeyName(),
+                    $related->newQuery()
+                        ->withoutGlobalScope(\Illuminate\Database\Eloquent\SoftDeletingScope::class)
+                        ->select($related->getQualifiedKeyName()),
+                );
+            }
+            $seen = $query->pluck($relation->getQualifiedRelatedPivotKeyName())->all();
+        }
+        $gone = array_values(array_diff($seen, array_keys($records)));
         if ($gone !== []) {
             $relation->detach($gone);
         }

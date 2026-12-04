@@ -2176,5 +2176,79 @@
         }
       }
     }
+  },
+  {
+    "name": "pivot: outside tenancy a sync replaces only the current tenant's shelves, and keeps the link another tenant made",
+    "request": {
+      "method": "PUT",
+      "path": "/api/notes/nte-2026-0004/shelves",
+      "body": {
+        "ids": [
+          1
+        ]
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "data": [
+          {
+            "id": 1,
+            "organisation_id": 3,
+            "reference": "scc-2026-0001",
+            "name": "Reading",
+            "created_at": "2026-04-01T09:00:00.000000Z",
+            "updated_at": "2026-04-01T09:00:00.000000Z",
+            "pivot": {
+              "note_id": 4,
+              "shelf_id": 1
+            }
+          }
+        ]
+      }
+    },
+    "then": [
+      {
+        "rows": {
+          "sql": "SELECT note_id, shelf_id FROM note_shelf WHERE note_id = 4 ORDER BY shelf_id",
+          "expect": [
+            [
+              4,
+              1
+            ],
+            [
+              4,
+              2
+            ]
+          ]
+        }
+      },
+      {
+        "request": {
+          "method": "PUT",
+          "path": "/api/notes/nte-2026-0004/shelves",
+          "body": {
+            "ids": []
+          }
+        },
+        "response": {
+          "status": 200,
+          "body": {
+            "data": []
+          }
+        }
+      },
+      {
+        "rows": {
+          "sql": "SELECT note_id, shelf_id FROM note_shelf WHERE note_id = 4 ORDER BY shelf_id",
+          "expect": [
+            [
+              4,
+              2
+            ]
+          ]
+        }
+      }
+    ]
   }
 ]

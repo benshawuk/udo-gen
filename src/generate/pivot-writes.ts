@@ -41,6 +41,14 @@ export interface PivotWrite {
    * never links another tenant's row; null otherwise.
    */
   relatedTenantKey: string | null;
+  /**
+   * When the resource is not tenant-scoped but the project has a tenant key:
+   * that key. A sync then replaces only the links to the current tenant's
+   * rows of a tenant-scoped related model (its table has the key), the links
+   * its answers and eager loads read, so a link made from another tenant is
+   * neither seen nor removed; null otherwise (see syncTenantKey).
+   */
+  syncTenantKey: string | null;
   /** The pivot columns an item may carry, each with its lead (WIRE 5.4). */
   columns: PivotWriteColumn[];
 }
@@ -72,6 +80,7 @@ export function pivotWrites(doc: UdoDocument, config?: ProjectConfig): PivotWrit
         endpoint: spec.sync.includes('endpoint'),
         scoped,
         relatedTenantKey: relatedTenant,
+        syncTenantKey: syncTenantKey(doc, config),
         columns: spec.columns.map(([name, field]) => {
           const lead = field.required ? 'required' : field.nullable ? 'nullable' : 'sometimes';
           return { name, field, lead, rules: buildFieldRules(name, field).rules.filter((r) => r !== 'nullable') };
@@ -87,6 +96,17 @@ export function pivotWrites(doc: UdoDocument, config?: ProjectConfig): PivotWrit
 export function relatedTenantKey(doc: UdoDocument, config?: ProjectConfig): string | null {
   const key = config?.tenant?.key ?? null;
   return key !== null && tenantColumn(doc, config) === null && tenantParentValidation(doc, config) ? key : null;
+}
+
+/**
+ * The project's tenant key when `doc` is not tenant-scoped, else null
+ * (`PivotWrite.syncTenantKey`): from outside tenancy a tenant-scoped related
+ * model's rows are read in the current tenant (readTenantKey), so a sync
+ * replaces only the links to those rows, the ones the caller can see. Under
+ * tenancy every link is to a row of the member's own tenant already.
+ */
+export function syncTenantKey(doc: UdoDocument, config?: ProjectConfig): string | null {
+  return tenantColumn(doc, config) === null ? (config?.tenant?.key ?? null) : null;
 }
 
 /**

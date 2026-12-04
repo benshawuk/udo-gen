@@ -19,6 +19,7 @@ import { diffUdo, type UdoDiff } from './generate/migration-alter.js';
 import { readSnapshot, writeSnapshot } from './generate/snapshot.js';
 import { CheckInputError, checkProject } from './generate/check.js';
 import {
+  BatchWriteError,
   dependencyOrder,
   DependencyCycleError,
   loadUdos,
@@ -34,6 +35,7 @@ import {
   type Diagnostic,
 } from './diagnostics.js';
 import { runInit, INIT_BACKENDS, type InitDatabase } from './init.js';
+import { nextStampTime, stampedNames } from './generate/migration-stamp.js';
 import { relative, join, resolve } from 'node:path';
 import { existsSync, statSync, writeSync } from 'node:fs';
 
@@ -229,7 +231,7 @@ program
     }
     if (docs.length > 1) {
       try {
-        dependencyOrder(docs);
+        dependencyOrder(docs, { root: process.cwd() });
       } catch (e) {
         if (!(e instanceof DependencyCycleError)) throw e;
         out.errors([plainDiagnostic('order', e.message)], `${kleur.red('✗')} ${kleur.bold('Cannot be generated in one run')}:`);
@@ -359,7 +361,18 @@ program
       if (action.reason) out.log(`${indent}  ${kleur.dim(action.reason)}`);
     };
     const generationFailed = (e: unknown): never =>
-      out.fail(1, 'generate', e instanceof Error ? e.message : String(e), 'Nothing after the failing artifact was written; fix the cause and run udo gen again.');
+      out.fail(1, 'generate', e instanceof Error ? e.message : String(e), 'Nothing was written; fix the cause and run udo gen again.');
+    /** One summary shape for every gen: WRITE, PATCH and DELETE are written; unchanged files and present patches are unchanged. */
+    const summarise = (all: PlannedAction[], resources: number) => {
+      const written = all.filter((p) => p.kind === 'WRITE' || p.kind === 'PATCH' || p.kind === 'DELETE').length;
+      const unchanged = all.filter((p) => p.kind === 'SKIP-UNCHANGED' || p.kind === 'SKIP-PATCH-PRESENT').length;
+      const skipped = all.length - written - unchanged;
+      out.report.summary = { resources, written, unchanged, skipped };
+      out.log(
+        kleur.dim(`  ${resources} resource${resources === 1 ? '' : 's'}: ${written} written, ${unchanged} unchanged, ${skipped} skipped`) +
+          (options.dryRun ? kleur.dim(' (dry-run)') : ''),
+      );
+    };
 
     let docs: LoadedUdo[];
     const udoArg = paths.length === 1 ? paths[0]! : 'udo/';
@@ -380,11 +393,7 @@ program
       out.report.resources = [{ resource: result.document.resource, file: displayPath(result.filePath) }];
       out.log(header);
       for (const action of plan) record(action, result.document.resource, '  ');
-      const wrote = plan.filter((p) => p.kind === 'WRITE' || p.kind === 'PATCH').length;
-      out.report.summary = { resources: 1, written: wrote, skipped: plan.length - wrote };
-      out.log(
-        `${kleur.dim(`  ${wrote} written/patched, ${plan.length - wrote} skipped`)}` + (options.dryRun ? kleur.dim(' (dry-run)') : ''),
-      );
+      summarise(plan, 1);
       for (const action of plan) if (action.warning) out.warn(action.warning, { resource: result.document.resource });
     } else {
       docs = loadOrFail(out, paths, 'generating').docs;
@@ -395,6 +404,22 @@ program
         if (e instanceof DependencyCycleError) {
           out.errors([plainDiagnostic('order', e.message)], `${kleur.red('✗')} ${kleur.bold('Cannot generate')} (nothing was written):`);
           out.finish(1);
+        }
+        if (e instanceof BatchWriteError) {
+          // The dry pass planned the batch without an error, so something
+          // changed on disk while it was written: say exactly what was.
+          const done = e.written.filter((r) => r.actions.some((a) => a.kind === 'WRITE' || a.kind === 'PATCH' || a.kind === 'DELETE'));
+          for (const r of e.written) {
+            for (const action of r.actions) if (action.kind === 'WRITE' || action.kind === 'PATCH' || action.kind === 'DELETE') record(action, r.resource, '  ');
+          }
+          return out.fail(
+            1,
+            'generate',
+            `${e.resource}: ${e.message}`,
+            done.length > 0
+              ? `${done.map((r) => r.resource).join(', ')} ${done.length === 1 ? 'was' : 'were'} written before it failed (see files); the manifests were not. Fix the cause and run udo gen ${udoArg} again.`
+              : `Nothing was written; fix the cause and run udo gen ${udoArg} again.`,
+          );
         }
         return generationFailed(e);
       }
@@ -411,15 +436,7 @@ program
         for (const action of batch.finalize) record(action, undefined, '    ');
         all.push(...batch.finalize);
       }
-      const written = all.filter((p) => p.kind === 'WRITE' || p.kind === 'PATCH' || p.kind === 'DELETE').length;
-      const unchanged = all.filter((p) => p.kind === 'SKIP-UNCHANGED' || p.kind === 'SKIP-PATCH-PRESENT').length;
-      const skipped = all.length - written - unchanged;
-      const n = batch.resources.length;
-      out.report.summary = { resources: n, written, unchanged, skipped };
-      out.log(
-        kleur.dim(`  ${n} resource${n === 1 ? '' : 's'}: ${written} written, ${unchanged} unchanged, ${skipped} skipped`) +
-          (options.dryRun ? kleur.dim(' (dry-run)') : ''),
-      );
+      summarise(all, batch.resources.length);
       for (const r of batch.resources) {
         for (const action of r.actions) if (action.warning) out.warn(action.warning, { resource: r.resource });
       }
@@ -518,7 +535,7 @@ program
     } else {
       docs = loadOrFail(out, paths, 'migrating').docs;
       try {
-        docs = dependencyOrder(docs);
+        docs = dependencyOrder(docs, { root: resolve(options.out) });
       } catch (e) {
         if (!(e instanceof DependencyCycleError)) throw e;
         out.errors([plainDiagnostic('order', e.message)], `${kleur.red('✗')} ${kleur.bold('Cannot migrate')}:`);
@@ -565,7 +582,9 @@ program
       out.finish(1);
     }
 
-    const base = Date.now();
+    // A second past the newest migration when that is later than now, so a
+    // change always runs after every migration already there.
+    const base = nextStampTime(stampedNames(join(resolve(options.out), 'database/migrations')), Date.now());
     let step = 0;
     let changedAny = false;
     for (const { doc, snapshot, diff } of pending) {

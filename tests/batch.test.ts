@@ -13,7 +13,9 @@ import {
   loadUdos,
   pendingSchemaChange,
   planAndGenerateMany,
+  planDependencies,
 } from '../src/generate/batch.js';
+import { readSnapshot } from '../src/generate/snapshot.js';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const TSX = join(repo, 'node_modules', '.bin', 'tsx');
@@ -77,7 +79,7 @@ describe('dependencyOrder', () => {
     expect(dependencyOrder([{ doc: post }, { doc: user }]).map((i) => i.doc.resource)).toEqual(['User', 'Post']);
   });
 
-  it('names a cycle and says how to break it', () => {
+  it('names a cycle of required keys and says how to break it', () => {
     const a = doc('Alpha', { beta_id: fk('betas') });
     const b = doc('Beta', { gamma_id: fk('gammas') });
     const c = doc('Gamma', { alpha_id: fk('alphas') });
@@ -90,7 +92,39 @@ describe('dependencyOrder', () => {
     expect(error).toBeInstanceOf(DependencyCycleError);
     expect((error as DependencyCycleError).cycle).toEqual(['Alpha', 'Beta', 'Gamma', 'Alpha']);
     expect((error as Error).message).toContain('Foreign keys form a cycle: Alpha -> Beta -> Gamma -> Alpha');
-    expect((error as Error).message).toContain('make one of those foreign keys nullable');
+    expect((error as Error).message).toContain('every key in it is required');
+    expect((error as Error).message).toContain('Make one of those foreign keys nullable');
+  });
+
+  it('breaks a cycle at a nullable key, deferring it', () => {
+    const team = doc('Team', { owner_id: fk('members', true) });
+    const member = doc('Member', { team_id: fk('teams', true) });
+    const plan = planDependencies([team, member].map((d) => ({ doc: d })));
+    expect(plan.deferred).toEqual([{ resource: 'Member', field: 'team_id', references: 'Team' }]);
+    expect(plan.ordered.map((i) => i.doc.resource)).toEqual(['Member', 'Team']);
+    // A required key and a nullable one: the nullable one is deferred.
+    const strict = doc('Member', { team_id: fk('teams') });
+    const mixed = planDependencies([team, strict].map((d) => ({ doc: d })));
+    expect(mixed.deferred).toEqual([{ resource: 'Team', field: 'owner_id', references: 'Member' }]);
+    expect(mixed.ordered.map((i) => i.doc.resource)).toEqual(['Team', 'Member']);
+  });
+
+  it('leaves type-only descriptions out of the graph: a type-only User makes no cycle', () => {
+    const user = doc('User', { current_team_id: fk('teams', true) }, { typeOnly: true });
+    const team = doc('Team', { owner_id: fk('users') });
+    const plan = planDependencies([team, user].map((d) => ({ doc: d })));
+    expect(plan.deferred).toEqual([]);
+    expect(plan.ordered.map((i) => i.doc.resource)).toEqual(['User', 'Team']);
+  });
+
+  it('leaves out a table whose create migration exists: a cycle closed later is no cycle', () => {
+    const root = project();
+    mkdirSync(join(root, 'database/migrations'), { recursive: true });
+    writeFileSync(join(root, 'database/migrations/2026_01_01_000000_create_alphas_table.php'), '');
+    const a = doc('Alpha', { beta_id: fk('betas') });
+    const b = doc('Beta', { alpha_id: fk('alphas') });
+    expect(() => dependencyOrder([a, b].map((d) => ({ doc: d })))).toThrow(DependencyCycleError);
+    expect(dependencyOrder([a, b].map((d) => ({ doc: d })), { root }).map((i) => i.doc.resource)).toEqual(['Alpha', 'Beta']);
   });
 });
 
@@ -108,14 +142,14 @@ describe('planAndGenerateMany', () => {
     ]);
   });
 
-  it('spends no second on a resource whose create migration already exists', async () => {
+  it('spends no second on a resource whose create migration already exists, and dates a parent before its existing child', async () => {
     const root = project();
     await planAndGenerate(order, { out: root, now: () => new Date(2025, 0, 1, 0, 0, 0) });
     await planAndGenerateMany([customer, order, line].map((d) => ({ path: null, doc: d })), { out: root, now: () => T0 });
     const migrations = readdirSync(join(root, 'database/migrations')).sort();
     expect(migrations).toEqual([
+      '2024_12_31_235959_create_customers_table.php',
       '2025_01_01_000000_create_orders_table.php',
-      `${stamp(0)}_create_customers_table.php`,
       `${stamp(1)}_create_order_lines_table.php`,
     ]);
   });
@@ -170,6 +204,152 @@ describe('planAndGenerateMany', () => {
     const single = files(singleRoot);
     expect([...batch.keys()].sort()).toEqual([...single.keys()].sort());
     for (const [path, contents] of batch) expect(contents, path).toBe(single.get(path));
+  });
+});
+
+/** A project the three backends can all generate into (Rust needs its skeleton files). */
+function anyBackendProject(): string {
+  const root = project();
+  mkdirSync(join(root, 'src/routes'), { recursive: true });
+  mkdirSync(join(root, 'src/models'), { recursive: true });
+  mkdirSync(join(root, 'src/http/handlers'), { recursive: true });
+  writeFileSync(join(root, 'src/lib.rs'), 'pub mod models;\npub mod routes;\n');
+  writeFileSync(join(root, 'src/routes/mod.rs'), 'pub mod api;\n');
+  writeFileSync(join(root, 'src/routes/api.rs'), 'use laravel::prelude::*;\n\npub fn routes(route: &mut Router) {\n}\n');
+  writeFileSync(join(root, 'src/models/mod.rs'), 'mod user;\n\npub use user::User;\n');
+  writeFileSync(join(root, 'src/http/handlers/mod.rs'), 'pub mod welcome;\n');
+  return root;
+}
+
+const BACKENDS = [
+  ['laravel', '.php'],
+  ['laravel-go', '.go'],
+  ['laravel-rust', '.rs'],
+] as const;
+
+/** The migration file names, in the order the framework runs them, without the extension. */
+const migrationOrder = (root: string, ext: string) =>
+  readdirSync(join(root, 'database/migrations'))
+    .filter((f) => f.endsWith(ext) && /^\d{4}_/.test(f))
+    .sort()
+    .map((f) => f.slice(18, -ext.length));
+
+describe('migration stamps run after the last run', () => {
+  it.each(BACKENDS)('%s: a child generated straight after a batch sorts after its parent', async (backend, ext) => {
+    const root = anyBackendProject();
+    const now = () => T0;
+    const alpha = doc('Alpha');
+    const delta = doc('Delta');
+    await planAndGenerateMany([alpha, doc('Beta'), doc('Gamma'), delta], { out: root, now, backend });
+    // The batch dated its migrations T0..T0+3; a run at the same moment comes after them.
+    await planAndGenerate(doc('Review', { delta_id: fk('deltas') }), { out: root, now, backend });
+    const order = migrationOrder(root, ext);
+    expect(order.indexOf('create_reviews_table')).toBeGreaterThan(order.indexOf('create_deltas_table'));
+  });
+
+  it('laravel: an alter written in the second of a create sorts after it', async () => {
+    const root = project();
+    const team = doc('Team');
+    const member = doc('Member', { team_id: fk('teams', true) });
+    await planAndGenerateMany([team, member], { out: root, now: () => T0 });
+    writeUdos(root, [doc('Team', { owner_id: fk('members', true) }), member]);
+    const result = cli(['migrate', 'udo/Team.udo.json'], root);
+    expect(result.status, result.stderr).toBe(0);
+    const order = migrationOrder(root, '.php');
+    expect(order.indexOf('alter_teams_table')).toBeGreaterThan(order.indexOf('create_members_table'));
+  }, 30_000);
+});
+
+describe('a foreign-key cycle with a nullable key', () => {
+  const team = doc('Team', { owner_id: fk('members', true) });
+  const member = doc('Member', { team_id: fk('teams', true) });
+
+  it.each(BACKENDS)('%s: creates both tables, then adds the deferred key in a migration of its own', async (backend, ext) => {
+    const root = anyBackendProject();
+    const plan = await planAndGenerateMany([team, member], { out: root, now: () => T0, backend });
+    const order = migrationOrder(root, ext);
+    expect(order.slice(0, 2)).toEqual(['create_members_table', 'create_teams_table']);
+    // The key closing the cycle (Member.team_id) comes after both create migrations.
+    expect(order.length).toBeGreaterThan(2);
+    const files = readdirSync(join(root, 'database/migrations')).filter((f) => f.endsWith(ext)).sort();
+    const create = readFileSync(join(root, 'database/migrations', files.find((f) => f.includes('create_members_table'))!), 'utf8');
+    expect(create).not.toContain('team_id');
+    const later = files.slice(2).map((f) => readFileSync(join(root, 'database/migrations', f), 'utf8')).join('\n');
+    expect(later).toContain('team_id');
+    expect(later).toMatch(/teams/);
+    // The snapshot holds the whole document, so nothing is pending.
+    expect(readSnapshot(root, 'Member')?.fields.team_id).toBeDefined();
+    expect(pendingSchemaChange(root, member)).toBeNull();
+    const reasons = plan.resources.flatMap((r) => r.actions.map((a) => a.reason ?? ''));
+    expect(reasons.join('\n')).toContain('left out of the create migration to break a foreign-key cycle');
+  });
+
+  it('udo gen, check and migrate on the directory all pass, then and on the next run', () => {
+    const root = project();
+    writeUdos(root, [team, member]);
+    const gen = cli(['gen', 'udo/'], root);
+    expect(gen.status, gen.stderr).toBe(0);
+    const check = cli(['check', 'udo/'], root);
+    expect(check.status, check.stdout + check.stderr).toBe(0);
+    expect(cli(['migrate', 'udo/'], root).status).toBe(0);
+    const again = cli(['gen', 'udo/', '--json'], root);
+    expect(again.status, again.stdout).toBe(0);
+    expect(JSON.parse(again.stdout).summary.written).toBe(0);
+    expect(cli(['validate', 'udo/'], root).status).toBe(0);
+  }, 90_000);
+});
+
+describe('a failing batch writes nothing', () => {
+  it('a resource that fails its preflight stops the batch before the first file', async () => {
+    const root = anyBackendProject();
+    // The skeleton declares `mod user;` and has its own src/models/user.rs: a full User UDO cannot be generated.
+    writeFileSync(join(root, 'src/models/user.rs'), 'pub struct User;\n');
+    const before = readdirSync(root, { recursive: true }).sort();
+    await expect(
+      planAndGenerateMany([doc('Customer'), doc('User')], { out: root, now: () => T0, backend: 'laravel-rust' }),
+    ).rejects.toThrow(/already declares `mod user;`/);
+    expect(readdirSync(root, { recursive: true }).sort()).toEqual(before);
+  });
+
+  it('the CLI says nothing was written', () => {
+    const root = anyBackendProject();
+    writeFileSync(join(root, 'src/models/user.rs'), 'pub struct User;\n');
+    writeUdos(root, [doc('Customer'), doc('User')]);
+    const result = cli(['gen', 'udo/', '--backend', 'laravel-rust', '--json'], root);
+    expect(result.status).toBe(1);
+    const report = JSON.parse(result.stdout);
+    expect(report.files).toEqual([]);
+    expect(report.errors[0].hint).toContain('Nothing was written');
+    expect(existsSync(join(root, 'database'))).toBe(false);
+  }, 30_000);
+});
+
+describe('resource-field hooks still as scaffolded', () => {
+  const withField = doc('Order', {}, { resourceFields: { can_cancel: { type: 'boolean' } } });
+  it.each([
+    ['laravel-go', 'handlers/orders/fields.go', 'fieldCanCancel()', /return value, errors\.New\("udo: Order\.can_cancel is not written yet"\)/, 'return true, nil'],
+    ['laravel-rust', 'src/http/handlers/orders_fields.rs', 'field_can_cancel()', /Err\(wire::not_written\("Order", "can_cancel"\)\)/, 'Ok(true)'],
+  ] as const)('%s: gen and check warn until the hook is written', async (backend, file, hook, stub, body) => {
+    const root = anyBackendProject();
+    const warning = (actions: { warning?: string }[]) => actions.map((a) => a.warning ?? '').join('\n');
+    const first = await planAndGenerate(withField, { out: root, now: () => T0, backend });
+    expect(warning(first)).toContain(`Order: ${file}: ${hook} is not written yet, so every Order endpoint fails (500)`);
+    writeUdos(root, [withField]);
+    const check = cli(['check', 'udo/', '--backend', backend, '--json'], root);
+    expect(JSON.parse(check.stdout).warnings.map((w: { message: string }) => w.message).join('\n')).toContain(`${hook} is not written yet`);
+    writeFileSync(join(root, file), readFileSync(join(root, file), 'utf8').replace(stub, body));
+    expect(warning(await planAndGenerate(withField, { out: root, now: () => T0, backend }))).not.toContain('not written yet');
+  }, 60_000);
+});
+
+describe('shared files in a batch', () => {
+  it('reports a scaffold-once file several resources share once', async () => {
+    const root = project();
+    await planAndGenerateMany([customer, order], { out: root, now: () => T0, backend: 'laravel-go' });
+    const plan = await planAndGenerateMany([customer, order, tag], { out: root, now: () => T0, backend: 'laravel-go' });
+    const hooks = plan.resources.flatMap((r) => r.actions).filter((a) => a.path.endsWith('udogen/hooks/hooks.go'));
+    expect(hooks).toHaveLength(1);
+    expect(hooks[0]!.reason).toContain('--force-scaffold');
   });
 });
 

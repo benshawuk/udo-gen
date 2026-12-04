@@ -200,10 +200,19 @@ export async function planStages(
   return out;
 }
 
+/**
+ * Plan (and, unless dry-run, write) every artifact of one document. All or
+ * nothing: a real run first plans dry, and writes only when that planned
+ * without an error.
+ */
 export async function planAndGenerate(
   doc: UdoDocument,
   options: GenOptions,
 ): Promise<PlannedAction[]> {
+  if (!(options.dryRun ?? false)) {
+    const dry = resolveRun(doc, { ...options, dryRun: true });
+    await planStages(dry, createEmitHelpers(true));
+  }
   const setup = resolveRun(doc, options);
   const planned = await planStages(setup, createEmitHelpers(setup.ctx.dryRun));
   return planned.flatMap((p) => p.actions);
@@ -275,7 +284,7 @@ async function emitArtifact(
         artifact: artifact.name,
         kind: 'SKIP-EXISTS',
         path,
-        reason: 'Scaffold-once file already exists. Pass --force to overwrite.',
+        reason: 'Scaffold-once file already exists. Pass --force-scaffold to overwrite.',
         ...warning,
       },
     ];

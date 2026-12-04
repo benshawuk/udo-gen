@@ -254,7 +254,9 @@ describe('pivot migrations: written once both tables exist, in any order', () =>
     await gen(tag(), other, 'laravel');
     writeFileSync(join(other, 'database/migrations/2026_01_02_030901_add_colour_to_tags_table.php'), '<?php\n');
     await gen(project(), other, 'laravel', () => new Date(2026, 0, 2, 3, 9, 0));
-    expect(migrations(other)).toContain('2026_01_02_030902_create_project_tag_table.php');
+    // The create migration goes after the newest migration there, and the pivot after it.
+    expect(migrations(other)).toContain('2026_01_02_030902_create_projects_table.php');
+    expect(migrations(other)).toContain('2026_01_02_030903_create_project_tag_table.php');
   });
 
   it('writes nothing for a table made by hand, inside another migration, owned by a resource, or opted out', async () => {

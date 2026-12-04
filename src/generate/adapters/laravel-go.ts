@@ -264,10 +264,13 @@ export const laravelGoAdapter: Adapter = {
         }
         const path =
           existing ?? join(ctx.root, MIGRATIONS_DIR, `${createMigrationStamp(ctx.root, table, ctx.now)}_create_${table}_table.go`);
-        const rendered = renderCreateMigration(ctx.doc, goModule(ctx.root));
+        // A foreign key a batch defers (a nullable key in a cycle) is left out
+        // of the create migration, and of the snapshot, until its own migration.
+        const migrationDoc = ctx.migrationDoc ?? ctx.doc;
+        const rendered = renderCreateMigration(migrationDoc, goModule(ctx.root));
         const changed = writeIfNeeded(path, rendered.contents);
         const snapPath = snapshotPath(ctx.root, ctx.doc.resource);
-        const snapshotChanged = writeIfNeeded(snapPath, JSON.stringify(ctx.doc, null, 2) + '\n');
+        const snapshotChanged = writeIfNeeded(snapPath, JSON.stringify(migrationDoc, null, 2) + '\n');
         return [
           {
             artifact: 'go-migration',

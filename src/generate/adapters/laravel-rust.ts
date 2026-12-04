@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import type { ProjectConfig } from '../../config.js';
 import { unwrittenHooksWarning, type Adapter, type ArtifactContext, type EmitHelpers, type PlannedAction } from '../adapter.js';
 import { snapshotPath } from '../snapshot.js';
+import { createStampTime, formatStamp } from '../migration-stamp.js';
 import { planPivotMigrations } from '../pivot-migration.js';
 import { pivotDocument } from '../../utils/pivot.js';
 import { describe } from '../rust/describe.js';
@@ -45,6 +46,17 @@ import { renderFactory } from '../rust/factory.js';
  */
 
 const r = (ctx: ArtifactContext) => describe(ctx.doc, ctx.config);
+
+/**
+ * The stamp of a new create migration for `table`: a second past the newest
+ * migration (or now), or a second before the earliest create migration that
+ * already references the table, so the table is still created first.
+ */
+function createStamp(dir: string, table: string, now: Date, helpers: EmitHelpers): string {
+  const quoted = JSON.stringify(table).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`\\breferences\\(\\s*${quoted}`);
+  return formatStamp(createStampTime(dir, helpers.list(dir), now, '.rs', (source) => re.test(source), helpers.read));
+}
 
 /** Whether a parent model has a factory: not when its UDO snapshot says `factory: false`. */
 function parentHasFactory(root: string, model: string): boolean {
@@ -215,12 +227,15 @@ export const laravelRustAdapter: Adapter = {
             },
           ];
         }
-        const path = existing ? join(dir, existing) : join(dir, `${nextStamp(dir, ctx.now)}_create_${table}_table.rs`);
-        const { contents, warnings } = renderCreateMigration(ctx.doc);
+        const path = existing ? join(dir, existing) : join(dir, `${createStamp(dir, table, ctx.now, helpers)}_create_${table}_table.rs`);
+        // A foreign key a batch defers (a nullable key in a cycle) is left out
+        // of the create migration, and of the snapshot, until its own migration.
+        const migrationDoc = ctx.migrationDoc ?? ctx.doc;
+        const { contents, warnings } = renderCreateMigration(migrationDoc);
         const action = write(helpers, 'rust-migration', path, contents, 'WRITE', warnings.join(' ') || undefined);
         if (existing) action.reason = 'Re-emitted in place (--force). Re-run it only if it has not been applied yet.';
         const snap = snapshotPath(ctx.root, ctx.doc.resource);
-        return [action, write(helpers, 'snapshot', snap, JSON.stringify(ctx.doc, null, 2) + '\n')];
+        return [action, write(helpers, 'snapshot', snap, JSON.stringify(migrationDoc, null, 2) + '\n')];
       },
     },
     {

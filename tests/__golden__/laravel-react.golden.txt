@@ -23,7 +23,7 @@ routes PATCH routes/api.php !
 # tests/fixtures/corpus/Company.udo.json
 model-base WRITE app/Models/Generated/CompanyBase.php
 model-extension WRITE app/Models/Company.php
-migration WRITE database/migrations/2026_01_02_030405_create_companies_table.php
+migration WRITE database/migrations/2026_01_02_030406_create_companies_table.php
 snapshot WRITE udo/.snapshots/Company.snapshot.json
 form-request WRITE app/Http/Requests/CompanyRequest.php
 transformer WRITE app/Http/Resources/CompanyResource.php
@@ -44,7 +44,7 @@ routes PATCH routes/api.php !
 # tests/fixtures/corpus/Event.udo.json
 model-base WRITE app/Models/Generated/EventBase.php
 model-extension WRITE app/Models/Event.php
-migration WRITE database/migrations/2026_01_02_030405_create_events_table.php
+migration WRITE database/migrations/2026_01_02_030407_create_events_table.php
 snapshot WRITE udo/.snapshots/Event.snapshot.json
 form-request WRITE app/Http/Requests/EventRequest.php
 transformer WRITE app/Http/Resources/EventResource.php
@@ -65,7 +65,7 @@ routes PATCH routes/api.php !
 # tests/fixtures/corpus/Image.udo.json
 model-base WRITE app/Models/Generated/ImageBase.php
 model-extension WRITE app/Models/Image.php
-migration WRITE database/migrations/2026_01_02_030405_create_images_table.php
+migration WRITE database/migrations/2026_01_02_030408_create_images_table.php
 snapshot WRITE udo/.snapshots/Image.snapshot.json
 form-request WRITE app/Http/Requests/ImageRequest.php
 transformer WRITE app/Http/Resources/ImageResource.php
@@ -86,7 +86,7 @@ routes PATCH routes/api.php !
 # tests/fixtures/corpus/Ledger.udo.json
 model-base WRITE app/Models/Generated/LedgerBase.php
 model-extension WRITE app/Models/Ledger.php
-migration WRITE database/migrations/2026_01_02_030405_create_ledgers_table.php
+migration WRITE database/migrations/2026_01_02_030409_create_ledgers_table.php
 snapshot WRITE udo/.snapshots/Ledger.snapshot.json
 form-request WRITE app/Http/Requests/LedgerRequest.php
 transformer WRITE app/Http/Resources/LedgerResource.php
@@ -107,7 +107,7 @@ routes PATCH routes/api.php !
 # tests/fixtures/corpus/Order.udo.json
 model-base WRITE app/Models/Generated/OrderBase.php
 model-extension WRITE app/Models/Order.php
-migration WRITE database/migrations/2026_01_02_030405_create_orders_table.php
+migration WRITE database/migrations/2026_01_02_030410_create_orders_table.php
 snapshot WRITE udo/.snapshots/Order.snapshot.json
 form-request WRITE app/Http/Requests/OrderRequest.php
 transformer WRITE app/Http/Resources/OrderResource.php
@@ -128,7 +128,7 @@ routes PATCH routes/api.php !
 # tests/fixtures/corpus/Person.udo.json
 model-base WRITE app/Models/Generated/PersonBase.php
 model-extension WRITE app/Models/Person.php
-migration WRITE database/migrations/2026_01_02_030405_create_people_table.php
+migration WRITE database/migrations/2026_01_02_030411_create_people_table.php
 snapshot WRITE udo/.snapshots/Person.snapshot.json
 form-request WRITE app/Http/Requests/PersonRequest.php
 transformer WRITE app/Http/Resources/PersonResource.php
@@ -150,7 +150,7 @@ routes PATCH routes/api.php !
 model-base WRITE app/Models/Generated/ProfileBase.php
 day-cast WRITE app/Casts/UdoDay.php
 model-extension WRITE app/Models/Profile.php
-migration WRITE database/migrations/2026_01_02_030405_create_profiles_table.php
+migration WRITE database/migrations/2026_01_02_030412_create_profiles_table.php
 snapshot WRITE udo/.snapshots/Profile.snapshot.json
 form-request WRITE app/Http/Requests/ProfileRequest.php
 transformer WRITE app/Http/Resources/ProfileResource.php
@@ -171,7 +171,7 @@ routes PATCH routes/api.php !
 # tests/fixtures/corpus/Tag.udo.json
 model-base WRITE app/Models/Generated/TagBase.php
 model-extension WRITE app/Models/Tag.php
-migration WRITE database/migrations/2026_01_02_030405_create_tags_table.php
+migration WRITE database/migrations/2026_01_02_030413_create_tags_table.php
 snapshot WRITE udo/.snapshots/Tag.snapshot.json
 pivot-migration SKIP-PIVOT-PENDING database/migrations
 pivot-migration SKIP-PIVOT-PENDING database/migrations
@@ -195,7 +195,7 @@ routes PATCH routes/api.php !
 model-base WRITE app/Models/Generated/ProjectBase.php
 day-cast SKIP-UNCHANGED app/Casts/UdoDay.php
 model-extension WRITE app/Models/Project.php
-migration WRITE database/migrations/2026_01_02_030405_create_projects_table.php
+migration WRITE database/migrations/2026_01_02_030414_create_projects_table.php
 snapshot WRITE udo/.snapshots/Project.snapshot.json
 form-request WRITE app/Http/Requests/ProjectRequest.php
 transformer WRITE app/Http/Resources/ProjectResource.php
@@ -216,9 +216,9 @@ routes PATCH routes/api.php !
 # examples/Article.pudo.php
 model-base WRITE app/Models/Generated/ArticleBase.php
 model-extension WRITE app/Models/Article.php
-migration WRITE database/migrations/2026_01_02_030405_create_articles_table.php
+migration WRITE database/migrations/2026_01_02_030415_create_articles_table.php
 snapshot WRITE udo/.snapshots/Article.snapshot.json
-pivot-migration WRITE database/migrations/2026_01_02_030406_create_article_tag_table.php
+pivot-migration WRITE database/migrations/2026_01_02_030416_create_article_tag_table.php
 form-request WRITE app/Http/Requests/ArticleRequest.php
 transformer WRITE app/Http/Resources/ArticleResource.php
 factory WRITE database/factories/ArticleFactory.php
@@ -238,8 +238,8 @@ routes PATCH routes/api.php !
 # examples/Article.udo.json
 model-base SKIP-UNCHANGED app/Models/Generated/ArticleBase.php
 model-extension SKIP-EXISTS app/Models/Article.php
-migration SKIP-MIGRATION-PRESENT database/migrations/2026_01_02_030405_create_articles_table.php
-pivot-migration SKIP-MIGRATION-PRESENT database/migrations/2026_01_02_030406_create_article_tag_table.php
+migration SKIP-MIGRATION-PRESENT database/migrations/2026_01_02_030415_create_articles_table.php
+pivot-migration SKIP-MIGRATION-PRESENT database/migrations/2026_01_02_030416_create_article_tag_table.php
 form-request SKIP-UNCHANGED app/Http/Requests/ArticleRequest.php
 transformer SKIP-UNCHANGED app/Http/Resources/ArticleResource.php
 factory SKIP-UNCHANGED database/factories/ArticleFactory.php
@@ -259,9 +259,9 @@ routes SKIP-PATCH-PRESENT routes/api.php
 # examples/Product.pudo.php
 model-base WRITE app/Models/Generated/ProductBase.php
 model-extension WRITE app/Models/Product.php
-migration WRITE database/migrations/2026_01_02_030405_create_products_table.php
+migration WRITE database/migrations/2026_01_02_030417_create_products_table.php
 snapshot WRITE udo/.snapshots/Product.snapshot.json
-pivot-migration WRITE database/migrations/2026_01_02_030407_create_product_tag_table.php
+pivot-migration WRITE database/migrations/2026_01_02_030418_create_product_tag_table.php
 form-request WRITE app/Http/Requests/ProductRequest.php
 transformer WRITE app/Http/Resources/ProductResource.php
 factory WRITE database/factories/ProductFactory.php
@@ -281,8 +281,8 @@ routes PATCH routes/api.php !
 # examples/Product.udo.json
 model-base SKIP-UNCHANGED app/Models/Generated/ProductBase.php
 model-extension SKIP-EXISTS app/Models/Product.php
-migration SKIP-MIGRATION-PRESENT database/migrations/2026_01_02_030405_create_products_table.php
-pivot-migration SKIP-MIGRATION-PRESENT database/migrations/2026_01_02_030407_create_product_tag_table.php
+migration SKIP-MIGRATION-PRESENT database/migrations/2026_01_02_030417_create_products_table.php
+pivot-migration SKIP-MIGRATION-PRESENT database/migrations/2026_01_02_030418_create_product_tag_table.php
 form-request SKIP-UNCHANGED app/Http/Requests/ProductRequest.php
 transformer SKIP-UNCHANGED app/Http/Resources/ProductResource.php
 factory SKIP-UNCHANGED database/factories/ProductFactory.php
@@ -302,7 +302,7 @@ routes SKIP-PATCH-PRESENT routes/api.php
 # examples/VerificationCode.udo.json
 model-base WRITE app/Models/Generated/VerificationCodeBase.php
 model-extension WRITE app/Models/VerificationCode.php
-migration WRITE database/migrations/2026_01_02_030405_create_verification_codes_table.php
+migration WRITE database/migrations/2026_01_02_030419_create_verification_codes_table.php
 snapshot WRITE udo/.snapshots/VerificationCode.snapshot.json
 form-request SKIP-OPTED-OUT app/Http/Requests/VerificationCodeRequest.php
 transformer SKIP-OPTED-OUT app/Http/Resources/VerificationCodeResource.php
@@ -4262,53 +4262,6 @@ class VerificationCodeFactory extends Factory
     }
 }
 
-===== database/migrations/2026_01_02_030405_create_articles_table.php =====
-<?php
-
-declare(strict_types=1);
-
-use Illuminate\Database\Migrations\Migration;
-use Illuminate\Database\Schema\Blueprint;
-use Illuminate\Support\Facades\Schema;
-
-/**
- * Auto-generated from the Article UDO by udo-gen.
- *
- * This is the initial create migration. Subsequent UDO changes should be
- * emitted as separate ALTER migrations via `udo migrate Article`.
- */
-return new class extends Migration
-{
-    public function up(): void
-    {
-        Schema::create('articles', function (Blueprint $table) {
-            $table->id();
-            $table->string('title');
-            $table->string('slug')->unique();
-            $table->longText('body')->nullable();
-            $table->text('excerpt')->nullable();
-            $table->string('status')->default('draft');
-            $table->unsignedTinyInteger('reading_minutes')->default(1);
-            $table->decimal('rating', 5, 2)->nullable();
-            $table->boolean('is_featured')->default(false)->index();
-            $table->json('metadata')->nullable();
-            $table->uuid('external_id')->nullable()->unique();
-            $table->foreignId('author_id')->constrained('users')->onDelete('cascade');
-            $table->dateTime('published_at')->nullable()->index();
-            $table->softDeletes();
-            $table->timestamps();
-
-            $table->index(['status', 'published_at']);
-            $table->unique(['author_id', 'created_at'], 'articles_author_recent');
-        });
-    }
-
-    public function down(): void
-    {
-        Schema::dropIfExists('articles');
-    }
-};
-
 ===== database/migrations/2026_01_02_030405_create_comments_table.php =====
 <?php
 
@@ -4349,7 +4302,7 @@ return new class extends Migration
     }
 };
 
-===== database/migrations/2026_01_02_030405_create_companies_table.php =====
+===== database/migrations/2026_01_02_030406_create_companies_table.php =====
 <?php
 
 declare(strict_types=1);
@@ -4386,7 +4339,7 @@ return new class extends Migration
     }
 };
 
-===== database/migrations/2026_01_02_030405_create_events_table.php =====
+===== database/migrations/2026_01_02_030407_create_events_table.php =====
 <?php
 
 declare(strict_types=1);
@@ -4429,7 +4382,7 @@ return new class extends Migration
     }
 };
 
-===== database/migrations/2026_01_02_030405_create_images_table.php =====
+===== database/migrations/2026_01_02_030408_create_images_table.php =====
 <?php
 
 declare(strict_types=1);
@@ -4465,7 +4418,7 @@ return new class extends Migration
     }
 };
 
-===== database/migrations/2026_01_02_030405_create_ledgers_table.php =====
+===== database/migrations/2026_01_02_030409_create_ledgers_table.php =====
 <?php
 
 declare(strict_types=1);
@@ -4500,7 +4453,7 @@ return new class extends Migration
     }
 };
 
-===== database/migrations/2026_01_02_030405_create_orders_table.php =====
+===== database/migrations/2026_01_02_030410_create_orders_table.php =====
 <?php
 
 declare(strict_types=1);
@@ -4546,7 +4499,7 @@ return new class extends Migration
     }
 };
 
-===== database/migrations/2026_01_02_030405_create_people_table.php =====
+===== database/migrations/2026_01_02_030411_create_people_table.php =====
 <?php
 
 declare(strict_types=1);
@@ -4582,49 +4535,7 @@ return new class extends Migration
     }
 };
 
-===== database/migrations/2026_01_02_030405_create_products_table.php =====
-<?php
-
-declare(strict_types=1);
-
-use Illuminate\Database\Migrations\Migration;
-use Illuminate\Database\Schema\Blueprint;
-use Illuminate\Support\Facades\Schema;
-
-/**
- * Auto-generated from the Product UDO by udo-gen.
- *
- * This is the initial create migration. Subsequent UDO changes should be
- * emitted as separate ALTER migrations via `udo migrate Product`.
- */
-return new class extends Migration
-{
-    public function up(): void
-    {
-        Schema::create('products', function (Blueprint $table) {
-            $table->id();
-            $table->string('title');
-            $table->string('slug')->unique();
-            $table->text('description')->nullable();
-            $table->decimal('price', 10, 2);
-            $table->string('status')->default('draft');
-            $table->foreignId('category_id')->constrained('categories')->onDelete('cascade');
-            $table->unsignedInteger('stock_count')->default(0);
-            $table->dateTime('published_at')->nullable()->index();
-            $table->softDeletes();
-            $table->timestamps();
-
-            $table->index(['status', 'published_at']);
-        });
-    }
-
-    public function down(): void
-    {
-        Schema::dropIfExists('products');
-    }
-};
-
-===== database/migrations/2026_01_02_030405_create_profiles_table.php =====
+===== database/migrations/2026_01_02_030412_create_profiles_table.php =====
 <?php
 
 declare(strict_types=1);
@@ -4661,7 +4572,40 @@ return new class extends Migration
     }
 };
 
-===== database/migrations/2026_01_02_030405_create_projects_table.php =====
+===== database/migrations/2026_01_02_030413_create_tags_table.php =====
+<?php
+
+declare(strict_types=1);
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+
+/**
+ * Auto-generated from the Tag UDO by udo-gen.
+ *
+ * This is the initial create migration. Subsequent UDO changes should be
+ * emitted as separate ALTER migrations via `udo migrate Tag`.
+ */
+return new class extends Migration
+{
+    public function up(): void
+    {
+        Schema::create('tags', function (Blueprint $table) {
+            $table->id();
+            $table->string('name')->unique();
+            $table->string('slug');
+            $table->timestamps();
+        });
+    }
+
+    public function down(): void
+    {
+        Schema::dropIfExists('tags');
+    }
+};
+
+===== database/migrations/2026_01_02_030414_create_projects_table.php =====
 <?php
 
 declare(strict_types=1);
@@ -4708,7 +4652,7 @@ return new class extends Migration
     }
 };
 
-===== database/migrations/2026_01_02_030405_create_tags_table.php =====
+===== database/migrations/2026_01_02_030415_create_articles_table.php =====
 <?php
 
 declare(strict_types=1);
@@ -4718,30 +4662,148 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * Auto-generated from the Tag UDO by udo-gen.
+ * Auto-generated from the Article UDO by udo-gen.
  *
  * This is the initial create migration. Subsequent UDO changes should be
- * emitted as separate ALTER migrations via `udo migrate Tag`.
+ * emitted as separate ALTER migrations via `udo migrate Article`.
  */
 return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('tags', function (Blueprint $table) {
+        Schema::create('articles', function (Blueprint $table) {
             $table->id();
-            $table->string('name')->unique();
-            $table->string('slug');
+            $table->string('title');
+            $table->string('slug')->unique();
+            $table->longText('body')->nullable();
+            $table->text('excerpt')->nullable();
+            $table->string('status')->default('draft');
+            $table->unsignedTinyInteger('reading_minutes')->default(1);
+            $table->decimal('rating', 5, 2)->nullable();
+            $table->boolean('is_featured')->default(false)->index();
+            $table->json('metadata')->nullable();
+            $table->uuid('external_id')->nullable()->unique();
+            $table->foreignId('author_id')->constrained('users')->onDelete('cascade');
+            $table->dateTime('published_at')->nullable()->index();
+            $table->softDeletes();
             $table->timestamps();
+
+            $table->index(['status', 'published_at']);
+            $table->unique(['author_id', 'created_at'], 'articles_author_recent');
         });
     }
 
     public function down(): void
     {
-        Schema::dropIfExists('tags');
+        Schema::dropIfExists('articles');
     }
 };
 
-===== database/migrations/2026_01_02_030405_create_verification_codes_table.php =====
+===== database/migrations/2026_01_02_030416_create_article_tag_table.php =====
+<?php
+
+declare(strict_types=1);
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+
+/**
+ * Auto-generated by udo-gen: the article_tag pivot of the Article UDO's
+ * tags relation. Written once; change the table with a migration of your own.
+ */
+return new class extends Migration
+{
+    public function up(): void
+    {
+        Schema::create('article_tag', function (Blueprint $table) {
+            $table->foreignId('article_id')->constrained('articles')->onDelete('cascade');
+            $table->foreignId('tag_id')->constrained('tags')->onDelete('cascade');
+
+            $table->unique(['article_id', 'tag_id'], 'article_tag_article_id_tag_id_unique');
+        });
+    }
+
+    public function down(): void
+    {
+        Schema::dropIfExists('article_tag');
+    }
+};
+
+===== database/migrations/2026_01_02_030417_create_products_table.php =====
+<?php
+
+declare(strict_types=1);
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+
+/**
+ * Auto-generated from the Product UDO by udo-gen.
+ *
+ * This is the initial create migration. Subsequent UDO changes should be
+ * emitted as separate ALTER migrations via `udo migrate Product`.
+ */
+return new class extends Migration
+{
+    public function up(): void
+    {
+        Schema::create('products', function (Blueprint $table) {
+            $table->id();
+            $table->string('title');
+            $table->string('slug')->unique();
+            $table->text('description')->nullable();
+            $table->decimal('price', 10, 2);
+            $table->string('status')->default('draft');
+            $table->foreignId('category_id')->constrained('categories')->onDelete('cascade');
+            $table->unsignedInteger('stock_count')->default(0);
+            $table->dateTime('published_at')->nullable()->index();
+            $table->softDeletes();
+            $table->timestamps();
+
+            $table->index(['status', 'published_at']);
+        });
+    }
+
+    public function down(): void
+    {
+        Schema::dropIfExists('products');
+    }
+};
+
+===== database/migrations/2026_01_02_030418_create_product_tag_table.php =====
+<?php
+
+declare(strict_types=1);
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+
+/**
+ * Auto-generated by udo-gen: the product_tag pivot of the Product UDO's
+ * tags relation. Written once; change the table with a migration of your own.
+ */
+return new class extends Migration
+{
+    public function up(): void
+    {
+        Schema::create('product_tag', function (Blueprint $table) {
+            $table->foreignId('product_id')->constrained('products')->onDelete('cascade');
+            $table->foreignId('tag_id')->constrained('tags')->onDelete('cascade');
+
+            $table->unique(['product_id', 'tag_id'], 'product_tag_product_id_tag_id_unique');
+        });
+    }
+
+    public function down(): void
+    {
+        Schema::dropIfExists('product_tag');
+    }
+};
+
+===== database/migrations/2026_01_02_030419_create_verification_codes_table.php =====
 <?php
 
 declare(strict_types=1);
@@ -4776,68 +4838,6 @@ return new class extends Migration
     public function down(): void
     {
         Schema::dropIfExists('verification_codes');
-    }
-};
-
-===== database/migrations/2026_01_02_030406_create_article_tag_table.php =====
-<?php
-
-declare(strict_types=1);
-
-use Illuminate\Database\Migrations\Migration;
-use Illuminate\Database\Schema\Blueprint;
-use Illuminate\Support\Facades\Schema;
-
-/**
- * Auto-generated by udo-gen: the article_tag pivot of the Article UDO's
- * tags relation. Written once; change the table with a migration of your own.
- */
-return new class extends Migration
-{
-    public function up(): void
-    {
-        Schema::create('article_tag', function (Blueprint $table) {
-            $table->foreignId('article_id')->constrained('articles')->onDelete('cascade');
-            $table->foreignId('tag_id')->constrained('tags')->onDelete('cascade');
-
-            $table->unique(['article_id', 'tag_id'], 'article_tag_article_id_tag_id_unique');
-        });
-    }
-
-    public function down(): void
-    {
-        Schema::dropIfExists('article_tag');
-    }
-};
-
-===== database/migrations/2026_01_02_030407_create_product_tag_table.php =====
-<?php
-
-declare(strict_types=1);
-
-use Illuminate\Database\Migrations\Migration;
-use Illuminate\Database\Schema\Blueprint;
-use Illuminate\Support\Facades\Schema;
-
-/**
- * Auto-generated by udo-gen: the product_tag pivot of the Product UDO's
- * tags relation. Written once; change the table with a migration of your own.
- */
-return new class extends Migration
-{
-    public function up(): void
-    {
-        Schema::create('product_tag', function (Blueprint $table) {
-            $table->foreignId('product_id')->constrained('products')->onDelete('cascade');
-            $table->foreignId('tag_id')->constrained('tags')->onDelete('cascade');
-
-            $table->unique(['product_id', 'tag_id'], 'product_tag_product_id_tag_id_unique');
-        });
-    }
-
-    public function down(): void
-    {
-        Schema::dropIfExists('product_tag');
     }
 };
 

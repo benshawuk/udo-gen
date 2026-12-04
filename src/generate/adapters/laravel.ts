@@ -24,6 +24,7 @@ import { defaultTable } from '../../utils/naming.js';
 import { usesDayCast } from '../../utils/doc.js';
 import { pivotDocument, pivotTypeName } from '../../utils/pivot.js';
 import { laravelMigrationDirs, planPivotMigrations } from '../pivot-migration.js';
+import { createStampTime, formatStamp, nextStampTime } from '../migration-stamp.js';
 
 /**
  * The Laravel backend adapter: model, migration, FormRequest, API Resource,
@@ -33,14 +34,12 @@ import { laravelMigrationDirs, planPivotMigrations } from '../pivot-migration.js
 const table = (ctx: ArtifactContext) => ctx.doc.table ?? defaultTable(ctx.doc.resource);
 const r = (ctx: ArtifactContext) => ctx.doc.resource;
 
-function migrationTimestamp(now: Date): string {
-  const yyyy = now.getFullYear();
-  const mm = String(now.getMonth() + 1).padStart(2, '0');
-  const dd = String(now.getDate()).padStart(2, '0');
-  const hh = String(now.getHours()).padStart(2, '0');
-  const mi = String(now.getMinutes()).padStart(2, '0');
-  const ss = String(now.getSeconds()).padStart(2, '0');
-  return `${yyyy}_${mm}_${dd}_${hh}${mi}${ss}`;
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** Whether a PHP migration's source has a foreign key to `tableName`. */
+function referencesTable(tableName: string): (source: string) => boolean {
+  const re = new RegExp(`(?:constrained|->on)\\(\\s*['"]${escapeRe(tableName)}['"]`);
+  return (source) => re.test(source);
 }
 
 function existingMigrationForTable(migrationsDir: string, tableName: string): string | null {
@@ -133,7 +132,7 @@ export const laravelAdapter: Adapter = {
       name: 'migration',
       mode: 'custom',
       render: (ctx) => renderMigration(ctx.doc),
-      async emit(ctx, { writeIfNeeded }) {
+      async emit(ctx, { writeIfNeeded, list, read }) {
         const migrationsDir = join(ctx.root, 'database/migrations');
         const existing = existingMigrationForTable(migrationsDir, table(ctx));
         if (existing && !ctx.force) {
@@ -146,13 +145,16 @@ export const laravelAdapter: Adapter = {
             },
           ];
         }
-        const path =
-          existing ??
-          join(migrationsDir, `${migrationTimestamp(ctx.now)}_create_${table(ctx)}_table.php`);
-        const contents = await renderMigration(ctx.doc);
+        const stamp = () =>
+          formatStamp(createStampTime(migrationsDir, list(migrationsDir), ctx.now, '.php', referencesTable(table(ctx)), read));
+        const path = existing ?? join(migrationsDir, `${stamp()}_create_${table(ctx)}_table.php`);
+        // A foreign key a batch defers (a nullable key in a cycle) is left out
+        // of the create migration, and of the snapshot, until its own migration.
+        const migrationDoc = ctx.migrationDoc ?? ctx.doc;
+        const contents = await renderMigration(migrationDoc);
         const changed = writeIfNeeded(path, contents);
         const snapPath = snapshotPath(ctx.root, r(ctx));
-        const snapshotChanged = writeIfNeeded(snapPath, JSON.stringify(ctx.doc, null, 2) + '\n');
+        const snapshotChanged = writeIfNeeded(snapPath, JSON.stringify(migrationDoc, null, 2) + '\n');
         return [
           {
             artifact: 'migration',
@@ -351,14 +353,12 @@ export const laravelAdapter: Adapter = {
       },
     },
   ],
-  // `udo migrate`: one reversible ALTER migration, timestamped by the run clock.
-  async migrate(ctx, _snapshot, diff, { writeIfNeeded }): Promise<PlannedAction[]> {
+  // `udo migrate`: one reversible ALTER migration, dated by the run clock or a
+  // second past the newest migration, so it runs after every existing one.
+  async migrate(ctx, _snapshot, diff, { writeIfNeeded, list }): Promise<PlannedAction[]> {
     const contents = await renderAlterMigration(ctx.doc, diff);
-    const path = join(
-      ctx.root,
-      'database/migrations',
-      `${migrationTimestamp(ctx.now)}_alter_${table(ctx)}_table.php`,
-    );
+    const dir = join(ctx.root, 'database/migrations');
+    const path = join(dir, `${formatStamp(nextStampTime(list(dir), ctx.now))}_alter_${table(ctx)}_table.php`);
     const changed = writeIfNeeded(path, contents);
     return [
       {

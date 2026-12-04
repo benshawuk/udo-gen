@@ -72,6 +72,13 @@ export interface PlannedAction {
 /** Everything an artifact may read. Paths are absolute. */
 export interface ArtifactContext {
   doc: UdoDocument;
+  /**
+   * The document the create migration (and the snapshot written with it)
+   * describes, when it is not `doc`: a batch leaves out a nullable foreign
+   * key that closes a cycle, and adds it in a migration of its own once
+   * every table of the cycle exists.
+   */
+  migrationDoc?: UdoDocument;
   config: ProjectConfig;
   /** Project root. */
   root: string;

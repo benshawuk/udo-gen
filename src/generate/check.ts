@@ -89,10 +89,10 @@ export async function checkProject(paths: string[], options: CheckOptions): Prom
   const inputDiagnostics: Diagnostic[] = [...loaded.problems];
   let docs: { path: string; doc: UdoDocument }[] = loaded.docs.map((d) => ({ path: d.path!, doc: d.doc }));
   try {
-    docs = dependencyOrder(docs);
+    docs = dependencyOrder(docs, { root: resolve(options.out) });
   } catch (e) {
     if (!(e instanceof DependencyCycleError)) throw e;
-    inputDiagnostics.push(plainDiagnostic('order', e.message, { hint: 'Make one foreign key in the cycle nullable and add it later with udo migrate.' }));
+    inputDiagnostics.push(plainDiagnostic('order', e.message, { hint: 'Make one foreign key in the cycle nullable; udo gen then adds it in a migration of its own.' }));
   }
 
   let config: ProjectConfig;

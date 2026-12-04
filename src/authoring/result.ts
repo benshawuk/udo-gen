@@ -49,7 +49,7 @@ let cachedValidator: ReturnType<typeof buildValidator> | null = null;
 function buildValidator() {
   const schemaJson = readFileSync(SCHEMA_PATH, 'utf8');
   const schema = JSON.parse(schemaJson);
-  const ajv = new Ajv2020({ allErrors: true, strict: false });
+  const ajv = new Ajv2020({ allErrors: true, strict: false, verbose: true });
   addFormats(ajv);
   return ajv.compile<UdoDocument>(schema);
 }
@@ -61,11 +61,41 @@ function getValidator() {
 
 function formatAjvError(err: ErrorObject): string {
   const path = err.instancePath || '(root)';
-  const extra =
-    err.keyword === 'additionalProperties' && err.params && 'additionalProperty' in err.params
-      ? ` (unknown property: '${err.params.additionalProperty}')`
-      : '';
+  let extra = '';
+  if (err.keyword === 'additionalProperties' && err.params && 'additionalProperty' in err.params) {
+    extra = ` (unknown property: '${err.params.additionalProperty}')`;
+  } else if (err.keyword === 'enum' && err.params && Array.isArray((err.params as { allowedValues?: unknown }).allowedValues)) {
+    const allowed = (err.params as { allowedValues: unknown[] }).allowedValues;
+    extra = ` (${allowed.map((v) => JSON.stringify(v)).join(', ')})`;
+    if (err.data !== undefined && (typeof err.data !== 'object' || err.data === null)) extra += `, not ${JSON.stringify(err.data)}`;
+  }
   return `${path}: ${err.message}${extra}`;
+}
+
+let cachedPropertyNames: string[] | null = null;
+
+/**
+ * Every property name the v1 schema declares anywhere, for suggesting the
+ * intended name when a document misspells one.
+ */
+export function schemaPropertyNames(): string[] {
+  if (cachedPropertyNames) return cachedPropertyNames;
+  const names = new Set<string>();
+  const walk = (node: unknown) => {
+    if (Array.isArray(node)) {
+      node.forEach(walk);
+      return;
+    }
+    if (node === null || typeof node !== 'object') return;
+    const obj = node as Record<string, unknown>;
+    if (obj.properties && typeof obj.properties === 'object' && !Array.isArray(obj.properties)) {
+      for (const key of Object.keys(obj.properties)) names.add(key);
+    }
+    for (const value of Object.values(obj)) walk(value);
+  };
+  walk(JSON.parse(readFileSync(SCHEMA_PATH, 'utf8')));
+  cachedPropertyNames = [...names].filter((n) => n !== '$schema').sort();
+  return cachedPropertyNames;
 }
 
 /**

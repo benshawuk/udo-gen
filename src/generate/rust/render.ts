@@ -1267,20 +1267,24 @@ function relationHandlers(r: RustResource, p: HandlerParts, imports: Set<string>
       ...head('attach', 'POST', `the ${w.write.relation} sent are added, and the pivot values of ones already there updated.`, body),
       ...assign('    ', 'let links', list),
       '    laravel::db::transaction(async |_| {',
-      `        let linked = record.${w.snake}().query().get().await?;`,
+      // The ids linked so far, each attach added: a repeated id counts once (WIRE 5.4).
+      `        let rows = record.${w.snake}().query().get().await?;`,
+      '        let mut linked: Vec<u64> = rows.iter().map(|row| row.id).collect();',
       '        for link in links {',
       ...(w.write.items
         ? [
             '            let (id, values) = link;',
-            '            if linked.iter().any(|row| row.id == id) {',
+            '            if linked.contains(&id) {',
             `                record.${w.snake}().update_join_row(id, values).await?;`,
             '            } else {',
             `                record.${w.snake}().attach((id, values)).await?;`,
+            '                linked.push(id);',
             '            }',
           ]
         : [
-            '            if !linked.iter().any(|row| row.id == link) {',
+            '            if !linked.contains(&link) {',
             `                record.${w.snake}().attach(link).await?;`,
+            '                linked.push(link);',
             '            }',
           ]),
       '        }',

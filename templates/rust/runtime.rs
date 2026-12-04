@@ -634,12 +634,13 @@ pub trait TenantScope: Model + Sized {
         query
     }
 
-    /// Whether the model's resource is `ownedBy` a user, so a relation write links only the rows
-    /// the current user owns (docs/WIRE.md section 5.4).
+    /// Whether the model's resource is `ownedBy` a user, so a relation write links, answers and
+    /// replaces only the rows the current user owns (docs/WIRE.md section 5.4).
     const OWNED: bool = false;
 
-    /// `query` narrowed to the rows `user` owns, for an `OWNED` model; unchanged for any other.
-    fn owned_by(query: Builder<Self>, user: u64) -> Builder<Self> {
+    /// `query` narrowed to the rows `user` owns (none for a guest), for an `OWNED` model;
+    /// unchanged for any other.
+    fn owned_by(query: Builder<Self>, user: Option<u64>) -> Builder<Self> {
         let _ = user;
         query
     }
@@ -657,6 +658,28 @@ pub fn scoped<M: TenantScope>(query: Builder<M>, tenant: Option<u64>) -> Builder
 /// The constraint for an eager load: the related rows a scoped model query would load.
 pub fn related<M: TenantScope>(tenant: Option<u64>) -> impl FnOnce(Builder<M>) -> Builder<M> {
     move |query| scoped(query, tenant)
+}
+
+/// `query` narrowed, for an `OWNED` model, to the rows `user` owns (none for a guest); unchanged
+/// for any other. A relation write's answer, the eager loads of a written relation and an owned
+/// sync read through it, so a row another user owns and has linked to a shared parent is never
+/// answered or replaced (docs/WIRE.md section 5.4).
+pub fn own<M: TenantScope>(query: Builder<M>, user: Option<u64>) -> Builder<M> {
+    if M::OWNED { M::owned_by(query, user) } else { query }
+}
+
+/// The constraint for a written relation's eager load: the related rows a scoped model query
+/// would load ([`related`]) that the user may see ([`own`]).
+pub fn related_own<M: TenantScope>(tenant: Option<u64>, user: Option<u64>) -> impl FnOnce(Builder<M>) -> Builder<M> {
+    move |query| own(scoped(query, tenant), user)
+}
+
+/// Locks the row `query` finds until the transaction ends, so two relation writes of one row run
+/// one after the other: two attaches of the same new id never both insert it (docs/WIRE.md
+/// section 5.4).
+pub async fn lock_for_relations<M: Model>(query: Builder<M>) -> laravel::Result<()> {
+    query.lock_for_update().first().await?;
+    Ok(())
 }
 
 /// Whether a row of `M` with this key exists in the current tenant and is not soft-deleted (seen
@@ -719,9 +742,9 @@ where
             let message = "An ownedBy rule ran without the user: validate with crate::udo::runtime::validate_as.";
             return Err(RuleError::Failed(laravel::abort_with(500, message)));
         };
-        let Some(user) = user else {
+        if user.is_none() {
             return rejected();
-        };
+        }
         query = M::owned_by(query, user);
     }
     if query.exists().await? { Ok(()) } else { rejected() }

@@ -15,6 +15,10 @@ import {
   rustEndpointWrites,
   rustPayloadWrites,
   rustPivotWrites,
+  rustWrittenRelations,
+  attachLines,
+  lockLines,
+  syncLines,
   rulePositionCall,
 } from './pivot-writes.js';
 import { CALL_WIDTH, MAX_WIDTH, assign, assignCall, attribute, call, chain, fieldIdent, letChain, letClosure, str, useBlock } from './syntax.js';
@@ -180,8 +184,12 @@ export function renderModel(doc: RustResource['doc'], config?: ProjectConfig): s
       [
         '    const OWNED: bool = true;',
         '',
-        '    fn owned_by(query: Builder<Self>, user: u64) -> Builder<Self> {',
-        ...call('        ', 'query.filter', [`Self::${column.ident}.eq(user)`], ''),
+        '    fn owned_by(query: Builder<Self>, user: Option<u64>) -> Builder<Self> {',
+        '        match user {',
+        ...call('            ', 'Some(user) => query.filter', [`Self::${column.ident}.eq(user)`], ','),
+        // A guest owns none: an empty `in` matches no row.
+        '            None => query.filter(Self::id.is_in(Vec::<u64>::new())),',
+        '        }',
         '    }',
       ].join('\n'),
     );
@@ -479,6 +487,8 @@ function inputParts(r: RustResource, relations = true): { imports: Set<string>; 
     if (relationItems.join('\n').includes(rule)) imports.add(`crate::udo::runtime::${rule}`);
   }
   if (rustPivotWrites(r).length > 0 && relationItems.join('').includes('Sometimes')) imports.add('laravel::validation::Sometimes');
+  // A payload sync reads the related model's `OWNED`, a TenantScope constant.
+  if (relationItems.join('').includes('::OWNED')) imports.add('crate::udo::runtime::TenantScope');
   const wireInput = (name: string) =>
     [
       `impl runtime::WireInput for ${name}${r.resource} {`,
@@ -766,16 +776,25 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
   // in the current tenant when the related model is tenant-scoped (`TenantScope`).
   const scope = r.tenant ? 'Some(tenant)' : 'None';
   const byHand = r.eagerLoad.filter((rel) => rel.required);
-  const eagerLines = r.eagerLoad
-    .filter((rel) => !rel.required)
-    .flatMap((rel) => {
-      const arg = `${R}::${rel.field}.query(wire::related(${scope}))`;
-      const laid = call('    ', 'query = query.with', [arg], ';');
-      // An argument still too long on its own line: rustfmt breaks it before `.query`.
-      return laid.length === 3 && laid[1]!.length > MAX_WIDTH
-        ? [laid[0]!, `        ${R}::${rel.field}`, `            .query(wire::related(${scope})),`, laid[2]!]
-        : laid;
-    });
+  // A written relation's rows of an `OWNED` related model are the user's own (`wire::own`).
+  const written = rustWrittenRelations(r);
+  const eagerWritten = r.eagerLoad.some((rel) => !rel.required && written.has(rel.key));
+  /** The user eager loads read as, `user` or `Some(user)` for index's required one. */
+  const eagerLinesFor = (viewer: string) =>
+    r.eagerLoad
+      .filter((rel) => !rel.required)
+      .flatMap((rel) => {
+        const constraint = written.has(rel.key) ? `wire::related_own(${scope}, ${viewer})` : `wire::related(${scope})`;
+        const arg = `${R}::${rel.field}.query(${constraint})`;
+        const laid = call('    ', 'query = query.with', [arg], ';');
+        // An argument still too long on its own line: rustfmt breaks it before `.query`.
+        return laid.length === 3 && laid[1]!.length > MAX_WIDTH
+          ? [laid[0]!, `        ${R}::${rel.field}`, `            .query(${constraint}),`, laid[2]!]
+          : laid;
+      });
+  const eagerLines = eagerLinesFor('user');
+  /** The user a written relation's eager load reads as, read for it when the handler holds none. */
+  const viewerLine = eagerWritten && !r.ownedBy ? assign('    ', 'let user', `${hooks.user}(&request).await?`) : [];
   /** A non-optional `belongsTo` eager load, by hand: the parents a scoped query sees, or `null`. */
   const n = (rel: RustRelation) => byHand.indexOf(rel);
   const parentsOf = (rel: RustRelation, rows: string | null) => {
@@ -864,12 +883,13 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
     'pub async fn index(request: Request) -> laravel::Result<Json<Value>> {',
     ...tenantLine,
     ...userLine(true),
+    ...viewerLine,
     '    let page = wire::page_number(&request);',
     `    let mut query = visible(${visibleArgs});`,
     ...(r.ownedBy ? assignCall('    ', 'query', 'query', `filter(${col(r.ownedBy)}.eq(user))`) : []),
     '    let total = query.count().await?;',
     ...(r.sort ? assignCall('    ', 'query', 'query', `order_by(${R}::${r.sort.column}${r.sort.descending ? '.desc()' : ''})`) : []),
-    ...eagerLines,
+    ...eagerLinesFor(r.ownedBy ? 'Some(user)' : 'user'),
     '    query = query.limit(PER_PAGE).offset(wire::page_offset(page, PER_PAGE));',
     '    let rows = query.get().await?;',
     ...(byHand.length > 0
@@ -897,6 +917,7 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
     `/// \`GET /api${r.path}/{${r.param}}\``,
     'pub async fn show(request: Request) -> laravel::Result<Json<Value>> {',
     ...find,
+    ...viewerLine,
     ...lookup('record', true),
     ...owned('record'),
     ...(byHand.length > 0
@@ -937,7 +958,7 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
           ...(payload
             ? [
                 `        let created = create.${r.routeKey!.ident}(reference).await?;`,
-                '        relations.write(&created).await?;',
+                `        relations.write(&created, ${r.ownedBy ? 'Some(user)' : 'user'}).await?;`,
                 '        Ok(created)',
               ]
             : [`        create.${r.routeKey!.ident}(reference).await`]),
@@ -950,7 +971,7 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
             ...managed,
             '    let created = laravel::db::transaction(async |_| {',
             '        let created = create.await?;',
-            '        relations.write(&created).await?;',
+            `        relations.write(&created, ${r.ownedBy ? 'Some(user)' : 'user'}).await?;`,
             '        Ok(created)',
             '    })',
             '    .await?;',
@@ -980,14 +1001,14 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
           '    let mut changes = record.update().fill(input);',
           ...setHashed('changes', false),
           ...(payload
-            ? ['    laravel::db::transaction(async |_| {', '        changes.await?;', '        relations.write(&record).await', '    })', '    .await?;']
+            ? ['    laravel::db::transaction(async |_| {', '        changes.await?;', '        relations.write(&record, user).await', '    })', '    .await?;']
             : ['    changes.await?;']),
         ]
       : payload
         ? [
             '    laravel::db::transaction(async |_| {',
             '        record.update().fill(input).await?;',
-            '        relations.write(&record).await',
+            '        relations.write(&record, user).await',
             '    })',
             '    .await?;',
           ]
@@ -1028,6 +1049,8 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
   ]);
   if (byHand.length > 0) imports.add('serde_json::json');
   relationImports.forEach((i) => imports.add(i));
+  // An owned sync reads the related model's `OWNED`, a TenantScope constant.
+  if (actions.some((a) => a.includes('::OWNED'))) imports.add('crate::udo::runtime::TenantScope');
   if (writes && r.issue) {
     imports.add('laravel::db::AnyTransaction');
     imports.add('laravel::db::Driver');
@@ -1279,11 +1302,16 @@ function relationHandlers(r: RustResource, p: HandlerParts, imports: Set<string>
       ...p.owned('record'),
       ...p.validateAs(`let input: ${type}`, false),
     ];
-    const answer = `    ${w.snake}_answer(record.id${r.tenant ? ', tenant' : ''}).await`;
+    const answer = `    ${w.snake}_answer(record.id${r.tenant ? ', tenant' : ''}, user).await`;
     out.push([
-      ...head('sync', 'PUT', `the ${w.write.relation} become exactly the ones sent.`, body),
+      ...head('sync', 'PUT', `the ${w.write.relation} become exactly the ones sent (the user's own, of an \`OWNED\` model).`, body),
       ...assign('    ', 'let links', list),
-      `    laravel::db::transaction(async |_| record.${w.snake}().sync(links).await).await?;`,
+      '    laravel::db::transaction(async |_| {',
+      ...lockLines(r, '        ', 'record', 'wire'),
+      ...syncLines(w, '        ', 'record', 'user', 'wire'),
+      '        Ok(())',
+      '    })',
+      '    .await?;',
       answer,
       '}',
     ]);
@@ -1291,27 +1319,8 @@ function relationHandlers(r: RustResource, p: HandlerParts, imports: Set<string>
       ...head('attach', 'POST', `the ${w.write.relation} sent are added, and the pivot values of ones already there updated.`, body),
       ...assign('    ', 'let links', list),
       '    laravel::db::transaction(async |_| {',
-      // The ids linked so far, each attach added: a repeated id counts once (WIRE 5.4).
-      `        let rows = record.${w.snake}().query().get().await?;`,
-      '        let mut linked: Vec<u64> = rows.iter().map(|row| row.id).collect();',
-      '        for link in links {',
-      ...(w.write.items
-        ? [
-            '            let (id, values) = link;',
-            '            if linked.contains(&id) {',
-            `                record.${w.snake}().update_join_row(id, values).await?;`,
-            '            } else {',
-            `                record.${w.snake}().attach((id, values)).await?;`,
-            '                linked.push(id);',
-            '            }',
-          ]
-        : [
-            '            if !linked.contains(&link) {',
-            `                record.${w.snake}().attach(link).await?;`,
-            '                linked.push(link);',
-            '            }',
-          ]),
-      '        }',
+      ...lockLines(r, '        ', 'record', 'wire'),
+      ...attachLines(w, '        ', 'record'),
       '        Ok(())',
       '    })',
       '    .await?;',
@@ -1328,10 +1337,11 @@ function relationHandlers(r: RustResource, p: HandlerParts, imports: Set<string>
     const value = `wire::${w.rel.joinRow ? 'with_join_pivot' : 'with_pivot'}(rows, ${str(pivot[0])}, record.id, ${str(pivot[1])})`;
     out.push([
       `/// The ${w.write.relation} of a ${R} as they now are, in related id order, each in its related form`,
-      '/// with its pivot (docs/WIRE.md sections 5.3 and 5.4).',
-      `async fn ${w.snake}_answer(id: u64${r.tenant ? ', tenant: u64' : ''}) -> laravel::Result<Json<Value>> {`,
+      "/// with its pivot (docs/WIRE.md sections 5.3 and 5.4), and of an `OWNED` model only the user's own.",
+      `async fn ${w.snake}_answer(id: u64${r.tenant ? ', tenant: u64' : ''}, user: Option<u64>) -> laravel::Result<Json<Value>> {`,
       `    let mut query = ${R}::query().filter(${R}::id.eq(id));`,
-      ...call('    ', 'query = query.with', [`${R}::${w.snake}.query(move |rows| wire::related(${p.scope})(rows).order_by(${w.rel.model}::id))`], ';'),
+      `    let constraint = wire::related_own(${p.scope}, user);`,
+      ...call('    ', 'query = query.with', [`${R}::${w.snake}.query(move |rows| constraint(rows).order_by(${w.rel.model}::id))`], ';'),
       '    let record = query.first().await?.ok_or_else(wire::not_found)?;',
       `    let rows = record.${w.snake}.try_loaded().unwrap_or_default();`,
       ...assign('    ', 'let data', value),

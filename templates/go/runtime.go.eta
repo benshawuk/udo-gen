@@ -1266,15 +1266,16 @@ func Sync[M, T any](ctx context.Context, m *T, p Pivot, parentID int64, relatedT
 	}
 	var own []int64
 	if signedIn {
-		linked, err := db.Table(p.Table).WhereEq(p.ParentColumn, parentID).Pluck[int64](ctx, p.RelatedColumn)
+		// The user's linked rows in one query through the join table, soft-deleted ones
+		// included (no related scope applies), however many rows m links.
+		var err error
+		own, err = db.Table(p.Table).
+			Join(relatedTable, relatedTable+".id", "=", p.Table+"."+p.RelatedColumn).
+			WhereEq(p.Table+"."+p.ParentColumn, parentID).
+			WhereEq(relatedTable+"."+owner, user).
+			Pluck[int64](ctx, p.Table+"."+p.RelatedColumn)
 		if err != nil {
 			return err
-		}
-		if len(linked) > 0 {
-			own, err = db.Table(relatedTable).WhereIn("id", linked).WhereEq(owner, user).Pluck[int64](ctx, "id")
-			if err != nil {
-				return err
-			}
 		}
 	}
 	var gone []int64

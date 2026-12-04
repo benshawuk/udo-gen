@@ -226,7 +226,12 @@ describe('relation writes: Laravel', () => {
     // A guest sees none; a user their own.
     expect(php).toContain("                $relation->whereRaw('1 = 0');");
     expect(php).toContain('                $relation->where($related->qualifyColumn($related::udoOwnedBy()), $user);');
-    // A sync of an owned related model detaches only the user's linked rows it does not list.
+    // A sync of an owned related model detaches only the user's linked rows it does not list,
+    // read in one query through the pivot table rather than a list of every linked id.
+    expect(php).toContain(
+      "                ->join($related->getTable(), $related->getQualifiedKeyName(), '=', $relation->getQualifiedRelatedPivotKeyName())",
+    );
+    expect(php).not.toContain('->whereKey($linked)');
     expect(php).toContain('        $gone = array_values(array_diff($own, array_keys($records)));');
     expect(php).toContain('        $relation->syncWithoutDetaching($records);');
     // A UDO whose eager loads write nothing keeps the one-line list.
@@ -704,7 +709,11 @@ describe('relation writes: laravel-go', () => {
     const own = runtime.slice(runtime.indexOf('func OwnRows['), runtime.indexOf('func LockForRelations('));
     expect(own).toContain('\tif !signedIn {\n\t\treturn q.WhereRaw("1 = 0")\n\t}');
     const sync = runtime.slice(runtime.indexOf('func Sync['), runtime.indexOf('// Attach is'));
-    expect(sync).toContain('db.Table(relatedTable).WhereIn("id", linked).WhereEq(owner, user).Pluck[int64](ctx, "id")');
+    // The user's linked rows in one query through the join table, not a list of every linked id.
+    expect(sync).toContain(
+      '\t\town, err = db.Table(p.Table).\n\t\t\tJoin(relatedTable, relatedTable+".id", "=", p.Table+"."+p.RelatedColumn).\n\t\t\tWhereEq(p.Table+"."+p.ParentColumn, parentID).\n\t\t\tWhereEq(relatedTable+"."+owner, user).',
+    );
+    expect(sync).not.toContain('WhereIn("id"');
     expect(sync).toContain('return Attach(ctx, m, p, parentID, links)');
   });
 

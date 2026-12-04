@@ -19,13 +19,14 @@
             return;
         }
         $user = auth()->id();
-        $linked = $relation->newPivotQuery()->pluck($relation->getRelatedPivotKeyName())->all();
-        $own = $user === null || $linked === []
+        // The user's linked rows in one query through the pivot table, soft-deleted ones
+        // included (no related scope applies), however many rows the member links.
+        $own = $user === null
             ? []
-            : $related->newQueryWithoutScopes()
-                ->whereKey($linked)
-                ->where($related::udoOwnedBy(), $user)
-                ->pluck($related->getKeyName())
+            : $relation->newPivotQuery()
+                ->join($related->getTable(), $related->getQualifiedKeyName(), '=', $relation->getQualifiedRelatedPivotKeyName())
+                ->where($related->qualifyColumn($related::udoOwnedBy()), $user)
+                ->pluck($relation->getQualifiedRelatedPivotKeyName())
                 ->all();
         $gone = array_values(array_diff($own, array_keys($records)));
         if ($gone !== []) {

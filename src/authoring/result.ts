@@ -6,7 +6,6 @@ import addFormats from 'ajv-formats';
 import type { UdoDocument, UdoField } from '../types.js';
 import { issuedReferenceColumn, modelRelations, ownedByColumn } from '../utils/doc.js';
 import { pivotProblems } from '../utils/pivot.js';
-import { BUILDER_METHODS } from './builder-methods.js';
 
 /**
  * What every authoring format returns, and the one validation step they all
@@ -112,7 +111,6 @@ export function validateDocument(absolute: string, document: unknown): ParseResu
     ...modelTypeProblems(document as UdoDocument),
     ...pivotProblems(document as UdoDocument),
     ...searchProblems(document as UdoDocument),
-    ...scopeProblems(document as UdoDocument),
     ...exclusiveProblems(document as UdoDocument),
   ];
   if (semantic.length > 0) {
@@ -205,24 +203,6 @@ function searchSecret(field: UdoField): string | null {
   if (field.hidden === true) return `is hidden; ${why}`;
   if (field.inResource === false) return `is not sent by the resource (inResource: false); ${why}`;
   return null;
-}
-
-/**
- * What the schema cannot say about named scopes: a scope may not take the name
- * of a method of Laravel's Eloquent or query builder (`latest`, `with`,
- * `withTrashed`, ...), which the `laravel` index would reach instead of the
- * scope, so the backends would list different rows (docs/WIRE.md 10.2).
- */
-export function scopeProblems(doc: UdoDocument): string[] {
-  const controller = doc.controller;
-  if (typeof controller !== 'object') return [];
-  return (controller.scopes ?? []).flatMap((scope, i) =>
-    BUILDER_METHODS.has(scope)
-      ? [
-          `/controller/scopes/${i}: '${scope}' is a method of Laravel's query builder, which the laravel index would call instead of the scope; rename the scope (for example '${scope}Only' or 'is${scope.charAt(0).toUpperCase()}${scope.slice(1)}')`,
-        ]
-      : [],
-  );
 }
 
 /**

@@ -94,12 +94,15 @@ cannot give, which would otherwise be a 500 (`ArgumentCountError`). `udo
 check` reads the model extension and lists the same cases as warnings.
 
 A name that Laravel's Eloquent or query builder already has as a method
-(`latest`, `oldest`, `with`, `without`, `withTrashed`, ...) is refused by
-validation with a hint to rename it: `$query->latest()` would reach the
-builder's method rather than the scope, so the `laravel` index would answer
-differently from Go and Rust (the second review's M2). The list is Laravel
-13.35's public builder methods, read by reflection
-(`src/authoring/builder-methods.ts`).
+(`latest`, `oldest`, `with`, `withTrashed`, ...) is accepted. The `laravel`
+index calls `$query->scopes([$scope])`, which goes straight to the model's
+scope (checked on Laravel 13.35: `scopes(['latest'])` runs `scopeLatest`,
+grouped, where `->latest()` would add an `order by`), and the Go and Rust
+methods (`LatestScope`, `latest_scope`) never shared a namespace with the
+builder, so no name breaks on any backend. An earlier draft refused these
+names; the third review's M2 found the reason no longer held. Elsewhere in a
+Laravel app `Post::latest()` still reaches the builder's method, which WIRE
+10.2 mentions.
 
 ## Authoring syntax
 
@@ -125,9 +128,8 @@ JSON above. A name is a method name, `^[a-z][A-Za-z0-9]*$`, and appears once
   signatures are in docs/WIRE.md section 10.2), or delete the extension and
   run `udo gen` to scaffold a fresh one (it holds nothing else on Go and
   Rust unless appends were written there).
-- A name that is not a method name (`not_archived`, `Published`), appears
-  twice, or is a method of Laravel's builder (`latest`) was accepted, and
-  ignored, before; validation now refuses it.
+- A name that is not a method name (`not_archived`, `Published`) or appears
+  twice was accepted, and ignored, before; validation now refuses it.
 - An existing PHP scope of a declared name that takes arguments is not
   called: the index keeps every row and logs it rather than fail.
 

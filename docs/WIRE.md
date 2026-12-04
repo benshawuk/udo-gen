@@ -805,10 +805,11 @@ developer writes it once per backend, and the generated index calls it:
 | `laravel-go` | the method `PublishedScope(r *web.Request, query *model.Builder[{Model}]) (*model.Builder[{Model}], error)` on `{Model}` | the model extension, `models/{model}.go` |
 | `laravel-rust` | the function `published_scope(request: &Request, query: Builder<Self>) -> Builder<Self>` in an `impl {Model}` block | the model extension, `src/models/{model}.rs` |
 
-A scope may not take the name of a method of Laravel's Eloquent or query
-builder (`latest`, `oldest`, `with`, `without`, `withTrashed`, `where`,
-`count`, ...): validation refuses it, as the `laravel` index would reach the
-builder's method instead of the scope.
+Any name is accepted, including one Laravel's builder also has as a method
+(`latest`, `oldest`, `with`, ...): the `laravel` index applies each scope
+through `$query->scopes([...])`, which reaches the model's scope, never the
+builder's method. Elsewhere in a Laravel app, though, `Post::latest()` still
+calls the builder's own `latest`, so such a name is best avoided for clarity.
 
 A new model extension is scaffolded with a stub per scope that keeps every
 row. A scope with no body as the index calls it (an extension written before

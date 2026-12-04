@@ -113,7 +113,7 @@
               "type": "array",
               "items": { "type": "string", "pattern": "^[a-z][A-Za-z0-9]*$" },
               "uniqueItems": true,
-              "description": "Named scopes the index always applies, each written by hand: a local scope (scopePublished) on laravel, a PublishedScope method on laravel-go, a published_scope function on laravel-rust. Its conditions are grouped and ANDed. One not written yet keeps every row and is logged once; a method name of Laravel's builder (latest, with, ...) is refused (docs/WIRE.md section 10.2)."
+              "description": "Named scopes the index always applies, each written by hand: a local scope (scopePublished) on laravel, a PublishedScope method on laravel-go, a published_scope function on laravel-rust. Its conditions are grouped and ANDed. One not written yet keeps every row and is logged once (docs/WIRE.md section 10.2)."
             },
             "defaultSort": { "type": "string" },
             "search": {

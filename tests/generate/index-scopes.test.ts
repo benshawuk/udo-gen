@@ -136,14 +136,11 @@ describe('scope names', () => {
     expect(errors(['published', 'published']).join('\n')).toMatch(/must NOT have duplicate items/);
   });
 
-  it("refuses a name Laravel's builder already has, which the laravel index would call instead", () => {
-    for (const name of ['latest', 'oldest', 'with', 'without', 'withTrashed', 'onlyTrashed', 'where', 'count']) {
-      expect(errors([name]).join('\n'), name).toMatch(
-        new RegExp(`/controller/scopes/0: '${name}' is a method of Laravel's query builder, .*rename the scope`),
-      );
-    }
-    expect(errors(['latest']).join('\n')).toContain("(for example 'latestOnly' or 'isLatest')");
-    expect(errors(['latestFirst', 'visible', 'active'])).toEqual([]);
+  it("accepts a name Laravel's builder also has, as the index calls the scope through scopes()", () => {
+    // $query->scopes(['latest']) reaches scopeLatest, not Builder::latest(),
+    // and Go (LatestScope) and Rust (latest_scope) never shared a namespace
+    // with the builder, so no name breaks on any backend.
+    expect(errors(['latest', 'oldest', 'with', 'withTrashed', 'where', 'count'])).toEqual([]);
   });
 });
 

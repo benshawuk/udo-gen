@@ -139,8 +139,7 @@ run order (re-run it only if it has not been applied yet). Reach for
 - `scopes` is live: each named scope narrows the index once you write it
   (above). An existing model extension has no stub, so the index keeps every
   row until you add the method, logging a warning once, and `udo check` lists
-  it; names must be camelCase, listed once, and not a method of Laravel's
-  builder (`latest`, `with`, ...). An existing PHP scope of that name that
+  it; names must be camelCase and listed once. An existing PHP scope of that name that
   takes arguments (`scopePublished(Builder $query, string $since)`) is not
   called, as the index has none to give: the index keeps every row and logs
   it, rather than fail with a 500. Give it defaults, or name another scope.
@@ -330,8 +329,7 @@ Rust model. Its conditions are grouped and ANDed, so an `orWhere` in it never
 reaches past the tenant, soft-delete and ownership filters. A fresh model
 extension is scaffolded with a stub that keeps every row, and a scope with no
 body keeps every row too, logs a warning once at run time, and is listed by
-`udo check`. A name Laravel's builder already has (`latest`, `with`,
-`withTrashed`, ...) is refused (docs/WIRE.md section 10.2).
+`udo check` (docs/WIRE.md section 10.2).
 
 `"paginate": false` answers the whole collection as `{ "data": [...] }`, with
 no links or meta. Use it for collections bounded by the product (a team's

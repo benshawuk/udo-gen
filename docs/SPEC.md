@@ -303,8 +303,9 @@ not diff pivots yet.
     another Go signature, or a PHP scope needing arguments) keeps every row
     too and is logged once at run time, and `udo check` lists it, so naming
     one never breaks a running app nor fails silently. A name Laravel's
-    builder already has (`latest`, `with`, `withTrashed`, ...) is refused
-    (WIRE section 10.2, docs/specs/11-index-scopes.md). PUDO
+    builder also has (`latest`, `with`, `withTrashed`, ...) is accepted, as
+    the index calls the scope through `scopes()` (WIRE section 10.2,
+    docs/specs/11-index-scopes.md). PUDO
     `->scopes('published')`, GUDO `.Scopes("published")`, RUDO
     `.scopes(["published"])`.
 

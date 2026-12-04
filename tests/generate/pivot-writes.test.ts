@@ -227,6 +227,51 @@ describe('relation writes: Laravel', () => {
     expect(injectRoutes(later.contents, bare, CONFIG).contents).toBe(edited);
   });
 
+  it('keeps the developer\'s own routes under the apiResource line in append mode, on every udo gen, with and without sync', () => {
+    const doc = load('Board');
+    const bare: UdoDocument = { ...doc, relationships: { authors: doc.relationships!.authors! } };
+    const mine = [
+      "Route::post('boards/{board}/publish', [BoardController::class, 'publish']);",
+      "Route::delete('boards/{board}/cover', [BoardCoverController::class, 'destroy']);",
+      // Look like relation routes, but are not udo-gen's: another controller, an action of the developer's own.
+      "Route::put('boards/{board}/labels', [BoardLabelController::class, 'syncLabels']);",
+      "Route::post('boards/{board}/notes', [BoardController::class, 'pinNotes']);",
+    ];
+    const first = injectRoutes('<?php\n', bare, CONFIG);
+    const edited = first.contents.replace(
+      "Route::apiResource('boards', BoardController::class);\n",
+      `Route::apiResource('boards', BoardController::class);\n${mine.join('\n')}\n`,
+    );
+    for (const lines of mine) expect(edited).toContain(lines);
+
+    // No sync: nothing to add, and nothing of the developer's is removed.
+    const again = injectRoutes(edited, bare, CONFIG);
+    expect(again.contents).toBe(edited);
+    expect(again.changed).toBe(false);
+
+    // Sync added: the relation routes go in under the apiResource line, the developer's stay after them.
+    const synced = injectRoutes(edited, doc, CONFIG);
+    expect(synced.changed).toBe(true);
+    expect(synced.contents).toContain(
+      [
+        "Route::apiResource('boards', BoardController::class);",
+        "Route::put('boards/{board}/labels', [BoardController::class, 'syncLabels']);",
+        "Route::post('boards/{board}/labels', [BoardController::class, 'attachLabels']);",
+        "Route::delete('boards/{board}/labels', [BoardController::class, 'detachLabels']);",
+        "Route::put('boards/{board}/notes', [BoardController::class, 'syncNotes']);",
+        "Route::post('boards/{board}/notes', [BoardController::class, 'attachNotes']);",
+        "Route::delete('boards/{board}/notes', [BoardController::class, 'detachNotes']);",
+        ...mine,
+      ].join('\n'),
+    );
+    // Every later run keeps both.
+    const rerun = injectRoutes(synced.contents, doc, CONFIG);
+    expect(rerun.changed).toBe(false);
+    expect(rerun.contents).toBe(synced.contents);
+    // Sync dropped again: udo-gen's routes go, the developer's stay.
+    expect(injectRoutes(synced.contents, bare, CONFIG).contents).toBe(edited);
+  });
+
   it('names the relation routes to add by hand when the route line is the developer\'s own', () => {
     const doc = load('Board');
     const mine = "<?php\n\nRoute::middleware('auth')->group(function () {\n    Route::apiResource('boards', BoardController::class);\n});\n";

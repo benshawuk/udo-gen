@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import type { ProjectConfig } from '../config.js';
 import type { UdoDocument } from '../types.js';
-import { defaultTable } from '../utils/naming.js';
+import { defaultTable, singularize } from '../utils/naming.js';
 import { offersWrites } from '../utils/doc.js';
 import { pivotRouteLines } from './controller-base.js';
 
@@ -233,13 +233,39 @@ export function injectRoutes(
   return upsertIntoBlock(existing, block, { resource, lines }, middleware, use);
 }
 
+/** The action each relation route's verb calls, as pivotRouteLines writes it. */
+const RELATION_ACTION: Record<string, string> = { put: 'sync', post: 'attach', delete: 'detach' };
+
+/**
+ * Whether `line` is a relation route exactly as udo-gen writes one for this
+ * resource (docs/WIRE.md 5.4): `Route::put|post|delete('{path}/{param}/{segment}',
+ * [{Resource}Controller::class, 'sync|attach|detach{Relation}']);`, the verb
+ * calling its own action and the segment being the relation's in kebab-case.
+ * A route of the developer's own (another action, another controller, a
+ * closure, other spacing) never matches, so it is never touched.
+ */
+function isGeneratedRelationRoute(line: string, doc: UdoDocument, route: string): boolean {
+  const escaped = route.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const param = singularize(doc.table ?? defaultTable(doc.resource));
+  const match = new RegExp(
+    `^\\s*Route::(put|post|delete)\\('${escaped}/\\{${param}\\}/([a-z0-9]+(?:-[a-z0-9]+)*)', \\[${doc.resource}Controller::class, '(sync|attach|detach)([A-Z][A-Za-z0-9]*)'\\]\\);\\s*$`,
+  ).exec(line);
+  if (!match) return false;
+  const [, verb, segment, action, pascal] = match;
+  return RELATION_ACTION[verb!] === action && pascal!.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase() === segment;
+}
+
 /**
  * In append mode (no managed block), the entry udo-gen appended for a
  * resource: its sentinel, its apiResource line (kept exactly as it stands,
  * however the developer has changed it) and the relation routes after it,
- * which are replaced by the ones the UDO now declares. Null when the
- * sentinel is not directly followed by the resource's apiResource line (the
- * developer moved it), which the caller reports instead.
+ * which are replaced by the ones the UDO now declares. Only the lines udo-gen
+ * itself writes are replaced: among the route lines that follow the
+ * apiResource line, a route of the developer's own (a `publish` action, a
+ * nested controller) stays exactly where it is, whether or not the UDO writes
+ * relations. Null when the sentinel is not directly followed by the
+ * resource's apiResource line (the developer moved it), which the caller
+ * reports instead.
  */
 function upsertAppendedRelations(
   existing: string,
@@ -255,11 +281,13 @@ function upsertAppendedRelations(
   const escaped = route.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   if (i >= lines.length || !new RegExp(`Route::apiResource\\(\\s*'${escaped}'`).test(lines[i]!)) return null;
   const indent = /^\s*/.exec(lines[i]!)![0];
-  const relation = new RegExp(`^\\s*Route::(put|post|delete)\\(\\s*'${escaped}/\\{[^}]+\\}/[a-z0-9-]+'`);
+  // The run of route lines under the apiResource line: udo-gen's own relation
+  // routes are dropped from it, everything else in it is kept in order.
   let end = i + 1;
-  while (end < lines.length && relation.test(lines[end]!)) end++;
+  while (end < lines.length && /^\s*Route::/.test(lines[end]!)) end++;
+  const kept = lines.slice(i + 1, end).filter((l) => !isGeneratedRelationRoute(l, doc, route));
   const fresh = pivotRouteLines(doc, config).map((l) => `${indent}${l}`);
-  const contents = [...lines.slice(0, i + 1), ...fresh, ...lines.slice(end)].join('\n');
+  const contents = [...lines.slice(0, i + 1), ...fresh, ...kept, ...lines.slice(end)].join('\n');
   if (contents === existing) return { contents: existing, changed: false, reason: 'Route already present' };
   return { contents, changed: true, warning: NO_MIDDLEWARE_WARNING };
 }

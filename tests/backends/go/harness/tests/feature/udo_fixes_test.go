@@ -8,13 +8,17 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
+	"os"
 	"strings"
+	"sync"
 	"testing"
 
 	"go.laravel.com/db"
 
 	"app/database/factories"
+	"app/udogen"
 )
 
 const badges = "badges_awarded_for_truly_exceptional_contributions_to_squad"
@@ -242,9 +246,48 @@ func TestUdoExclusiveFactory(t *testing.T) {
 	}
 }
 
+// processLogs holds every slog line of the test process. The unwritten-scope
+// warning is once per process, so a test that captured only its own lines
+// would see none if an earlier test had already listed the same resource.
+var processLogs lockedBuffer
+
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) count(lineHas ...string) int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	n := 0
+	for _, line := range strings.Split(b.buf.String(), "\n") {
+		all := true
+		for _, part := range lineHas {
+			all = all && strings.Contains(line, part)
+		}
+		if all {
+			n++
+		}
+	}
+
+	return n
+}
+
+func init() {
+	slog.SetDefault(slog.New(slog.NewTextHandler(io.MultiWriter(os.Stderr, &processLogs), nil)))
+}
+
 // TestUdoUnwrittenScope lists Bookings, whose model extension predates the
-// UDO's upcoming scope (review I1): the index keeps every row, and logs once,
-// however many requests, that the scope is not written.
+// UDO's upcoming scope (review I1): the index keeps every row, and logs once
+// per process, however many requests and whichever test listed them first,
+// that the scope is not written.
 func TestUdoUnwrittenScope(t *testing.T) {
 	s, _ := fixtures(t)
 	client := newClient(t, s)
@@ -255,17 +298,28 @@ func TestUdoUnwrittenScope(t *testing.T) {
 		db.Values{"title": "Early", "owner_id": 7, "starts_on": "2026-03-01"},
 		db.Values{"title": "Late", "owner_id": 7, "starts_on": "2026-03-02"},
 	)
-	var logs bytes.Buffer
-	previous := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-	defer slog.SetDefault(previous)
 	for range 2 {
 		status, res := send(t, client, s, "GET", "/api/bookings", nil)
 		if data, _ := answer(t, status, res, 200)["data"].([]any); len(data) != 2 {
 			t.Fatalf("want both bookings: %s", res)
 		}
 	}
-	if n := strings.Count(logs.String(), "a named scope is not written"); n != 1 || !strings.Contains(logs.String(), "scope=upcoming") {
-		t.Fatalf("want one warning for the upcoming scope, got %d:\n%s", n, logs.String())
+	if n := processLogs.count("a named scope is not written", "scope=upcoming"); n != 1 {
+		t.Fatalf("want one warning for the upcoming scope in the process, got %d", n)
+	}
+}
+
+// TestUdoFilledTrimsAsPHP reads a string as PHP's trim() does (review 3 M3):
+// only ASCII whitespace and NUL are blank, so a stored no-break space holds a
+// value, as on laravel, whether a plain column or inside a json one.
+func TestUdoFilledTrimsAsPHP(t *testing.T) {
+	for _, blank := range []string{"", " \t\n\r\x00\x0B"} {
+		if udogen.Filled(blank) || udogen.Filled(&blank) {
+			t.Fatalf("%q should be blank", blank)
+		}
+	}
+	nbsp := "\u00a0"
+	if !udogen.Filled(nbsp) || !udogen.Kept(nil, &nbsp) || !udogen.Kept(nil, udogen.JSON(`"\u00a0"`)) {
+		t.Fatal("a no-break space should be filled, as PHP's trim() leaves it")
 	}
 }

@@ -833,7 +833,9 @@ func (notNull) Implicit() bool { return true }
 
 // Filled reports whether a form field holds a value Laravel's required rule
 // accepts: sent, not null, not a blank string, not an empty list or object.
-// An exclusive group's rules read it for the group's other columns.
+// A string is blank as PHP's trim() reads it (ASCII whitespace and NUL), so a
+// stored no-break space is filled here as on laravel. An exclusive group's
+// rules read it for the group's other columns.
 func Filled(value any) bool {
 	if optional, ok := value.(interface{ OptionalValue() (any, bool) }); ok {
 		inner, present := optional.OptionalValue()
@@ -853,7 +855,7 @@ func Filled(value any) bool {
 	case !v.IsValid():
 		return false
 	case v.Kind() == reflect.String:
-		return strings.TrimSpace(v.String()) != ""
+		return strings.Trim(v.String(), " \t\n\r\x00\x0B") != ""
 	case v.Kind() == reflect.Slice || v.Kind() == reflect.Map:
 		return v.Len() > 0
 	}

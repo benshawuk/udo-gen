@@ -746,7 +746,7 @@ impl Stored {
         let filled = self.readable
             && serde_json::to_value(value).is_ok_and(|value| match value {
                 Value::Null => false,
-                Value::String(text) => !text.trim().is_empty(),
+                Value::String(text) => !php_blank(&text),
                 Value::Array(items) => !items.is_empty(),
                 Value::Object(entries) => !entries.is_empty(),
                 _ => true,
@@ -760,11 +760,17 @@ impl Stored {
     }
 }
 
+/// Whether a string is blank as PHP's `trim()`, and so Laravel's `required`, reads it: only
+/// ASCII whitespace and NUL are trimmed, so a no-break space is a value, as on laravel.
+fn php_blank(text: &str) -> bool {
+    text.trim_matches([' ', '\t', '\n', '\r', '\0', '\x0B']).is_empty()
+}
+
 /// Whether a submitted value is filled as Laravel's `required` rule reads it.
 fn input_filled(value: &InputValue) -> bool {
     match value {
         InputValue::Null => false,
-        InputValue::String(text) => !text.trim().is_empty(),
+        InputValue::String(text) => !php_blank(text),
         InputValue::Array(items) => !items.is_empty(),
         InputValue::Object(entries) => !entries.is_empty(),
         _ => true,
@@ -995,7 +1001,8 @@ impl ValidationRule for JsonArray {
 #[cfg(test)]
 mod tests {
     use super::{
-        MAX_KEY, OwnerKey, ToWire, decimal_text, first_time, page_offset, php_int, query_term, window, with_pivot,
+        MAX_KEY, OwnerKey, ToWire, decimal_text, first_time, page_offset, php_blank, php_int, query_term, window,
+        with_pivot,
     };
     use serde_json::{Value, json};
 
@@ -1013,6 +1020,14 @@ mod tests {
         assert_eq!(labels(1, 20), "1,2,3,4,5,6,7,8,9,10,...,19,20");
         assert_eq!(labels(10, 20), "1,2,...,7,8,9,10,11,12,13,...,19,20");
         assert_eq!(labels(20, 20), "1,2,...,11,12,13,14,15,16,17,18,19,20");
+    }
+
+    #[test]
+    fn blank_is_what_php_trim_leaves_empty() {
+        assert!(php_blank(""));
+        assert!(php_blank(" \t\n\r\0\x0B"));
+        assert!(!php_blank("\u{a0}"));
+        assert!(!php_blank(" P1 "));
     }
 
     #[test]

@@ -99,8 +99,8 @@ class Controller
         if ($this->search !== []) $out['search'] = $this->search;
         if ($this->defaultSort !== null) $out['defaultSort'] = $this->defaultSort;
         if ($this->pageSize !== null) $out['pageSize'] = $this->pageSize;
-        if (! $this->paginate) $out['paginate'] = false;
         if ($this->ownedBy !== null) $out['ownedBy'] = $this->ownedBy;
+        if (! $this->paginate) $out['paginate'] = false;
         return $out;
     }
 }

@@ -175,6 +175,23 @@ describe("a framework's create migration is never taken over (review 4, C1)", ()
   }, 120_000);
 });
 
+describe("a model the app already declares is not declared again (the Go skeleton's User)", () => {
+  it('laravel-go: a User UDO beside models/user.go is refused before anything is written, under --force too', async () => {
+    const root = newProject('laravel-go');
+    mkdirSync(join(root, 'models'), { recursive: true });
+    writeFileSync(join(root, 'models/user.go'), 'package models\n\nimport "time"\n\ntype User struct {\n\tID        int64     `json:"id"`\n\tCreatedAt time.Time `json:"created_at"`\n}\n');
+    const before = tree(root);
+    for (const force of [false, true]) {
+      const message = await planAndGenerate(doc('User'), { out: root, now: NOW, backend: 'laravel-go', force }).catch((e: Error) => e.message);
+      expect(message).toMatch(/models\/user\.go already declares the User type, and udo gen would declare it again in models\/user_udo\.go/);
+      expect(tree(root)).toEqual(before);
+    }
+    // Its scaffold (the struct lives in the _udo.go file) is not such a declaration.
+    await planAndGenerate(doc('Order'), { out: root, now: NOW, backend: 'laravel-go' });
+    await expect(planAndGenerate(doc('Order'), { out: root, now: NOW, backend: 'laravel-go' })).resolves.toBeDefined();
+  });
+});
+
 describe('framework helpers make tables udo-gen can see (review 4, I2)', () => {
   const read = (backend: string, name: string) => describeMigration(name, readFileSync(join(SKELETONS, backend, name), 'utf8'));
 

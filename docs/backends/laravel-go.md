@@ -103,7 +103,10 @@ A type-only description (`typeOnly: true`) writes no Go at all: the app owns
 that model, its table and its endpoints. A relation to it is declared once
 `models/` holds a struct of that name, as for any model udo gen did not
 write, and its related form is whatever that model encodes (give it a
-`MarshalJSON` that writes the columns, then the appended values).
+`MarshalJSON` that writes the columns, then the appended values). The
+skeleton's auth `User` (models/user.go, its table made by the skeleton's
+users migration) is such a model: a `User` UDO that is not type-only is
+refused, since udo gen would declare the struct a second time.
 
 ### Resource fields
 

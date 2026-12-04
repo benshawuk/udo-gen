@@ -20,6 +20,7 @@ import { createFunc, MIGRATIONS_DIR, patchRegistry, planChangeMigrations, render
 import { emitCreateMigration } from '../create-migration.js';
 import type { MigrationMove } from '../migration-order.js';
 import { nextStampTime } from '../migration-stamp.js';
+import { lex } from '../migration-source.js';
 import { DEFAULT_API_ROUTES, patchRoutes } from '../go/routes.js';
 import { planPivotMigrations } from '../pivot-migration.js';
 import { pivotDocument } from '../../utils/pivot.js';
@@ -191,10 +192,42 @@ function registryAction(
   return { artifact, kind: 'PATCH', path, contents: patch.contents };
 }
 
+/**
+ * A model type the app already declares in a file of its own (the skeleton's
+ * auth `User` in models/user.go): generating the resource would declare it a
+ * second time in models/{name}_udo.go, and the app would not build.
+ */
+function preflight(ctx: ArtifactContext): void {
+  const dir = join(ctx.root, 'models');
+  if (!existsSync(dir)) return;
+  const ours = `${modelFile(ctx.doc)}_udo.go`;
+  const declares = new RegExp(`^type\\s+${ctx.doc.resource}\\s+(?:struct\\b|=)`, 'm');
+  for (const name of readdirSync(dir).sort()) {
+    if (!name.endsWith('.go') || name === ours) continue;
+    if (!declares.test(lex(readFileSync(join(dir, name), 'utf8'), '.go').mask)) continue;
+    throw new Error(
+      `${ctx.doc.resource}: models/${name} already declares the ${ctx.doc.resource} type, and udo gen would declare it again in models/${ours}, so the app would not build. ` +
+        (ctx.doc.resource === 'User'
+          ? 'The skeleton\'s auth User stays hand-written: describe the UDO "typeOnly": true (frontend types only), or give it another resource name. '
+          : `Rename the resource, or move the ${ctx.doc.resource} type out of models/${name}. `) +
+        'See node_modules/udo-gen/docs/backends/laravel-go.md.',
+    );
+  }
+}
+
 export const laravelGoAdapter: Adapter = {
   name: 'laravel-go',
   description: 'Laravel Go (go.laravel.com): Go models, migrations, validation, resources, handlers, routes',
   artifacts: [
+    {
+      // Checks only: throws before any file is written when the model would be declared twice.
+      name: 'go-preflight',
+      mode: 'custom',
+      emit(ctx): PlannedAction[] {
+        preflight(ctx);
+        return [];
+      },
+    },
     {
       name: 'go-runtime',
       mode: 'regenerate',

@@ -359,6 +359,10 @@ line, stage, message, hint }] }` (`init` gives each file `what` instead of `reas
 | `X is in a foreign-key cycle with Y` (single-file gen) | generate the directory: `udo gen udo/` |
 | `... has a foreign key to X, which ... creates after it` (check) | a migration is dated before a table it needs: follow the fix printed (re-date it, or delete both and `udo gen udo/`) |
 | `the two create migrations form a foreign-key cycle` | delete the file it names (it cannot have run) and its snapshot, then `udo gen udo/` |
+| `... already creates X, so udo gen writes no create migration for it` | the table is made by a migration udo gen did not write: describe the UDO `"typeOnly": true`, or (only if that migration never ran) rename it to `{stamp}_create_X_table` |
+| `... names a table udo gen cannot read` (gen) / `could not verify its order` (check) | spell the table names out as literals in that migration, or re-date by hand as the message says |
+| `no migration in database/migrations creates its table` (check) | restore the deleted create migration, or `udo gen` the resource |
+| `migrations.go lists ...` / `is not listed in migrations.All` (check, Go) | keep one entry per migration file, Named as the file |
 | `relation ... targets X, which no checked UDO describes` (check) | add a UDO for X, or a `typeOnly` one for a model the app owns |
 | `the UDO's columns differ from its snapshot` | `udo migrate udo/`, then the backend migrate |
 | `No snapshot found for X` | `udo gen` the resource first |

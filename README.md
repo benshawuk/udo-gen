@@ -123,20 +123,43 @@ migration already there, or now when that is later, so the create migrations
 come out a second apart in that order and a run straight after another never
 dates a migration among the last run's (every backend, `udo migrate` too); a
 resource whose create migration already exists keeps it and takes no second.
-Stamps are compared as stamps, so a run during the autumn clock change still
-sorts after the hour's earlier stamps.
+Stamps are UTC on every machine, as `php artisan make:migration` writes them
+in an app on Laravel's default `app.timezone`, so teammates in different time
+zones (and udo-gen beside artisan) date the same moment alike.
 
 Every new create migration keeps one order rule: it runs after the create
 migrations of the tables it references, and before every migration already
 waiting for its table (a child generated before its parent). It takes the
 second just before the earliest of those; when no second is free there (the
 child sorts before a table the new one needs), the waiting migrations cannot
-have run, so they are re-dated after it (`DELETE` and `WRITE` in the plan, the
-Go `migrations.All` entries renamed with them). `udo check` verifies the same
-rule over the whole migrations folder on every backend: a migration dated
-before a table it references or changes is an error, whatever made it. A
-`belongsToMany` pivot migration is dated after both of its tables. The
-frontend manifests are written once, after the last resource.
+have run, since no migration creates the table they need, so they are re-dated
+after it (`WRITE` and `DELETE` in the plan, the Go `migrations.All` entries
+renamed with them). Every new name sorts after every name already in the
+folder, so a re-dated file never lands on another's name. udo gen re-dates
+only its own migrations, and refuses (writing nothing) when a migration it
+did not write needs one of them, or when one it cannot read (a table named by
+a variable or constant, SQL built at run time) could create the table or
+would be moved past. One caveat on MySQL and MariaDB: a migrate that already
+failed on a child-first migration (a foreign key to a table that did not
+exist yet) can have left its table behind, since each DDL statement commits
+at once; drop that half-made table before migrating again.
+
+udo gen writes a create migration only for a table no migration creates. When
+one under another name already does (a hand-written `make_crm_tables`, raw
+`CREATE TABLE` SQL), the run is refused, naming it: describe the UDO
+`"typeOnly": true` if the app already has the table, or, if that migration
+has not run anywhere, rename it to `{its stamp}_create_{table}_table`.
+
+`udo check` verifies the same rule over every migration it can read, on every
+backend, in the order the framework runs them: every directory Laravel loads
+with `loadMigrationsFrom` (a path it cannot read is a warning), and on Go the
+Names in `migrations.All`, which must match the files one to one. A migration
+dated before a table it references or changes, a table created twice with no
+drop between, and a resource whose table no migration creates are errors; a
+migration it cannot read is a warning that says it could not verify it. A
+`belongsToMany` pivot migration is dated after both of its tables (after every
+migration, when one of them is new in the run). The frontend manifests are
+written once, after the last resource.
 
 A foreign-key cycle among new tables (`teams.owner_id -> users`,
 `users.current_team_id -> teams`) is broken at a nullable key: that key is
@@ -181,8 +204,11 @@ Use `--force` after changing a template or upgrading udo-gen: it re-emits the
 create migration over the same filename, so the migration keeps its place in the
 run order (re-run it only if it has not been applied yet). A column a later
 migration of the table adds (a cycle's deferred key, a `udo migrate` change) is
-left out of it, so nothing is added twice, and a create migration whose table a
-later migration drops, renames or changes columns of is left as it is. Reach for
+left out of it, so nothing is added twice: udo gen reads each later
+migration's column calls (`$table->string('status')`), never any quoted word,
+so a default that happens to equal a column's name leaves that column alone. A
+create migration whose table a later migration drops, renames or changes
+columns of, or changes in a way udo gen cannot read, is left as it is. Reach for
 `--force-scaffold` only when you genuinely want a fresh scaffold.
 
 ## New project in five minutes

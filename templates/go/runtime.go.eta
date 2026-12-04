@@ -810,6 +810,76 @@ func (n notNull) Validate(_ context.Context, f validation.Field) error {
 
 func (notNull) Implicit() bool { return true }
 
+// Filled reports whether a form field holds a value Laravel's required rule
+// accepts: sent, not null, not a blank string, not an empty list or object.
+// An exclusive group's rules read it for the group's other columns.
+func Filled(value any) bool {
+	if optional, ok := value.(interface{ OptionalValue() (any, bool) }); ok {
+		inner, present := optional.OptionalValue()
+		if !present {
+			return false
+		}
+		value = inner
+	}
+	v := reflect.ValueOf(value)
+	for v.IsValid() && (v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface) {
+		if v.IsNil() {
+			return false
+		}
+		v = v.Elem()
+	}
+	switch {
+	case !v.IsValid():
+		return false
+	case v.Kind() == reflect.String:
+		return strings.TrimSpace(v.String()) != ""
+	case v.Kind() == reflect.Slice || v.Kind() == reflect.Map:
+		return v.Len() > 0
+	}
+
+	return true
+}
+
+// Prohibits is Laravel's prohibits rule for a column of an exclusive group
+// (WIRE section 8.7): a filled field fails when any other column of the group
+// is filled too. others names those columns for the message, as Laravel
+// lists them ("starts on / ends on"), and filled says which of them are.
+func Prohibits(others string, filled ...bool) validation.Rule {
+	return exclusiveRule{rule: "prohibits", key: "other", others: others, filled: filled}
+}
+
+// RequiredWithoutAll is Laravel's required_without_all rule for a column of
+// a required exclusive group, on create (WIRE section 8.7): the field must be
+// filled when none of the group's other columns is. Like Laravel's, it runs
+// on a missing or null field.
+func RequiredWithoutAll(others string, filled ...bool) validation.Rule {
+	return exclusiveRule{rule: "required_without_all", key: "values", others: others, filled: filled, implicit: true}
+}
+
+type exclusiveRule struct {
+	rule, key, others string
+	filled            []bool
+	implicit          bool
+}
+
+func (e exclusiveRule) Validate(_ context.Context, f validation.Field) error {
+	another := false
+	for _, filled := range e.filled {
+		another = another || filled
+	}
+	failed := another && !f.Empty()
+	if e.implicit {
+		failed = !another && f.Empty()
+	}
+	if failed {
+		return &validation.Failure{Rule: e.rule, Replace: map[string]string{e.key: e.others}}
+	}
+
+	return nil
+}
+
+func (e exclusiveRule) Implicit() bool { return e.implicit }
+
 // Array is Laravel's array rule for a json column: a JSON object or list.
 var Array validation.Rule = arrayRule{}
 

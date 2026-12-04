@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { Eta } from 'eta';
 import type { ProjectConfig } from '../config.js';
 import type { UdoDocument, UdoField, PrimitiveType } from '../types.js';
-import { routeKeyColumn, serverManagedColumns, tenantColumn, tenantParentValidation } from '../utils/doc.js';
+import { exclusivePeers, routeKeyColumn, serverManagedColumns, tenantColumn, tenantParentValidation } from '../utils/doc.js';
 import { defaultTable, deriveBelongsTo, singularize } from '../utils/naming.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -121,11 +121,33 @@ export function buildFieldRules(name: string, field: UdoField): FieldRule {
   return { field: name, rules: filtered };
 }
 
-function phpArrayLiteral(rules: string[], leadOption: string, expressions: string[]): string {
+function phpArrayLiteral(rules: string[], leadOption: string, expressions: string[], tail: string[] = []): string {
   // Renders the inline ternary for required/sometimes, then the rest as PHP
-  // strings, then any raw PHP expressions (closures) verbatim.
-  const parts = [leadOption, ...rules.map((r) => `'${r}'`), ...expressions];
+  // strings, then any raw PHP expressions (closures) verbatim, then the tail
+  // (the exclusive group's rules, which come last).
+  const parts = [leadOption, ...rules.map((r) => `'${r}'`), ...expressions, ...tail];
   return `[${parts.join(', ')}]`;
+}
+
+/**
+ * The rules an `exclusive` group adds to one of its columns, last: it
+ * prohibits the others, and on create, in a required group, is required
+ * without all of them. `required_without_all` is implicit, so it is
+ * create-only, or a partial update that sends none of the group would fail
+ * (docs/WIRE.md section 8.7).
+ */
+function exclusiveRules(doc: UdoDocument, name: string, skip: Set<string>, rules: string[]): string[] {
+  const peers = exclusivePeers(doc, name);
+  if (!peers) return [];
+  const others = peers.others.join(',');
+  // A rule the derivation already holds (a validation.backend extra) is kept once.
+  const wanted = (rule: string) => !skip.has(rule.split(':')[0]!) && !rules.includes(rule);
+  const prohibits = `prohibits:${others}`;
+  const required = `required_without_all:${others}`;
+  return [
+    ...(wanted(prohibits) ? [`'${prohibits}'`] : []),
+    ...(peers.required && wanted(required) ? [`...($isUpdate ? [] : ['${required}'])`] : []),
+  ];
 }
 
 export interface FormRequestContext {
@@ -220,7 +242,8 @@ export function buildFormRequestContext(
         usesUniqueRule = true;
       }
 
-      const literal = phpArrayLiteral(rules, lead, expressions);
+      const tail = exclusiveRules(doc, name, new Set(field.validation?.skip?.backend ?? []), rules);
+      const literal = phpArrayLiteral(rules, lead, expressions, tail);
       // The route key is immutable after create: an update drops it unread.
       const expression = name === routeKey ? `$isUpdate ? ['exclude'] : ${literal}` : literal;
       return { field: name, expression };

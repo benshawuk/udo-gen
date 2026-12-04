@@ -447,6 +447,7 @@ a lead rule, then the derived rules in this order:
 | 7 | `validation.backend` extras | verbatim, in order |
 | 8 | tenant-scoped existence | section 9.1 |
 | 9 | `unique` ignoring the current row | `unique: true`, or a `unique:{own table}[,{own column}]` extra |
+| 10 | `prohibits:{others}`, then on create `required_without_all:{others}` | a column of an `exclusive` group; the second only in a `required` group (section 8.7) |
 
 A rule named in `validation.skip.backend` is removed, and a duplicate rule is
 kept once.
@@ -530,6 +531,11 @@ field name with `_` turned into spaces (`starts_on` reads `starts on`):
 | `in` | `The selected {attribute} is invalid.` |
 | `exists`, tenant-scoped existence | `The selected {attribute} is invalid.` |
 | `unique` | `The {attribute} has already been taken.` |
+| `prohibits` | `The {attribute} field prohibits {others} from being present.` |
+| `required_without_all` | `The {attribute} field is required when none of {others} are present.` |
+
+`{others}` is the group's other columns, each named as `{attribute}` is,
+joined with ` / ` (`starts on / ends on`), in declared order.
 
 `size`, `min` and `max` use the numeric wording when the field has a
 numeric type rule, else the string wording. Messages for
@@ -608,6 +614,31 @@ the client never sends it (a sent value is dropped, section 3.3):
   lowercased) cannot be issued a reference: store fails with a 500.
 - People read a reference uppercased (`SCC-2026-0042`); the wire and the URL
   carry the lowercase form.
+
+### 8.7 Exclusive column groups
+
+A UDO's `exclusive` groups name nullable columns of which at most one holds a
+value, or exactly one when the group is `required`. Store and update check
+the request body, as Laravel's `prohibits` and `required_without_all` do:
+
+- A column is filled when the request sends it with a value that is not
+  `null`, not a blank string and not an empty array or object.
+- On store and update, every filled column of a group whose group has another
+  filled column fails with `prohibits`, so a body that fills two columns gets
+  a message on each.
+- On store, in a `required` group, every column fails with
+  `required_without_all` when none of the group is filled, sent as `null` or
+  left out alike. Update has no such rule: a partial update need not send the
+  group at all.
+- The rules come after the column's other rules (section 8.1, row 10), so
+  their messages come last for the column.
+- The check reads the request alone, never the stored row. An update that
+  fills one column while the row already holds another is accepted; to move
+  the value, send the old column as `null` with the new one (`{"pontoon":
+  null, "buoy": "B9"}`). The database has no `CHECK` constraint.
+
+The TS module's `createSchema` and `updateSchema` run the same check
+(`exclusiveGroups`), with the same messages on the same paths.
 
 ## 9. Tenancy and ownership
 

@@ -10,7 +10,49 @@ export const fields = {
 <% it.fieldsMetadata.forEach(function (f) { %>  <%= f.name %>: <%= f.meta %>,
 <% }) %>} as const;
 
-<% if (it.emitWriteSchemas !== false) { %>/** Zod schema for create (POST). */
+<% if (it.emitWriteSchemas !== false) { %><% if ((it.exclusive || []).length > 0) { %>/** The writable fields, before the exclusive groups are checked. */
+const writeFields = z.object({
+<% it.fields.forEach(function (f) { %>  <%= f.name %>: <%= f.zod %>,
+<% }) %>});
+
+/**
+ * The exclusive column groups (docs/WIRE.md section 8.7): at most one column
+ * of each holds a value, and on create exactly one when the group is
+ * required. A failing column gets the message the server's 422 gives it.
+ */
+export const exclusiveGroups: readonly { readonly columns: readonly string[]; readonly required: boolean }[] = [
+<% it.exclusive.forEach(function (g) { %>  { columns: [<%= g.columns.map(function (c) { return "'" + c + "'"; }).join(', ') %>], required: <%= g.required %> },
+<% }) %>];
+
+function exclusiveIssues(value: Record<string, unknown>, ctx: z.RefinementCtx, create: boolean): void {
+  const filled = (v: unknown) =>
+    v !== undefined && v !== null && !(typeof v === 'string' && v.trim() === '') && !(Array.isArray(v) && v.length === 0);
+  const label = (column: string) => column.replace(/_/g, ' ');
+  for (const group of exclusiveGroups) {
+    const others = (column: string) => group.columns.filter((c) => c !== column).map(label).join(' / ');
+    const sent = group.columns.filter((c) => filled(value[c]));
+    if (sent.length > 1) {
+      for (const c of sent) {
+        ctx.addIssue({ code: 'custom', path: [c], message: `The ${label(c)} field prohibits ${others(c)} from being present.` });
+      }
+    } else if (create && group.required && sent.length === 0) {
+      for (const c of group.columns) {
+        ctx.addIssue({ code: 'custom', path: [c], message: `The ${label(c)} field is required when none of ${others(c)} are present.` });
+      }
+    }
+  }
+}
+
+/** Zod schema for create (POST). */
+export const createSchema = writeFields.superRefine((value, ctx) => exclusiveIssues(value, ctx, true));
+
+<% if (it.routeKeyInCreate) { %>/** Zod schema for update (PATCH/PUT). All fields optional, the route key fixed once created; a group is checked on the columns sent. */
+export const updateSchema = writeFields
+  .omit({ <%= it.routeKey %>: true })
+  .partial()
+  .superRefine((value, ctx) => exclusiveIssues(value, ctx, false));<% } else { %>/** Zod schema for update (PATCH/PUT). All fields optional; a group is checked on the columns sent. */
+export const updateSchema = writeFields.partial().superRefine((value, ctx) => exclusiveIssues(value, ctx, false));<% } %>
+<% } else { %>/** Zod schema for create (POST). */
 export const createSchema = z.object({
 <% it.fields.forEach(function (f) { %>  <%= f.name %>: <%= f.zod %>,
 <% }) %>});
@@ -18,7 +60,7 @@ export const createSchema = z.object({
 <% if (it.routeKeyInCreate) { %>/** Zod schema for update (PATCH/PUT). All fields optional; the route key is fixed once created. */
 export const updateSchema = createSchema.omit({ <%= it.routeKey %>: true }).partial();<% } else { %>/** Zod schema for update (PATCH/PUT). All fields optional. */
 export const updateSchema = createSchema.partial();<% } %>
-
+<% } %>
 /** Type derived from createSchema. Use as the input type for new records. */
 export type Create = z.infer<typeof createSchema>;
 

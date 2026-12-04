@@ -278,3 +278,22 @@ export function exclusiveRole(doc: UdoDocument, column: string): 'fill' | 'empty
   }
   return null;
 }
+
+/**
+ * What an `exclusive` group asks of one of its columns on a write
+ * (docs/WIRE.md section 8.7): `others` are the group's other columns, in
+ * declared order; the column prohibits them (Laravel's `prohibits`), and on
+ * create, when the group is `required`, is required without all of them
+ * (`required_without_all`). Null for a column in no group.
+ */
+export function exclusivePeers(
+  doc: UdoDocument,
+  column: string,
+): { others: string[]; required: boolean } | null {
+  for (const group of doc.exclusive ?? []) {
+    if (group.columns.includes(column)) {
+      return { others: group.columns.filter((c) => c !== column), required: group.required === true };
+    }
+  }
+  return null;
+}

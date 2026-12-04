@@ -3,6 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Eta } from 'eta';
 import type { ProjectConfig } from '../../config.js';
+import { exclusivePeers } from '../../utils/doc.js';
 import { snakeToPascal } from '../../utils/naming.js';
 import { describe, NUMERIC_TYPES, STRING_TYPES, type RustColumn, type RustRelation, type RustResource } from './describe.js';
 import { CALL_WIDTH, MAX_WIDTH, assign, assignCall, attribute, call, chain, fieldIdent, letChain, letClosure, str, useBlock } from './syntax.js';
@@ -363,7 +364,28 @@ function derivedRules(
     const column = `${r.resource}::${c.ident}`;
     rules.push(update ? `unique(${column}, ignore = route(${str(r.param)}))` : `unique(${column})`);
   }
+  // An exclusive group's rules come last (docs/WIRE.md section 8.7), naming the group's other
+  // input fields.
+  const peers = exclusivePeers(r.doc, c.name);
+  const others = (peers?.others ?? [])
+    .map((name) => r.columns.find((x) => x.name === name))
+    .filter((x): x is RustColumn => x !== undefined && !x.serverManaged && x.udo.type !== 'binary')
+    .map((x) => x.ident)
+    .join(', ');
+  if (peers && others !== '') {
+    if (!skip.has('prohibits')) rules.push(`prohibits(${others})`);
+    if (!update && peers.required && !skip.has('required_without_all')) rules.push(`required_without_all(${others})`);
+  }
   return rules;
+}
+
+/**
+ * Whether a create field is held bare (`Option<T>`) rather than in `Sometimes`: a column of a
+ * required exclusive group, whose `required_without_all` must run when it is left out (a missing
+ * `Sometimes` field skips every rule, `required` included).
+ */
+function inRequiredGroup(r: RustResource, c: RustColumn): boolean {
+  return exclusivePeers(r.doc, c.name)?.required === true;
 }
 
 function inputStruct(r: RustResource, update: boolean, warnings: InputWarning[]): string[] {
@@ -379,10 +401,10 @@ function inputStruct(r: RustResource, update: boolean, warnings: InputWarning[])
     // The route key is fixed once created: an update drops it unread.
     if (update && c === r.routeKey) continue;
     const required = c.udo.required === true;
-    const sometimes = update || !required;
+    const sometimes = update || !(required || inRequiredGroup(r, c));
     const type = sometimes ? `Sometimes<${c.inputRust}>` : c.inputRust;
     const lead: string[] = [];
-    if (!sometimes) lead.push('required');
+    if (!sometimes && required) lead.push('required');
     else if (!c.nullable || (update && required)) lead.push(`required.message(${str(c.invalid)})`);
     const args = [...lead, ...derivedRules(r, c, update, warnings), `invalid = ${str(c.invalid)}`];
     if (c.ident !== c.name) lines.push(`    #[serde(rename = ${str(c.name)})]`);

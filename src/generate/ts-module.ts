@@ -162,6 +162,8 @@ export interface TsModuleContext {
   paginated: boolean;
   /** Text columns index searches with ?q=. */
   search: string[];
+  /** The exclusive groups the write schemas check, each of its writable columns. */
+  exclusive: { columns: string[]; required: boolean }[];
   /** The routeKey field member URLs carry, or null for the id. */
   routeKey: string | null;
   /** True when the client sends the routeKey on create (it is not issued), so update omits it. */
@@ -233,6 +235,10 @@ export function buildTsModuleContext(
     issued: issuedReferenceColumn(doc) !== null,
     paginated: typeof doc.controller !== 'object' || doc.controller.paginate !== false,
     search: typeof doc.controller === 'object' ? (doc.controller.search ?? []) : [],
+    // The groups' writable columns; a group left with one has nothing to check.
+    exclusive: (doc.exclusive ?? [])
+      .map((g) => ({ columns: g.columns.filter((c) => fields.some((f) => f.name === c)), required: g.required === true }))
+      .filter((g) => g.columns.length > 1),
   };
 }
 

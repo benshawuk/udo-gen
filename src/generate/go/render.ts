@@ -6,7 +6,7 @@ import type { UdoField } from '../../types.js';
 import { alignFields, alignKeyValues, goString, importBlock } from './names.js';
 import { localName, SOFT_DELETE_SCOPE, type GoField, type GoResource } from './resource.js';
 import { goLiteral, hasDefault, isNumeric, modelPointer, STRING_TYPES } from './types.js';
-import { exclusiveRole } from '../../utils/doc.js';
+import { exclusivePeers, exclusiveRole } from '../../utils/doc.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const templateDir = resolve(here, '..', '..', '..', 'templates', 'go');
@@ -574,12 +574,36 @@ function fieldRules(f: GoField, r: GoResource, update: boolean): RuleSet {
   if (field.type === 'uuid' || field.format === 'uuid') {
     set.rules = set.rules.map((rl) => (/^rule\.(Unique|Exists)\(/.test(rl) ? `udogen.WhenUUID(${rl})` : rl));
   }
+
+  // An exclusive group's rules come last (WIRE section 8.7), reading the
+  // group's other columns off the bound form.
+  const peers = exclusivePeers(r.doc, f.name);
+  const others = (peers?.others ?? [])
+    .map((name) => r.fields.find((x) => x.name === name))
+    .filter((x): x is GoField => x !== undefined && !x.serverManaged);
+  if (peers && others.length > 0) {
+    const labels = goString(peers.others.map((o) => o.replace(/_/g, ' ')).join(' / '));
+    const filled = others.map((o) => `udogen.Filled(f.${o.go})`).join(', ');
+    add('prohibits', `udogen.Prohibits(${labels}, ${filled})`);
+    if (!update && peers.required) add('required_without_all', `udogen.RequiredWithoutAll(${labels}, ${filled})`);
+  }
   return set;
 }
 
-function formFieldType(f: GoField, update: boolean): string {
+/**
+ * Whether a field's form type holds it bare (`*T`) rather than in
+ * `validation.Sometimes`: a required field on create, and on create a column
+ * of a required exclusive group, whose required_without_all must run when it
+ * is left out (a left-out Sometimes field skips every rule).
+ */
+function bare(f: GoField, r: GoResource, update: boolean): boolean {
+  if (update) return false;
+  return f.field.required === true || exclusivePeers(r.doc, f.name)?.required === true;
+}
+
+function formFieldType(f: GoField, r: GoResource, update: boolean): string {
   const inner = f.type.form === 'any' ? 'any' : `*${f.type.form}`;
-  if (!update && f.field.required) return inner;
+  if (bare(f, r, update)) return inner;
   return `validation.Sometimes[${inner}]`;
 }
 
@@ -614,7 +638,7 @@ export function renderForms(r: GoResource): string {
       body.push(`type ${type} struct{}`);
     } else {
       body.push(`type ${type} struct {`);
-      body.push(...alignFields(fields.map((f) => ({ name: f.go, type: formFieldType(f, update), tag: `json:"${f.name}"` })), '\t'));
+      body.push(...alignFields(fields.map((f) => ({ name: f.go, type: formFieldType(f, r, update), tag: `json:"${f.name}"` })), '\t'));
       body.push('}');
     }
     body.push('');
@@ -663,7 +687,7 @@ export function renderForms(r: GoResource): string {
       body.push(`func (f *${type}) fill(r *web.Request, m *models.${r.resource}) error {`);
       let usesR = false;
       for (const f of writable) {
-        const lines = fillField(f, f.field.required === true);
+        const lines = fillField(f, bare(f, r, false));
         if (lines.some((l) => /udogen\.(InputJSON|Hash)\(r/.test(l))) usesR = true;
         if (lines.some((l) => l.includes('udogen.'))) imports.add(`${r.module}/udogen`);
         body.push(...lines);

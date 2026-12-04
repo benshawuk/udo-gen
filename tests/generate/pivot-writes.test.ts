@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
-import { planAndGenerate, planPivotMigrations, type PlannedAction } from '../../src/generate/index.js';
+import { createEmitHelpers, planAndGenerate, planPivotMigrations, type PlannedAction } from '../../src/generate/index.js';import { checkGoRegistry, orderProblems, readMigrations } from '../../src/generate/migration-order.js';
 import { planPivotChanges, snapshotAfter, snapshotWithoutMigration } from '../../src/generate/pivot-migrate.js';
 import { readSnapshot, writeSnapshot } from '../../src/generate/snapshot.js';
 import { renderControllerBase } from '../../src/generate/controller-base.js';
@@ -1096,6 +1096,49 @@ describe('udo migrate for pivots', () => {
       }
       expect(written).toContain('Board');
       expect(written).not.toContain('BoardLabelsPivot');
+      // The order rule reads the pivot's create and alter migrations as any other: the create
+      // after both its tables, the alter after the create, and `udo check` finds nothing out of order.
+      const dir = join(root, 'database/migrations');
+      const ext = backend === 'laravel' ? '.php' : backend === 'laravel-go' ? '.go' : '.rs';
+      const migrations = readMigrations(dir, ext, createEmitHelpers(true));
+      const create = migrations.find((m) => m.creates.includes('board_label'))!;
+      expect([...create.references].sort()).toEqual(['boards', 'labels']);
+      const alter = migrations.find((m) => m.alters.includes('board_label'))!;
+      expect(alter.creates).toEqual([]);
+      expect(alter.unreadable).toEqual([]);
+      expect(alter.stem > create.stem).toBe(true);
+      for (const parent of ['boards', 'labels']) {
+        expect(migrations.find((m) => m.creates.includes(parent))!.stem < create.stem).toBe(true);
+      }
+      expect(orderProblems(migrations)).toEqual([]);
+      if (backend === 'laravel-go') expect(checkGoRegistry(dir, createEmitHelpers(true)).problems).toEqual([]);
+    });
+  }
+
+  for (const backend of ['laravel', 'laravel-go', 'laravel-rust'] as const) {
+    it(`re-emits the pivot's create under --force without a column udo migrate added, and not after a drop (${backend})`, async () => {
+      const { root } = await generateAll(backend);
+      const at = (n: number) => () => new Date(Date.UTC(2026, 5, 1, 0, 0, n));
+      const pivotAction = (plan: PlannedAction[]) => plan.find((a) => a.artifact.endsWith('pivot-migration') && /create_board_label_table/.test(a.path))!;
+      // A column added: the alter adds it, so the re-emitted create leaves it out.
+      const coloured = load('Board');
+      const pivot = coloured.relationships!.labels!.pivot as UdoPivot;
+      pivot.columns = { ...pivot.columns, colour: { type: 'string', nullable: true, max: 10 } };
+      const added = planPivotChanges(readSnapshot(root, 'Board')!, coloured, root);
+      await planPivotMigrations(added.changes, { out: root, backend, now: at(1) });
+      writeSnapshot(root, coloured);
+      const forced = pivotAction(await planAndGenerate(coloured, { out: root, backend, now: at(2), reactPage: false, force: true }));
+      expect(forced.reason).toContain('without colour, which a later migration adds');
+      expect(forced.contents).not.toContain('colour');
+      // A column dropped: a create rendered from the UDO would make that alter fail.
+      const dropped = structuredClone(coloured);
+      delete (dropped.relationships!.labels!.pivot as UdoPivot).columns!.note;
+      const drop = planPivotChanges(readSnapshot(root, 'Board')!, dropped, root);
+      await planPivotMigrations(drop.changes, { out: root, backend, now: at(3) });
+      writeSnapshot(root, dropped);
+      const skipped = pivotAction(await planAndGenerate(dropped, { out: root, backend, now: at(4), reactPage: false, force: true }));
+      expect(skipped.kind).toBe('SKIP-MIGRATION-PRESENT');
+      expect(skipped.reason).toContain('Not re-emitted (--force)');
     });
   }
 

@@ -1,10 +1,10 @@
 import { existsSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import type { UdoDocument } from '../types.js';
 import { defaultTable } from '../utils/naming.js';
 import { pivotSpecs, type PivotSpec } from '../utils/pivot.js';
 import type { ArtifactContext, EmitHelpers, PlannedAction } from './adapter.js';
-import { describeMigration } from './migration-order.js';
+import { describeMigration, laterChanges } from './migration-order.js';
 import { formatStamp, nextStampTime, stampTime } from './migration-stamp.js';
 
 /**
@@ -371,8 +371,32 @@ export async function planPivotMigrations(
       }
     }
 
+    // --force re-emits the create in place without the columns `udo migrate` has added to the
+    // pivot since (they would be added twice on a fresh migrate), and not at all when a later
+    // migration does more to it than add columns (create-migration.ts does the same for a table).
+    let rendered = spec;
+    let leftOut: string[] = [];
+    if (existing) {
+      const later = laterChanges(dirname(existing.path), format.ext, spec.table, existing.name, helpers);
+      if (later.blocked) {
+        skip(
+          'SKIP-MIGRATION-PRESENT',
+          existing.path,
+          `Not re-emitted (--force): ${later.blocked}, so a create migration rendered from the UDO would make it fail. Edit it by hand if it has not run.`,
+        );
+        continue;
+      }
+      leftOut = spec.columns.map(([name]) => name).filter((name) => later.names.has(name));
+      const timestampsLater = spec.timestamps && later.names.has('created_at');
+      if (timestampsLater) leftOut.push('timestamps');
+      rendered = {
+        ...spec,
+        columns: spec.columns.filter(([name]) => !later.names.has(name)),
+        timestamps: spec.timestamps && !timestampsLater,
+      };
+    }
     const path = existing ? existing.path : join(dir, file);
-    const { contents, warning } = await format.render(spec, ctx);
+    const { contents, warning } = await format.render(rendered, ctx);
     const changed = helpers.writeIfNeeded(path, contents);
     const said = [warning, own ? both : undefined].filter(Boolean).join(' ');
     actions.push({
@@ -381,7 +405,7 @@ export async function planPivotMigrations(
       path,
       contents,
       reason: existing
-        ? 'Re-emitted in place (--force). Re-run it only if it has not been applied yet.'
+        ? `Re-emitted in place (--force)${leftOut.length > 0 ? `, without ${leftOut.join(', ')}, which a later migration adds` : ''}. Re-run it only if it has not been applied yet.`
         : `the ${spec.table} pivot of ${spec.owner}.${spec.relation}`,
       ...(said ? { warning: said } : {}),
     });

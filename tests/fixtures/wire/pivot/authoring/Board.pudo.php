@@ -29,13 +29,13 @@ class Board extends Resource
             })
             ->pivotTimestamps()
             ->syncVia('payload', 'endpoint');
-        $relations->belongsToMany('members', 'Member')
-            ->pivot('board_member')
+        $relations->belongsToMany('authors', 'Author')
+            ->pivot('board_author')
             ->syncVia('payload');
     }
 
     public function controller(): Controller
     {
-        return Controller::auto()->eagerLoad('labels', 'members');
+        return Controller::auto()->eagerLoad('labels', 'authors');
     }
 }

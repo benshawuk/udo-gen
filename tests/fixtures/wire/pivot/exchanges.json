@@ -1,6 +1,6 @@
 [
   {
-    "name": "pivot: show loads each label's pivot values and each member's keys",
+    "name": "pivot: show loads each label's pivot values and each author's keys",
     "request": {
       "method": "GET",
       "path": "/api/boards/scc-2026-0001"
@@ -49,16 +49,16 @@
               }
             }
           ],
-          "members": [
+          "authors": [
             {
               "id": 1,
-              "reference": "mem-2026-0001",
+              "reference": "aut-2026-0001",
               "name": "Ada",
               "created_at": "2026-04-01T09:00:00.000000Z",
               "updated_at": "2026-04-01T09:00:00.000000Z",
               "pivot": {
                 "board_id": 1,
-                "member_id": 1
+                "author_id": 1
               }
             }
           ]
@@ -68,7 +68,7 @@
     "relationOrder": "any"
   },
   {
-    "name": "pivot: store writes the labels and members its body names",
+    "name": "pivot: store writes the labels and authors its body names",
     "request": {
       "method": "POST",
       "path": "/api/boards",
@@ -85,7 +85,7 @@
             "position": 2
           }
         ],
-        "member_ids": [
+        "author_ids": [
           2,
           3
         ]
@@ -153,27 +153,27 @@
                 }
               }
             ],
-            "members": [
+            "authors": [
               {
                 "id": 2,
-                "reference": "mem-2026-0002",
+                "reference": "aut-2026-0002",
                 "name": "Grace",
                 "created_at": "2026-04-01T09:00:00.000000Z",
                 "updated_at": "2026-04-01T09:00:00.000000Z",
                 "pivot": {
                   "board_id": 3,
-                  "member_id": 2
+                  "author_id": 2
                 }
               },
               {
                 "id": 3,
-                "reference": "mem-2026-0003",
+                "reference": "aut-2026-0003",
                 "name": "Linus",
                 "created_at": "2026-04-01T09:00:00.000000Z",
                 "updated_at": "2026-04-01T09:00:00.000000Z",
                 "pivot": {
                   "board_id": 3,
-                  "member_id": 3
+                  "author_id": 3
                 }
               }
             ]
@@ -184,7 +184,7 @@
     }
   },
   {
-    "name": "pivot: update syncs the labels it names and leaves the members alone",
+    "name": "pivot: update syncs the labels it names and leaves the authors alone",
     "request": {
       "method": "PATCH",
       "path": "/api/boards/scc-2026-0001",
@@ -244,16 +244,16 @@
                 }
               }
             ],
-            "members": [
+            "authors": [
               {
                 "id": 1,
-                "reference": "mem-2026-0001",
+                "reference": "aut-2026-0001",
                 "name": "Ada",
                 "created_at": "2026-04-01T09:00:00.000000Z",
                 "updated_at": "2026-04-01T09:00:00.000000Z",
                 "pivot": {
                   "board_id": 1,
-                  "member_id": 1
+                  "author_id": 1
                 }
               }
             ]
@@ -264,12 +264,12 @@
     }
   },
   {
-    "name": "pivot: an empty list detaches every member",
+    "name": "pivot: an empty list detaches every author",
     "request": {
       "method": "PATCH",
       "path": "/api/boards/scc-2026-0001",
       "body": {
-        "member_ids": []
+        "author_ids": []
       }
     },
     "response": {
@@ -334,7 +334,7 @@
                 }
               }
             ],
-            "members": []
+            "authors": []
           }
         }
       },
@@ -373,12 +373,12 @@
     }
   },
   {
-    "name": "pivot: an unknown member and a non-integer id are invalid",
+    "name": "pivot: an unknown author and a non-integer id are invalid",
     "request": {
       "method": "PATCH",
       "path": "/api/boards/scc-2026-0001",
       "body": {
-        "member_ids": [
+        "author_ids": [
           2,
           999,
           "x"
@@ -388,13 +388,13 @@
     "response": {
       "status": 422,
       "body": {
-        "message": "The selected member_ids.1 is invalid. (and 1 more error)",
+        "message": "The selected author_ids.1 is invalid. (and 1 more error)",
         "errors": {
-          "member_ids.1": [
-            "The selected member_ids.1 is invalid."
+          "author_ids.1": [
+            "The selected author_ids.1 is invalid."
           ],
-          "member_ids.2": [
-            "The member_ids.2 field must be an integer."
+          "author_ids.2": [
+            "The author_ids.2 field must be an integer."
           ]
         }
       }
@@ -406,16 +406,16 @@
       "method": "PATCH",
       "path": "/api/boards/scc-2026-0001",
       "body": {
-        "member_ids": 5
+        "author_ids": 5
       }
     },
     "response": {
       "status": 422,
       "body": {
-        "message": "The member ids field must be an array.",
+        "message": "The author ids field must be an array.",
         "errors": {
-          "member_ids": [
-            "The member ids field must be an array."
+          "author_ids": [
+            "The author ids field must be an array."
           ]
         }
       }
@@ -667,7 +667,7 @@
     "name": "pivot: a model related to itself syncs through its own pivot keys",
     "request": {
       "method": "PUT",
-      "path": "/api/members/mem-2026-0001/follows",
+      "path": "/api/authors/aut-2026-0001/follows",
       "body": {
         "items": [
           {
@@ -686,7 +686,7 @@
         "data": [
           {
             "id": 1,
-            "reference": "mem-2026-0001",
+            "reference": "aut-2026-0001",
             "name": "Ada",
             "created_at": "2026-04-01T09:00:00.000000Z",
             "updated_at": "2026-04-01T09:00:00.000000Z",
@@ -698,7 +698,7 @@
           },
           {
             "id": 3,
-            "reference": "mem-2026-0003",
+            "reference": "aut-2026-0003",
             "name": "Linus",
             "created_at": "2026-04-01T09:00:00.000000Z",
             "updated_at": "2026-04-01T09:00:00.000000Z",
@@ -716,21 +716,21 @@
     "name": "pivot: show loads a self relation through its own pivot keys",
     "request": {
       "method": "GET",
-      "path": "/api/members/mem-2026-0001"
+      "path": "/api/authors/aut-2026-0001"
     },
     "response": {
       "status": 200,
       "body": {
         "data": {
           "id": 1,
-          "reference": "mem-2026-0001",
+          "reference": "aut-2026-0001",
           "name": "Ada",
           "created_at": "2026-04-01T09:00:00.000000Z",
           "updated_at": "2026-04-01T09:00:00.000000Z",
           "follows": [
             {
               "id": 2,
-              "reference": "mem-2026-0002",
+              "reference": "aut-2026-0002",
               "name": "Grace",
               "created_at": "2026-04-01T09:00:00.000000Z",
               "updated_at": "2026-04-01T09:00:00.000000Z",
@@ -750,7 +750,7 @@
     "name": "pivot: detach can empty a relation",
     "request": {
       "method": "DELETE",
-      "path": "/api/members/mem-2026-0001/follows",
+      "path": "/api/authors/aut-2026-0001/follows",
       "body": {
         "ids": [
           2
@@ -768,7 +768,7 @@
     "name": "pivot: an unknown related id is invalid",
     "request": {
       "method": "POST",
-      "path": "/api/members/mem-2026-0001/follows",
+      "path": "/api/authors/aut-2026-0001/follows",
       "body": {
         "items": [
           {
@@ -793,7 +793,7 @@
     "name": "pivot: a numeric id in the path answers 404",
     "request": {
       "method": "PUT",
-      "path": "/api/members/1/follows",
+      "path": "/api/authors/1/follows",
       "body": {
         "items": []
       }

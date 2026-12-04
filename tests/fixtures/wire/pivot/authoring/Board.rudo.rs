@@ -20,7 +20,7 @@ pub fn define() -> Resource {
                 })
                 .pivot_timestamps()
                 .sync_via(["payload", "endpoint"]);
-            r.belongs_to_many("members", "Member").pivot("board_member").sync_via(["payload"]);
+            r.belongs_to_many("authors", "Author").pivot("board_author").sync_via(["payload"]);
         })
-        .controller(Controller::auto().eager_load(["labels", "members"]))
+        .controller(Controller::auto().eager_load(["labels", "authors"]))
 }

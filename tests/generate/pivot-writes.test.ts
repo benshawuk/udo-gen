@@ -64,7 +64,7 @@ function skeleton(backend: string): string {
 
 async function generateAll(backend: string, root = skeleton(backend)): Promise<{ root: string; plans: PlannedAction[][] }> {
   const plans: PlannedAction[][] = [];
-  for (const name of ['Member', 'Label', 'Board']) {
+  for (const name of ['Author', 'Label', 'Board']) {
     plans.push(await planAndGenerate(load(name), { out: root, backend, now: NOW, reactPage: false }));
   }
   return { root, plans };
@@ -113,15 +113,15 @@ describe('relation writes: Laravel', () => {
         "            'labels.*.position' => ['required', 'integer', 'max:99'],",
         "            'labels.*.note' => ['nullable', 'string', 'max:20'],",
         "            'labels.*.pinned_on' => ['nullable', 'date'],",
-        "            'member_ids' => ['sometimes', 'array'],",
-        "            'member_ids.*' => ['bail', 'integer', $this->existsInTenantItem(\\App\\Models\\Member::class)],",
+        "            'author_ids' => ['sometimes', 'array'],",
+        "            'author_ids.*' => ['bail', 'integer', $this->existsInTenantItem(\\App\\Models\\Author::class)],",
       ].join('\n'),
     );
     expect(php).toContain('protected function existsInTenantItem(string $model): \\Closure');
     expect(php).toContain("$fail('validation.exists')->translate(['attribute' => $attribute]);");
     // Without tenancy the related id is a plain exists on the related model's table.
     const plain = await renderFormRequest(load('Board'));
-    expect(plain).toContain("'member_ids.*' => ['bail', 'integer', 'exists:' . \\App\\Models\\Member::class . ',id'],");
+    expect(plain).toContain("'author_ids.*' => ['bail', 'integer', 'exists:' . \\App\\Models\\Author::class . ',id'],");
     expect(plain).not.toContain('existsInTenantItem');
   });
 
@@ -139,12 +139,12 @@ describe('relation writes: Laravel', () => {
       ].join('\n'),
     );
     expect(php).toContain("            $writes['labels'] = $this->pivotRecords($data['labels']);");
-    expect(php).toContain("            $writes['members'] = $data['member_ids'];");
+    expect(php).toContain("            $writes['authors'] = $data['author_ids'];");
     expect(php).toContain('            $board->update($data);\n            $this->writeRelations($board, $writes);');
     expect(php).toContain('public function syncLabels(Request $request, Board $board): JsonResponse');
     expect(php).toContain('->syncWithoutDetaching($this->pivotRecords($data[\'items\']))');
     expect(php).toContain("$board->labels()->detach($data['ids']);");
-    expect(php).not.toContain('syncMembers');
+    expect(php).not.toContain('syncAuthors');
   });
 
   it('leaves a UDO without relation writes byte-identical', async () => {
@@ -179,13 +179,13 @@ describe('relation writes: Laravel', () => {
 
   it('passes the pivot keys a self relation names to belongsToMany', async () => {
     const { root } = await generateAll('laravel');
-    const base = readFileSync(join(root, 'app/Models/Generated/MemberBase.php'), 'utf8');
-    expect(base).toContain("return $this->belongsToMany(\\App\\Models\\Member::class, 'member_follows', 'follower_id', 'followed_id')");
-    const migration = readdirSync(join(root, 'database/migrations')).find((f) => f.endsWith('_create_member_follows_table.php'))!;
+    const base = readFileSync(join(root, 'app/Models/Generated/AuthorBase.php'), 'utf8');
+    expect(base).toContain("return $this->belongsToMany(\\App\\Models\\Author::class, 'author_follows', 'follower_id', 'followed_id')");
+    const migration = readdirSync(join(root, 'database/migrations')).find((f) => f.endsWith('_create_author_follows_table.php'))!;
     const contents = readFileSync(join(root, 'database/migrations', migration), 'utf8');
-    expect(contents).toContain("$table->foreignId('follower_id')->constrained('members')->onDelete('cascade');");
-    expect(contents).toContain("$table->foreignId('followed_id')->constrained('members')->onDelete('cascade');");
-    expect(contents).toContain("$table->unique(['follower_id', 'followed_id'], 'member_follows_follower_id_followed_id_unique');");
+    expect(contents).toContain("$table->foreignId('follower_id')->constrained('authors')->onDelete('cascade');");
+    expect(contents).toContain("$table->foreignId('followed_id')->constrained('authors')->onDelete('cascade');");
+    expect(contents).toContain("$table->unique(['follower_id', 'followed_id'], 'author_follows_follower_id_followed_id_unique');");
   });
 
   const php = spawnSync('php', ['-v']).status === 0;
@@ -217,11 +217,11 @@ describe('relation writes: the frontend', () => {
         'export type LabelsItem = z.infer<typeof labelsItemSchema>;',
       ].join('\n'),
     );
-    expect(ts).toContain('  labels: z.array(labelsItemSchema).optional(),\n  member_ids: z.array(z.number().int()).optional(),\n});');
-    const member = await renderTsModule(load('Member'), CONFIG);
-    expect(member).toContain('export const followsItemSchema = z.object({\n  id: z.number().int(),\n  muted: z.boolean().optional(),\n});');
-    expect(member).not.toContain('follows: z.array');
-    expect(member).toContain('follows: (Related & { pivot: { follower_id: number; followed_id: number; muted: boolean } })[];');
+    expect(ts).toContain('  labels: z.array(labelsItemSchema).optional(),\n  author_ids: z.array(z.number().int()).optional(),\n});');
+    const author = await renderTsModule(load('Author'), CONFIG);
+    expect(author).toContain('export const followsItemSchema = z.object({\n  id: z.number().int(),\n  muted: z.boolean().optional(),\n});');
+    expect(author).not.toContain('follows: z.array');
+    expect(author).toContain('follows: (Related & { pivot: { follower_id: number; followed_id: number; muted: boolean } })[];');
   });
 
   const backends = ['laravel', 'laravel-go', 'laravel-rust'] as const;
@@ -256,7 +256,7 @@ describe('relation writes: the frontend', () => {
       "  detachLabels: (key: Shape['reference'], ids: number[]): Promise<Relations['labels']> =>\n" +
         "    relationWrite<Relations['labels']>('DELETE', `${endpoint}/${encodeURIComponent(key)}/labels`, { ids }),",
     );
-    expect(urpc).not.toContain('Members');
+    expect(urpc).not.toContain('Authors');
     expect(fe.get('lib/urpc/client.ts')).toContain('export function relationWrite<T>(');
 
     const root = resolve(projectRoot, '__vfe_pivot__');
@@ -265,20 +265,20 @@ describe('relation writes: the frontend', () => {
       join(root, 'use.ts'),
       [
         "import { board } from './udo/Board.urpc';",
-        "import { member } from './udo/Member.urpc';",
+        "import { author } from './udo/Author.urpc';",
         "import type { Create } from './udo/Board';",
-        "const create: Create = { name: 'x', labels: [{ id: 1, position: 2, note: null }], member_ids: [1] };",
+        "const create: Create = { name: 'x', labels: [{ id: 1, position: 2, note: null }], author_ids: [1] };",
         "export async function use(): Promise<number> {",
         "  const labels = await board.syncLabels('scc-2026-0001', [{ id: 1, position: 1 }]);",
         "  const kept = await board.detachLabels('scc-2026-0001', [1]);",
-        "  const follows = await member.attachFollows('mem-2026-0001', [{ id: 2, muted: true }]);",
+        "  const follows = await author.attachFollows('aut-2026-0001', [{ id: 2, muted: true }]);",
         "  await board.create(create);",
         '  return labels[0]!.pivot.position + kept.length + (follows[0]!.pivot.muted ? 1 : 0) + follows[0]!.pivot.follower_id;',
         '}',
         '// @ts-expect-error position is required on a labels item',
         "board.syncLabels('scc-2026-0001', [{ id: 1 }]);",
-        '// @ts-expect-error a member is addressed by its reference',
-        'member.syncFollows(1, []);',
+        '// @ts-expect-error an author is addressed by its reference',
+        'author.syncFollows(1, []);',
       ].join('\n'),
     );
     const diagnostics = typecheckFiles([join(root, 'use.ts')], virtual, {

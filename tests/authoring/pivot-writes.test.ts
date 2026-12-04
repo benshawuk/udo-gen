@@ -9,7 +9,7 @@ import type { UdoDocument } from '../../src/types.js';
 /**
  * The pivot write facets (`foreignPivotKey`, `relatedPivotKey`, `sync`) in
  * all four authoring formats. The pivot-write wire fixture's Board and
- * Member (tests/fixtures/wire/pivot) are JSONC there and PUDO, GUDO and RUDO
+ * Author (tests/fixtures/wire/pivot) are JSONC there and PUDO, GUDO and RUDO
  * under authoring/; every twin must yield the identical document. Formats
  * whose toolchain is absent skip.
  */
@@ -43,7 +43,7 @@ const formats = [
 ] as const;
 
 describe('pivot writes: authoring parity across the four formats', () => {
-  for (const resource of ['Board', 'Member']) {
+  for (const resource of ['Board', 'Author']) {
     for (const { ext, run } of formats) {
       run(`${resource}.${ext} yields exactly the JSONC document`, { timeout: SLOW }, () => {
         const jsonc = load(join(fixtureDir, `${resource}.udo.json`));
@@ -56,10 +56,10 @@ describe('pivot writes: authoring parity across the four formats', () => {
 
   it('the JSONC documents carry every new facet', () => {
     const board = load(join(fixtureDir, 'Board.udo.json')) as unknown as UdoDocument;
-    const member = load(join(fixtureDir, 'Member.udo.json')) as unknown as UdoDocument;
+    const author = load(join(fixtureDir, 'Author.udo.json')) as unknown as UdoDocument;
     expect(board.relationships!.labels!.pivot).toMatchObject({ sync: ['payload', 'endpoint'] });
-    expect(board.relationships!.members!.pivot).toEqual({ table: 'board_member', sync: ['payload'] });
-    expect(member.relationships!.follows!.pivot).toMatchObject({
+    expect(board.relationships!.authors!.pivot).toEqual({ table: 'board_author', sync: ['payload'] });
+    expect(author.relationships!.follows!.pivot).toMatchObject({
       foreignPivotKey: 'follower_id',
       relatedPivotKey: 'followed_id',
       sync: ['endpoint'],

@@ -2,12 +2,12 @@
   // The pivot-write wire fixture (docs/WIRE.md section 5.4): a tenant-scoped
   // resource whose labels carry pivot columns and timestamps and are written
   // through the store and update bodies and through their own endpoints, and
-  // whose members are a bare list of ids written through the bodies only.
+  // whose authors are a bare list of ids written through the bodies only.
   "$schema": "../../../../schema/udo-v1.schema.json",
   "udoVersion": 1,
   "resource": "Board",
   "routeKey": "reference",
-  "controller": { "mode": "auto", "eagerLoad": ["labels", "members"] },
+  "controller": { "mode": "auto", "eagerLoad": ["labels", "authors"] },
   "fields": {
     "organisation_id": { "type": "foreignId", "required": true, "references": "organisations.id", "belongsTo": false },
     "reference": { "type": "string", "format": "reference", "unique": true, "max": 40 },
@@ -28,6 +28,6 @@
         "sync": ["payload", "endpoint"]
       }
     },
-    "members": { "type": "belongsToMany", "model": "Member", "pivot": { "table": "board_member", "sync": ["payload"] } }
+    "authors": { "type": "belongsToMany", "model": "Author", "pivot": { "table": "board_author", "sync": ["payload"] } }
   }
 }

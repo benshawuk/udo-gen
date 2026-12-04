@@ -1,13 +1,13 @@
 {
-  // A non-tenant resource related to itself: a member follows other members
-  // through member_follows, whose keys are not the conventional member_id,
+  // A non-tenant resource related to itself: an author follows other authors
+  // through author_follows, whose keys are not the conventional author_id,
   // written through the follows endpoints.
   "$schema": "../../../../schema/udo-v1.schema.json",
   "udoVersion": 1,
-  "resource": "Member",
+  "resource": "Author",
   "tenant": false,
   "routeKey": "reference",
-  "reference": { "prefix": "mem" },
+  "reference": { "prefix": "aut" },
   "controller": { "mode": "auto", "eagerLoad": ["follows"] },
   "fields": {
     "reference": { "type": "string", "format": "reference", "unique": true, "max": 40 },
@@ -16,9 +16,9 @@
   "relationships": {
     "follows": {
       "type": "belongsToMany",
-      "model": "Member",
+      "model": "Author",
       "pivot": {
-        "table": "member_follows",
+        "table": "author_follows",
         "foreignPivotKey": "follower_id",
         "relatedPivotKey": "followed_id",
         "columns": { "muted": { "type": "boolean", "default": false } },

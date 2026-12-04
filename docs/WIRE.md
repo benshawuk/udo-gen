@@ -239,8 +239,8 @@ A `belongsToMany` has no write path unless its UDO opts in with
 decision, so the default is none. Two forms, either or both:
 
 **`payload`**: the resource's store and update bodies carry the relation.
-Its key is `{singular}_ids`, a list of related ids (`member_ids` for
-`members`), or, when the pivot declares columns, the relation in snake_case,
+Its key is `{singular}_ids`, a list of related ids (`author_ids` for
+`authors`), or, when the pivot declares columns, the relation in snake_case,
 a list of items `{"id": 3, ...pivot columns}` (`labels`). The key comes
 after the fields in the rules (section 8.1).
 
@@ -287,7 +287,7 @@ Validation (section 8, the 422 body of 8.5):
   message and is never looked up.
 - A list item's attribute is its path as it is, never turned into words
   (`The selected labels.1.id is invalid.`, `The items.0.position field is
-  required.`); a key without an index reads as section 8.4 says (`The member
+  required.`); a key without an index reads as section 8.4 says (`The author
   ids field must be an array.`).
 - Messages are ordered by rule, then by item: every item's `id`, then every
   item's first pivot column, and so on, as Laravel expands `items.*.{key}`
@@ -770,8 +770,8 @@ resource:
 - `pivot/`: the relation writes (section 5.4). `Board` (tenant-scoped,
   issued references) writes its `labels` (pivot columns, timestamps, a
   tenant-scoped related model) through its bodies and endpoints and its
-  `members` (bare ids) through its bodies; `Member` follows other members
-  through `member_follows`, whose keys are `follower_id` and `followed_id`.
+  `authors` (bare ids) through its bodies; `Author` follows other authors
+  through `author_follows`, whose keys are `follower_id` and `followed_id`.
   Its `scenario.json` seeds every table in order (`tables`), and its
   `exchanges.json` has the shape above plus `then`, a second request sent
   without reseeding to read back what a write did, and `relationOrder:
@@ -921,9 +921,9 @@ corpus, checked by each live suite's model-types contract step)
 
 - [ ] WIRE-37 A store or update body's relation key syncs the relation in
   the same transaction, an absent key leaves it alone and `[]` empties it
-  (`pivot: store writes the labels and members its body names`, `pivot:
-  update syncs the labels it names and leaves the members alone`, `pivot: an
-  empty list detaches every member`).
+  (`pivot: store writes the labels and authors its body names`, `pivot:
+  update syncs the labels it names and leaves the authors alone`, `pivot: an
+  empty list detaches every author`).
 - [ ] WIRE-38 `PUT`, `POST` and `DELETE` on `{member}/{relation}` sync,
   attach and detach, answering the relation's related rows with their pivot
   values in related id order (`pivot: sync makes the labels exactly the ones
@@ -933,7 +933,7 @@ corpus, checked by each live suite's model-types contract step)
 - [ ] WIRE-39 A related id in another tenant, an unknown id, a non-integer id
   and a list that is not one answer 422 with the section 8.5 body, list items
   named by their path (`pivot: another tenant's label is invalid`, `pivot: an
-  unknown member and a non-integer id are invalid`, `pivot: a relation that is
+  unknown author and a non-integer id are invalid`, `pivot: a relation that is
   not a list is invalid`, `pivot: a write without its list is invalid`,
   `pivot: an unknown related id is invalid`).
 - [ ] WIRE-40 Pivot columns are validated by their rules, messages in rule

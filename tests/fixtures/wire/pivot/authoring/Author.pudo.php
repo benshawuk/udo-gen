@@ -1,19 +1,19 @@
 <?php
 
-// The Member of the pivot-write wire fixture (../Member.udo.json), in PUDO.
+// The Author of the pivot-write wire fixture (../Author.udo.json), in PUDO.
 
 use Pudo\Blueprint;
 use Pudo\Controller;
 use Pudo\Relations;
 use Pudo\Resource;
 
-class Member extends Resource
+class Author extends Resource
 {
     protected string|false|array|null $tenant = false;
 
     protected ?string $routeKey = 'reference';
 
-    protected ?array $reference = ['prefix' => 'mem'];
+    protected ?array $reference = ['prefix' => 'aut'];
 
     public function fields(Blueprint $table): void
     {
@@ -23,8 +23,8 @@ class Member extends Resource
 
     public function relationships(Relations $relations): void
     {
-        $relations->belongsToMany('follows', 'Member')
-            ->pivot('member_follows')
+        $relations->belongsToMany('follows', 'Author')
+            ->pivot('author_follows')
             ->pivotKeys('follower_id', 'followed_id')
             ->pivotColumns(function (Blueprint $t) {
                 $t->boolean('muted')->default(false);

@@ -1,5 +1,5 @@
 {
-  "udos": ["Member.udo.json", "Label.udo.json", "Board.udo.json"],
+  "udos": ["Author.udo.json", "Label.udo.json", "Board.udo.json"],
   "baseUrl": "http://localhost",
   "config": { "tenant": { "key": "organisation_id" } },
   "authUserId": 7,
@@ -8,11 +8,11 @@
   "tables": [
     ["organisations", [{ "id": 3, "code": "SCC" }, { "id": 4, "code": "abc" }]],
     [
-      "members",
+      "authors",
       [
-        { "id": 1, "reference": "mem-2026-0001", "name": "Ada", "created_at": "2026-04-01 09:00:00", "updated_at": "2026-04-01 09:00:00" },
-        { "id": 2, "reference": "mem-2026-0002", "name": "Grace", "created_at": "2026-04-01 09:00:00", "updated_at": "2026-04-01 09:00:00" },
-        { "id": 3, "reference": "mem-2026-0003", "name": "Linus", "created_at": "2026-04-01 09:00:00", "updated_at": "2026-04-01 09:00:00" }
+        { "id": 1, "reference": "aut-2026-0001", "name": "Ada", "created_at": "2026-04-01 09:00:00", "updated_at": "2026-04-01 09:00:00" },
+        { "id": 2, "reference": "aut-2026-0002", "name": "Grace", "created_at": "2026-04-01 09:00:00", "updated_at": "2026-04-01 09:00:00" },
+        { "id": 3, "reference": "aut-2026-0003", "name": "Linus", "created_at": "2026-04-01 09:00:00", "updated_at": "2026-04-01 09:00:00" }
       ]
     ],
     [
@@ -38,7 +38,7 @@
         { "board_id": 1, "label_id": 2, "position": 2, "note": null, "pinned_on": null, "created_at": "2026-04-02 09:00:00", "updated_at": "2026-04-02 09:00:00" }
       ]
     ],
-    ["board_member", [{ "board_id": 1, "member_id": 1 }]],
-    ["member_follows", [{ "follower_id": 1, "followed_id": 2, "muted": false }]]
+    ["board_author", [{ "board_id": 1, "author_id": 1 }]],
+    ["author_follows", [{ "follower_id": 1, "followed_id": 2, "muted": false }]]
   ]
 }

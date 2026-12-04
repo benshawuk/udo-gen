@@ -20,7 +20,7 @@ func Board(r *gudo.Resource) {
 		t.String("note").Nullable().Max(20)
 		t.Date("pinned_on").Nullable()
 	}).PivotTimestamps().SyncVia("payload", "endpoint")
-	rel.BelongsToMany("members", "Member").Pivot("board_member").SyncVia("payload")
+	rel.BelongsToMany("authors", "Author").Pivot("board_author").SyncVia("payload")
 
-	r.Controller(gudo.AutoController().EagerLoad("labels", "members"))
+	r.Controller(gudo.AutoController().EagerLoad("labels", "authors"))
 }

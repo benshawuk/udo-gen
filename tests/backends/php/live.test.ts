@@ -236,7 +236,7 @@ describe.skipIf(!LIVE)('laravel (PHP) model-types contract live (UDO_LIVE_PHP=1)
       const instant = expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.000000Z$/);
       expect((show.tags as { pivot: unknown }[]).map((t) => t.pivot)).toEqual([
         { project_id: 1, tag_id: 1, role: 'lead', added_on: '2026-03-01', pinned: true, created_at: instant, updated_at: instant },
-        { project_id: 1, tag_id: 2, role: 'member', added_on: '2026-03-02', pinned: false, created_at: instant, updated_at: instant },
+        { project_id: 1, tag_id: 2, role: 'author', added_on: '2026-03-02', pinned: false, created_at: instant, updated_at: instant },
       ]);
       const pivotMigrations = readdirSync(join(mtApp, 'database/migrations')).filter((f) => f.endsWith('_create_project_tag_table.php'));
       expect(pivotMigrations).toHaveLength(1);
@@ -341,7 +341,7 @@ describe.skipIf(!LIVE)('laravel (PHP) relation writes live (UDO_LIVE_PHP=1)', ()
         "Route::post('boards/{board}/labels', [BoardController::class, 'attachLabels']);\n" +
         "Route::delete('boards/{board}/labels', [BoardController::class, 'detachLabels']);\n",
     );
-    expect(readdirSync(join(pvApp, 'database/migrations')).filter((f) => /_create_(board_label|board_member|member_follows)_table\.php$/.test(f))).toHaveLength(3);
+    expect(readdirSync(join(pvApp, 'database/migrations')).filter((f) => /_create_(board_label|board_author|author_follows)_table\.php$/.test(f))).toHaveLength(3);
     run('createdb', ['-h', '127.0.0.1', pvPg]);
     run('mariadb', ['-h127.0.0.1', '-uudo_verify', '-e', `create database ${pvMy}`], mariaEnv());
   }, 180_000);

@@ -1,4 +1,4 @@
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import type { UdoDocument } from '../types.js';
 import { defaultTable } from '../utils/naming.js';
 import type { ArtifactContext, EmitHelpers, PlannedAction } from './adapter.js';
@@ -9,10 +9,13 @@ import {
   MIGRATIONS_DIR,
   MigrationOrderError,
   moveMigrations,
+  changedByHandHint,
   notOwnCreate,
   notOwnHint,
+  ownChangedByHand,
   placeCreateMigration,
   referencedTables,
+  TableAlreadyCreatedError,
   type MigrationMove,
 } from './migration-order.js';
 import { snapshotPath } from './snapshot.js';
@@ -28,8 +31,11 @@ import { snapshotPath } from './snapshot.js';
  *   UDO, creating only that table). A file of that name that is not (the
  *   framework's create_users_table, which also makes sessions; a
  *   hand-written one) is refused, and under --force left exactly as it is.
+ *   The resource's own one, edited by hand since, is skipped with a warning
+ *   (and under --force left exactly as it is too).
  *   When a migration under another name already creates the table, the run
- *   is refused, naming it: a second create would stop the next migrate.
+ *   is refused, naming it: a second create would stop the next migrate
+ *   (udo check, planning with reportOnly, gets a skip and warns instead).
  * - A new one is placed by the order rule (migration-order.ts): after the
  *   tables it references, before the migrations already waiting for it,
  *   re-dating those when no second is free and they provably cannot have run.
@@ -70,17 +76,36 @@ export async function emitCreateMigration(
     // the framework's create_users_table (which also makes sessions) or a
     // hand-written one is never taken over, and --force never rewrites it.
     const path = join(dir, existing);
-    const why = notOwnCreate(describeMigration(existing, helpers.read(path) ?? '', dir), ctx.doc.resource, table);
+    const info = describeMigration(existing, helpers.read(path) ?? '', dir);
+    const why = notOwnCreate(info, ctx.doc.resource, table);
+    if (why !== null && ownChangedByHand(info, ctx.doc.resource)) {
+      // udo-gen wrote it for this UDO, and it has been edited since: a create
+      // migration that exists, skipped as any other, never rewritten.
+      const file = `${MIGRATIONS_DIR}/${existing}`;
+      return [
+        {
+          artifact: format.artifact,
+          kind: 'SKIP-MIGRATION-PRESENT',
+          path,
+          reason: `Not re-emitted${ctx.force ? ' (--force)' : ''}: ${why}.`,
+          warning: `${file}, ${ctx.doc.resource}'s create migration from udo gen, has been changed by hand since (${why}). ${changedByHandHint(table, file)}`,
+        },
+      ];
+    }
     if (why !== null) {
       const said =
         `${MIGRATIONS_DIR}/${existing} creates ${table}, but ${why}, so it is not the ${ctx.doc.resource} UDO's create migration: ` +
         `udo gen never takes it over${ctx.force ? ', and --force leaves it exactly as it is' : ' or rewrites it, not even under --force'}.`;
       const hint = notOwnHint(table, `${MIGRATIONS_DIR}/${existing}`, backend);
       if (!ctx.force && !ctx.reportOnly) {
-        throw new MigrationOrderError(
-          `${said} ${hint} To generate the rest of ${ctx.doc.resource}'s backend over ${table} as that migration makes it ` +
+        const error = new MigrationOrderError(
+          said,
+          `${hint} To generate the rest of ${ctx.doc.resource}'s backend over ${table} as that migration makes it ` +
             '(only if it has every column the UDO lists), run udo gen with --force, which leaves the migration alone.',
+          `${MIGRATIONS_DIR}/${existing}`,
         );
+        error.resource = ctx.doc.resource;
+        throw error;
       }
       return [{ artifact: format.artifact, kind: 'SKIP-MIGRATION-PRESENT', path, reason: `Not re-emitted (--force): ${why}.`, warning: `${said} ${hint}` }];
     }
@@ -119,17 +144,29 @@ export async function emitCreateMigration(
     doc = withoutFields(doc, leftOut);
     file = existing;
   } else {
-    const placement = placeCreateMigration({
-      dir,
-      extraDirs: format.directories?.(ctx, helpers) ?? [],
-      ext: format.ext,
-      table,
-      references: referencedTables(doc.fields),
-      now: ctx.now,
-      helpers,
-      backend,
-      database,
-    });
+    let placement;
+    try {
+      placement = placeCreateMigration({
+        dir,
+        extraDirs: format.directories?.(ctx, helpers) ?? [],
+        ext: format.ext,
+        table,
+        references: referencedTables(doc.fields),
+        now: ctx.now,
+        helpers,
+        backend,
+        database,
+      });
+    } catch (e) {
+      if (e instanceof MigrationOrderError) {
+        e.resource ??= ctx.doc.resource;
+        // udo check reports the table's creator itself, as a warning: it plans on.
+        if (ctx.reportOnly && e instanceof TableAlreadyCreatedError) {
+          return [{ artifact: format.artifact, kind: 'SKIP-MIGRATION-PRESENT', path: resolve(ctx.root, e.file!), reason: e.problem, warning: e.message }];
+        }
+      }
+      throw e;
+    }
     moves = placement.moves;
     actions.push(...moveMigrations(dir, table, moves, helpers, format.artifact, backend, database));
     file = placement.name;

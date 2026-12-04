@@ -602,23 +602,65 @@ export function notOwnCreate(m: MigrationInfo, resource: string, table: string):
   return null;
 }
 
-/** The ways out when a table's create migration is not the resource's own from udo gen (the framework's, hand-written). */
-export function notOwnHint(table: string, file: string, backend: string): string {
+/**
+ * The ways out when a table's create migration is not the resource's own from
+ * udo gen (the framework's, hand-written). `udoFile` names the UDO to change
+ * (udo check knows it; gen names it in its report).
+ */
+export function notOwnHint(table: string, file: string, backend: string, udoFile?: string): string {
   const registry = backend === 'laravel-go' ? ', and its entry in database/migrations/migrations.go' : '';
+  const where = udoFile ? ` in ${udoFile}` : '';
   return (
     `If ${table} is a table the app or its framework already has (a new app's users, sessions, jobs or cache tables included), describe the UDO "typeOnly": true ` +
-    '(frontend types only), and add any column it lacks with a migration of your own that alters the table, never a second create. ' +
-    `To give the resource a table of its own instead, set its "table" to another name (a job board's Job: "table": "job_posts"). ` +
+    `(frontend types only${udoFile ? `: set it in ${udoFile}` : ''}), and add any column it lacks with a migration of your own that alters the table, never a second create. ` +
+    `To give the resource a table of its own instead, set its "table" to another name${where} (a job board's Job: "table": "job_posts"). ` +
     `Only if ${file} is a migration of yours that has not run anywhere, and you want udo gen to write the create migration of ${table}: ` +
     `delete it${registry} (moving any other table it creates into a migration of its own) and run udo gen again.`
   );
 }
 
+/**
+ * Whether a create migration that notOwnCreate turns down is still the
+ * resource's own from udo gen, edited by hand since (its header says udo-gen
+ * wrote it for this UDO): udo gen skips it, as any create migration that
+ * exists, rather than refusing the run.
+ */
+export function ownChangedByHand(m: MigrationInfo, resource: string): boolean {
+  return m.createdFor === resource;
+}
+
+/** What to do about the resource's own create migration that has been changed by hand. */
+export function changedByHandHint(table: string, file: string): string {
+  return (
+    `udo gen leaves ${file} exactly as it is, and will not re-emit it under --force either. Change ${table} from now on with \`udo migrate\`, which writes a new migration. ` +
+    `Only if ${file} has not run anywhere and you want udo gen to write it afresh: undo the edits, or delete it, and run udo gen again.`
+  );
+}
+
 /** A create migration that cannot be placed by the order rule. */
 export class MigrationOrderError extends Error {
-  constructor(message: string) {
-    super(message);
+  /** The UDO whose create migration it is about, once known (emitCreateMigration sets it). */
+  resource: string | null = null;
+  /**
+   * @param problem What is wrong, without the fix.
+   * @param hint The way out; the message is the problem followed by it.
+   * @param file The migration it is about, relative to the project root, when one is.
+   */
+  constructor(
+    readonly problem: string,
+    readonly hint: string | null = null,
+    readonly file: string | null = null,
+  ) {
+    super(hint ? `${problem} ${hint}` : problem);
     this.name = 'MigrationOrderError';
+  }
+}
+
+/** The order rule's refusal when a migration under another name already creates the table. */
+export class TableAlreadyCreatedError extends MigrationOrderError {
+  constructor(problem: string, hint: string, file: string) {
+    super(problem, hint, file);
+    this.name = 'TableAlreadyCreatedError';
   }
 }
 
@@ -774,9 +816,11 @@ export function placeCreateMigration(o: PlaceOptions): CreatePlacement {
   // The table already exists, made under another name: a second create stops the next migrate.
   const madeBy = tablesCreated(migrations).get(o.table);
   if (madeBy) {
-    throw new MigrationOrderError(
+    throw new TableAlreadyCreatedError(
       `${rel(madeBy)} already creates ${o.table}, so udo gen writes no create migration for it (a second one stops the next migrate with "table already exists"), ` +
-        `and nothing that needs the table is re-dated. ${notOwnHint(o.table, rel(madeBy), o.backend)}`,
+        'and nothing that needs the table is re-dated.',
+      `--force does not change that. ${notOwnHint(o.table, rel(madeBy), o.backend)}`,
+      rel(madeBy),
     );
   }
 
@@ -808,9 +852,10 @@ export function placeCreateMigration(o: PlaceOptions): CreatePlacement {
     const registry = o.backend === 'laravel-go' ? ` (and its entry in ${MIGRATIONS_DIR}/migrations.go)` : '';
     throw new MigrationOrderError(
       `The create migration of ${o.table} would have to run after ${rel(c)}, which creates ${cycle.table} (a table ${o.table} references), ` +
-        `and before it, since it needs ${o.table}: the two create migrations form a foreign-key cycle, and no file-name order runs. ` +
-        `${rel(c)} cannot have run yet (no migration creates ${o.table}). Delete it${registry}${snapshot}, then generate the cycle together ` +
+        `and before it, since it needs ${o.table}: the two create migrations form a foreign-key cycle, and no file-name order runs.`,
+      `${rel(c)} cannot have run yet (no migration creates ${o.table}). Delete it${registry}${snapshot}, then generate the cycle together ` +
         '(`udo gen udo/`): it creates both tables and adds a nullable key of the cycle in a migration of its own.',
+      rel(c),
     );
   }
   const between = `and after ${parents.map((p) => rel(p.creator)).join(', ')}, which ${parents.length === 1 ? 'creates a table' : 'create tables'} it references, and no second is free between them`;
@@ -823,7 +868,9 @@ export function placeCreateMigration(o: PlaceOptions): CreatePlacement {
   if (foreign.length > 0) {
     throw new MigrationOrderError(
       `The create migration of ${o.table} must run before ${foreign.map(rel).join(', ')}, which ${foreign.length === 1 ? 'needs' : 'need'} it, ` +
-        `${between}. udo gen re-dates only its own migrations: give ${foreign.length === 1 ? 'that file' : 'those files'} a later stamp by hand, then run udo gen again.`,
+        `${between}.`,
+      `udo gen re-dates only its own migrations: give ${foreign.length === 1 ? 'that file' : 'those files'} a later stamp by hand, then run udo gen again.`,
+      rel(foreign[0]!),
     );
   }
   // A moved migration ran if an earlier migration made what it needs (a table
@@ -835,7 +882,9 @@ export function placeCreateMigration(o: PlaceOptions): CreatePlacement {
       if (maker) {
         throw new MigrationOrderError(
           `The create migration of ${o.table} must run before ${rel(m)}, which needs ${t}, ${between}, so udo gen would re-date ${rel(m)}. ` +
-            `It will not: ${rel(maker)} creates ${t} before it, so it may well have run. If you are sure no database has run it, ${byHand}, then run udo gen again: it dates the ${o.table} create migration between them.`,
+            `It will not: ${rel(maker)} creates ${t} before it, so it may well have run.`,
+          `If you are sure no database has run it, ${byHand}, then run udo gen again: it dates the ${o.table} create migration between them.`,
+          rel(m),
         );
       }
     }
@@ -859,8 +908,9 @@ export function placeCreateMigration(o: PlaceOptions): CreatePlacement {
     throw new MigrationOrderError(
       `The create migration of ${o.table} must run before ${[...dependents].map(rel).join(', ')}, which ${dependents.length === 1 ? 'needs' : 'need'} it, ` +
         `${between}, so udo gen would re-date ${moved.size === 1 ? 'that migration' : 'those migrations'}. It will not: ${rel(d)} ${why}, ` +
-        `so it may ${d.time >= first ? 'need a table the re-dated migrations create, and would end up before them' : `already create ${o.table}, in which case they may have run`}. ` +
-        `Spell out the table names in that migration, or ${byHand}, then run udo gen again: it dates the ${o.table} create migration between them.`,
+        `so it may ${d.time >= first ? 'need a table the re-dated migrations create, and would end up before them' : `already create ${o.table}, in which case they may have run`}.`,
+      `Spell out the table names in that migration, or ${byHand}, then run udo gen again: it dates the ${o.table} create migration between them.`,
+      rel(d),
     );
   }
 
@@ -870,9 +920,10 @@ export function placeCreateMigration(o: PlaceOptions): CreatePlacement {
     throw new MigrationOrderError(
       `The create migration of ${o.table} must run before ${[...dependents].map(rel).join(', ')}, which ${dependents.length === 1 ? 'needs' : 'need'} it, ` +
         `${between}, so udo gen would re-date ${moved.size === 1 ? 'that migration' : 'those migrations'}. It will not: the app's database is SQLite (${o.database.said}), ` +
-        `which accepts a foreign key to a table that does not exist yet, so ${moved.size === 1 ? 'it' : 'they'} may well have run already, and a re-dated copy would stop the next migrate. ` +
-        `${byHand.charAt(0).toUpperCase()}${byHand.slice(1)}, then run udo gen again: it dates the ${o.table} create migration between them. ` +
+        `which accepts a foreign key to a table that does not exist yet, so ${moved.size === 1 ? 'it' : 'they'} may well have run already, and a re-dated copy would stop the next migrate.`,
+      `${byHand.charAt(0).toUpperCase()}${byHand.slice(1)}, then run udo gen again: it dates the ${o.table} create migration between them. ` +
         `A development database that has run them then needs rebuilding (${freshCommand(o.backend)}).`,
+      rel([...moved][0]!),
     );
   }
 

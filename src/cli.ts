@@ -18,6 +18,7 @@ import {
   type ArtifactContext,
 } from './generate/adapter.js';
 import { diffUdo, type UdoDiff } from './generate/migration-alter.js';
+import { MigrationOrderError } from './generate/migration-order.js';
 import { readSnapshot, writeSnapshot } from './generate/snapshot.js';
 import { CheckInputError, checkProject } from './generate/check.js';
 import {
@@ -400,6 +401,15 @@ program
         const file = docs.find((d) => d.doc.resource === e.resource)?.path ?? null;
         out.errors(
           [plainDiagnostic('schema', e.message, { file, path: e.pointer, hint: `${e.hint} Nothing was written.` })],
+          `${kleur.red('✗')} ${kleur.bold('Cannot generate')} (nothing was written):`,
+        );
+        return out.finish(1);
+      }
+      if (e instanceof MigrationOrderError && e.hint) {
+        // About one UDO's create migration (the message names the migration): name the UDO, with the way out as the fix.
+        const file = docs.find((d) => d.doc.resource === e.resource)?.path ?? null;
+        out.errors(
+          [plainDiagnostic('generate', e.problem, { file, hint: `${e.hint} Nothing was written.` })],
           `${kleur.red('✗')} ${kleur.bold('Cannot generate')} (nothing was written):`,
         );
         return out.finish(1);

@@ -124,7 +124,7 @@ columns its rows carry beyond the two keys (docs/specs/01-pivot-tables.md).
 | `migration` | `boolean` | no | false: the table is created elsewhere (a hand-written migration), so udo gen writes none. Default true. |
 | `foreignPivotKey` | `string` | no | The pivot column holding the declaring model's id. Default: its snake_case name with `_id`. |
 | `relatedPivotKey` | `string` | no | The pivot column holding the related model's id. Default: its snake_case name with `_id`. |
-| `sync` | `PivotSync[]` | no | How the API writes the relation (docs/WIRE.md section 5.4). `payload`: the declaring resource's store and update bodies carry the related ids and sync them in the same transaction. `endpoint`: PUT, POST and DELETE on `/api/{table}/{key}/{relation}` sync, attach and detach. Default `[]`: no write path, since writing a relation is an authorisation decision. |
+| `sync` | `PivotSync[]` | no | How the API writes the relation (docs/WIRE.md section 5.4). `payload`: the declaring resource's store and update bodies carry the relation and sync it in the same transaction, under `{singular}_ids` as a list of related ids (`author_ids` for `authors`), or, when the pivot declares columns, under the relation in snake_case as a list of `{id, ...pivot columns}` items (`labels`). `endpoint`: PUT, POST and DELETE on `/api/{table}/{key}/{relation}`, the table and the relation in kebab-case (`/api/team-members/{key}/project-roles`), sync, attach and detach; they are offered even under `writes: "readonly"`, since `sync` opts into them explicitly. Every related id must be a row the caller may see: under the related resource's `ownedBy`, one the caller owns. Default `[]`: no write path, since writing a relation is an authorisation decision. |
 
 ## `PivotSync`
 

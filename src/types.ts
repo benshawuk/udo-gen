@@ -150,10 +150,17 @@ export interface UdoPivot {
   relatedPivotKey?: string;
   /**
    * How the API writes the relation (docs/WIRE.md section 5.4). `payload`: the
-   * declaring resource's store and update bodies carry the related ids and
-   * sync them in the same transaction. `endpoint`: PUT, POST and DELETE on
-   * `/api/{table}/{key}/{relation}` sync, attach and detach. Default `[]`: no
-   * write path, since writing a relation is an authorisation decision.
+   * declaring resource's store and update bodies carry the relation and sync
+   * it in the same transaction, under `{singular}_ids` as a list of related
+   * ids (`author_ids` for `authors`), or, when the pivot declares columns,
+   * under the relation in snake_case as a list of `{id, ...pivot columns}`
+   * items (`labels`). `endpoint`: PUT, POST and DELETE on
+   * `/api/{table}/{key}/{relation}`, the table and the relation in kebab-case
+   * (`/api/team-members/{key}/project-roles`), sync, attach and detach; they
+   * are offered even under `writes: "readonly"`, since `sync` opts into them
+   * explicitly. Every related id must be a row the caller may see: under the
+   * related resource's `ownedBy`, one the caller owns. Default `[]`: no write
+   * path, since writing a relation is an authorisation decision.
    */
   sync?: PivotSync[];
 }

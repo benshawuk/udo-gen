@@ -676,7 +676,7 @@ func SearchTerm(r *web.Request) (string, bool) {
 // each component decoded as urldecode does, a key's leading spaces dropped,
 // the last q or q[...] key deciding (an array is no term), then trimmed as
 // Str::trim trims. It reports false when there is none, it is an array, it is
-// not valid UTF-8, or it is blank once trimmed.
+// not valid UTF-8, it is blank once trimmed, or it holds a NUL.
 func queryTerm(query string) (string, bool) {
 	term, found := "", false
 	for _, pair := range strings.Split(query, "&") {
@@ -693,6 +693,10 @@ func queryTerm(query string) (string, bool) {
 		return "", false
 	}
 	term = strings.TrimFunc(term, trimmed)
+	// A NUL inside the term is no term: PostgreSQL refuses it in text.
+	if strings.ContainsRune(term, 0) {
+		return "", false
+	}
 
 	return term, term != ""
 }

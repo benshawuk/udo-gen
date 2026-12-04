@@ -38,8 +38,9 @@ abstract class <%= it.resource %>ControllerBase extends Controller
 <% } %><% if (it.defaultSortColumn) { %>        $query->orderBy('<%= it.defaultSortColumn %>', '<%= it.defaultSortDirection %>');
 <% } %><% if ((it.search || []).length > 0) { %>        $search = request()->query('q');
         // A term as Laravel's input normalisation leaves it: text, not blank,
-        // and valid UTF-8; anything else searches nothing (docs/WIRE.md 10.1).
-        $searching = is_string($search) && $search !== '' && mb_check_encoding($search, 'UTF-8');
+        // valid UTF-8 and with no NUL, which PostgreSQL refuses in text;
+        // anything else searches nothing (docs/WIRE.md 10.1).
+        $searching = is_string($search) && $search !== '' && mb_check_encoding($search, 'UTF-8') && ! str_contains($search, "\0");
         if ($searching) {
             // Any search column contains the term, case folded by the
             // database on both sides. The binary collation keeps MySQL and

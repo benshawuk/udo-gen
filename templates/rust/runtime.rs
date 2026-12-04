@@ -473,7 +473,7 @@ pub fn search_term(request: &Request) -> Option<String> {
 /// The search term of a raw query string, read as PHP reads it: each component decoded as
 /// `urldecode` does, a key's leading spaces dropped, the last `q` or `q[...]` key deciding (an
 /// array is no term), then trimmed as `Str::trim` trims. `None` when there is none, it is an
-/// array, it is not valid UTF-8, or it is blank once trimmed.
+/// array, it is not valid UTF-8, it is blank once trimmed, or it holds a NUL.
 fn query_term(query: &str) -> Option<String> {
     let mut term = None;
     for pair in query.split('&') {
@@ -488,7 +488,8 @@ fn query_term(query: &str) -> Option<String> {
     }
     let term = String::from_utf8(term?).ok()?;
     let term = term.trim_matches(trimmed);
-    (!term.is_empty()).then(|| term.to_owned())
+    // A NUL inside the term is no term: PostgreSQL refuses it in text.
+    (!term.is_empty() && !term.contains('\0')).then(|| term.to_owned())
 }
 
 /// What Laravel's `Str::trim` strips from both ends of input: whitespace and the invisible
@@ -1046,6 +1047,9 @@ mod tests {
         assert_eq!(query_term("q=%E2%80%8B"), None);
         assert_eq!(query_term("q=%FF"), None);
         assert_eq!(query_term("q=%20%20"), None);
+        // A NUL inside the term is no term; at either end it is trimmed.
+        assert_eq!(query_term("q=a%00b"), None);
+        assert_eq!(query_term("q=%00a%00").as_deref(), Some("a"));
         assert_eq!(query_term("page=2"), None);
     }
 

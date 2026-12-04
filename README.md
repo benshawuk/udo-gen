@@ -118,15 +118,25 @@ comes after the ones its `foreignId ... references` point at (ties by name;
 references to tables outside the batch, like `users`, to the resource's own
 table, from or to a type-only description, and from or to a table whose create
 migration already exists are ignored: none of them constrains the order of new
-create migrations). Each resource that writes a new create migration gets its
-own second of the run's clock, so the migrations run in that order; one whose
-create migration already exists keeps it and takes no second. The clock starts
-at now, or a second past the newest migration already there when that is
-later, so a run straight after another never dates a migration among the last
-run's (every backend, `udo migrate` too); a new table that an existing create
-migration already references is dated a second before it. A `belongsToMany`
-pivot migration is dated after both of its tables. The frontend manifests are
-written once, after the last resource.
+create migrations). Each new migration is dated a second past the newest
+migration already there, or now when that is later, so the create migrations
+come out a second apart in that order and a run straight after another never
+dates a migration among the last run's (every backend, `udo migrate` too); a
+resource whose create migration already exists keeps it and takes no second.
+Stamps are compared as stamps, so a run during the autumn clock change still
+sorts after the hour's earlier stamps.
+
+Every new create migration keeps one order rule: it runs after the create
+migrations of the tables it references, and before every migration already
+waiting for its table (a child generated before its parent). It takes the
+second just before the earliest of those; when no second is free there (the
+child sorts before a table the new one needs), the waiting migrations cannot
+have run, so they are re-dated after it (`DELETE` and `WRITE` in the plan, the
+Go `migrations.All` entries renamed with them). `udo check` verifies the same
+rule over the whole migrations folder on every backend: a migration dated
+before a table it references or changes is an error, whatever made it. A
+`belongsToMany` pivot migration is dated after both of its tables. The
+frontend manifests are written once, after the last resource.
 
 A foreign-key cycle among new tables (`teams.owner_id -> users`,
 `users.current_team_id -> teams`) is broken at a nullable key: that key is
@@ -134,7 +144,9 @@ left out of its table's create migration and added, after every create
 migration of the batch, by a migration of its own (what `udo migrate` writes
 for an added column), and the snapshot then holds the whole UDO. Only a cycle
 whose keys are all required (or in a composite index) is an error, since no
-row of it could ever be inserted first: make one key nullable. A batch is all
+row of it could ever be inserted first: make one key nullable. Generate a
+cycle's members together: `udo gen udo/Team.udo.json` on its own refuses while
+a UDO beside it closes a cycle with tables not created yet. A batch is all
 or nothing: it is planned in full, writing nothing, before any file is
 written, so a resource that cannot be generated stops the run with nothing
 written.
@@ -167,7 +179,10 @@ as `UNCHANGED` and keep their modification time.
 
 Use `--force` after changing a template or upgrading udo-gen: it re-emits the
 create migration over the same filename, so the migration keeps its place in the
-run order (re-run it only if it has not been applied yet). Reach for
+run order (re-run it only if it has not been applied yet). A column a later
+migration of the table adds (a cycle's deferred key, a `udo migrate` change) is
+left out of it, so nothing is added twice, and a create migration whose table a
+later migration drops, renames or changes columns of is left as it is. Reach for
 `--force-scaffold` only when you genuinely want a fresh scaffold.
 
 ## New project in five minutes

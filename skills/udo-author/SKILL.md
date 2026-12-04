@@ -356,6 +356,9 @@ line, stage, message, hint }] }` (`init` gives each file `what` instead of `reas
 | `unknown property: 'requird'` | the hint names the property meant; rename it |
 | `must be equal to one of the allowed values` | use one of the listed values (the hint picks the closest) |
 | `Foreign keys form a cycle: A -> B -> A, and every key in it is required` | make one key in the cycle nullable: gen then creates the tables and adds that key in a migration of its own (a cycle with a nullable key needs nothing) |
+| `X is in a foreign-key cycle with Y` (single-file gen) | generate the directory: `udo gen udo/` |
+| `... has a foreign key to X, which ... creates after it` (check) | a migration is dated before a table it needs: follow the fix printed (re-date it, or delete both and `udo gen udo/`) |
+| `the two create migrations form a foreign-key cycle` | delete the file it names (it cannot have run) and its snapshot, then `udo gen udo/` |
 | `relation ... targets X, which no checked UDO describes` (check) | add a UDO for X, or a `typeOnly` one for a model the app owns |
 | `the UDO's columns differ from its snapshot` | `udo migrate udo/`, then the backend migrate |
 | `No snapshot found for X` | `udo gen` the resource first |
@@ -369,7 +372,7 @@ line, stage, message, hint }] }` (`init` gives each file `what` instead of `reas
 | Rust: `src/models/mod.rs already declares mod user` | describe the app's `User` as `typeOnly`, or name the resource differently over the same table |
 | Go/Rust build: a missing method or hook after adding an append or resource field | add it to the scaffold-once file; `udo gen` printed the signature |
 | `fieldX() is not written yet, so every X endpoint fails (500)` | write that resource-field hook (file named in the warning) |
-| PHP: `has no accessor for the appended value x, so the API sends null` | add the accessor gen printed to `app/Models/{R}.php` |
+| PHP: `has no accessor for the appended value x, so the API sends null` | add the accessor gen printed to `app/Models/{R}.php` (or a trait it uses) |
 | `The generated API is public` | add auth (see "Auth") |
 | `SKIP-EXIST ...` | not an error: a scaffold-once file you own |
 

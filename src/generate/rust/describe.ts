@@ -321,7 +321,7 @@ export function columnCast(resource: string, name: string, field: UdoField): 'ha
   );
 }
 
-function describeColumn(resource: string, name: string, field: UdoField, serverManaged: Set<string>): RustColumn {
+export function describeColumn(resource: string, name: string, field: UdoField, serverManaged: Set<string>): RustColumn {
   const nullable = field.nullable === true;
   let { base, imports } = rustType(field.type);
   let enumType: RustEnum | undefined;

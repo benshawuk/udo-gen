@@ -171,7 +171,7 @@ export const RESERVED_PIVOT_COLUMNS = ['id', 'created_at', 'updated_at', 'delete
  * it, so an encrypted or hashed pivot column would reach the client as
  * plaintext from one backend and ciphertext from another.
  */
-const UNSUPPORTED_PIVOT_FACETS = ['hidden', 'inResource', 'belongsTo', 'references', 'onDelete', 'renamedFrom', 'format', 'cast'] as const;
+const UNSUPPORTED_PIVOT_FACETS = ['hidden', 'inResource', 'belongsTo', 'references', 'onDelete', 'format', 'cast'] as const;
 
 const FACET_REASON: Partial<Record<(typeof UNSUPPORTED_PIVOT_FACETS)[number], string>> = {
   cast: 'a pivot column cannot have cast: only the Laravel backend could apply it, so the Go and Rust backends would send and store a different value; give the column its type and nothing more',
@@ -208,6 +208,13 @@ export function pivotProblems(doc: UdoDocument): string[] {
         ([other, r]) => other !== name && r.type === 'belongsToMany' && pivotSpec(doc, other, r).sync.includes('payload') && payloadKey(pivotSpec(doc, other, r)) === key,
       );
       if (clash || twin) problems.push(`${where}/sync: the payload key '${key}' is already ${clash ? 'a field' : "another relation's payload key"}`);
+    }
+    if (spec.sync.length > 0) {
+      for (const [column, field] of spec.columns) {
+        if (field.type === 'json' || field.type === 'binary') {
+          problems.push(`${where}/columns/${column}: a ${field.type} pivot column cannot be written through sync yet; drop sync, or write the relation by hand`);
+        }
+      }
     }
     if (spec.sync.includes('endpoint') && (doc.controller === 'custom')) {
       problems.push(`${where}/sync: endpoint routes go through the generated controller, which controller: "custom" turns off`);

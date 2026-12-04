@@ -17,6 +17,7 @@ import {
   type PlannedAction,
 } from './adapter.js';
 import type { UdoDiff } from './migration-alter.js';
+import type { PivotChange } from './pivot-migrate.js';
 import './adapters/index.js';
 
 export type { ActionKind, PlannedAction } from './adapter.js';
@@ -245,6 +246,22 @@ export async function planMigration(
     options: {},
   };
   return backend.migrate(ctx, snapshot, diff, createEmitHelpers(dryRun));
+}
+
+/**
+ * Plan (and, unless dry-run, write) the alter migrations of a UDO's pivot
+ * tables for `udo migrate` (docs/specs/01-pivot-tables.md): each changed
+ * pivot is handed to the backend's `migrate` hook as a table of its own.
+ */
+export async function planPivotMigrations(
+  changes: PivotChange[],
+  options: MigrateOptions,
+): Promise<PlannedAction[]> {
+  const actions: PlannedAction[] = [];
+  for (const change of changes) {
+    actions.push(...(await planMigration(change.after, change.before, change.diff, options)));
+  }
+  return actions;
 }
 
 async function emitArtifact(

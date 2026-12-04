@@ -559,6 +559,32 @@ where
     }
 }
 
+/// A failing key's place among `rules`, the input's rule keys in Laravel's order (docs/WIRE.md
+/// section 5.4): a list index stands for `*`, and the keys of one rule follow their first index,
+/// so every item's id comes before every item's first pivot column.
+pub fn rule_position(field: &str, rules: &[&str]) -> usize {
+    let mut index = 0;
+    let mut seen = false;
+    let pattern: Vec<&str> = field
+        .split('.')
+        .map(|segment| match segment.parse::<usize>() {
+            Ok(n) => {
+                if !seen {
+                    index = n.min(999_999);
+                    seen = true;
+                }
+                "*"
+            }
+            Err(_) => segment,
+        })
+        .collect();
+    let pattern = pattern.join(".");
+    rules
+        .iter()
+        .position(|rule| *rule == pattern)
+        .map_or(usize::MAX, |rank| rank * 1_000_000 + index)
+}
+
 fn in_field_order(errors: &InvalidInput, position: fn(&str) -> usize) -> InvalidInput {
     let mut entries: Vec<_> = errors.errors().iter().collect();
     entries.sort_by_key(|(name, _)| position(name));

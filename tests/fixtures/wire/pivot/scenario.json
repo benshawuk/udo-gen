@@ -6,7 +6,7 @@
   "tenantId": 3,
   "clock": "2026-05-02T10:00:00Z",
   "tables": [
-    ["organisations", [{ "id": 3, "code": "SCC" }, { "id": 4, "code": "abc" }]],
+    ["organisations", [{ "id": 3, "name": "Organisation 3", "code": "SCC" }, { "id": 4, "name": "Organisation 4", "code": "abc" }]],
     [
       "authors",
       [

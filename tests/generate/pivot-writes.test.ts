@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { planAndGenerate, type PlannedAction } from '../../src/generate/index.js';
 import { renderControllerBase } from '../../src/generate/controller-base.js';
@@ -350,5 +350,52 @@ describe('relation writes: laravel-go', () => {
     const { root } = await generateAll('laravel-go');
     const out = spawnSync('gofmt', ['-l', 'handlers', 'models', 'udogen', 'routes'], { cwd: root, encoding: 'utf8' });
     expect(out.stdout.trim()).toBe('');
+  });
+});
+
+describe('relation writes: laravel-rust', () => {
+  it('names the join keys of a self relation, on its join row\'s relation', async () => {
+    const { root } = await generateAll('laravel-rust');
+    const model = readFileSync(join(root, 'src/models/generated/author.rs'), 'utf8');
+    expect(model).toContain('#[belongs_to_many(foreign_join_key = "follower_id", related_join_key = "followed_id")]');
+    expect(model).toContain('pub follows: BelongsToMany<Author, AuthorFollowsPivot>,');
+  });
+
+  it('takes the payload\'s relations out of the input and writes them in the row\'s transaction', async () => {
+    const { root } = await generateAll('laravel-rust');
+    const input = readFileSync(join(root, 'src/http/handlers/generated/boards_input.rs'), 'utf8');
+    expect(input).toContain('    #[fill(skip)]\n    #[validate(invalid = "The :attribute field must be an array.")]\n    pub labels: Sometimes<Vec<LabelsItem>>,');
+    expect(input).toContain('#[laravel::input(fills = BoardLabelsPivot)]');
+    expect(input).toContain('pub struct AuthorsIdInTenant;');
+    expect(input).toContain('            record.labels().sync(labels_links(list)).await?;');
+    expect(input).toContain('runtime::rule_position(');
+    const handlers = readFileSync(join(root, 'src/http/handlers/generated/boards.rs'), 'utf8');
+    expect(handlers).toContain('    let relations = input.take_relations();');
+    expect(handlers).toContain('        relations.write(&created).await?;');
+    expect(handlers).toContain('pub async fn sync_labels(request: Request) -> laravel::Result<Json<Value>> {');
+    expect(handlers).toContain('record.labels().update_join_row(id, values).await?;');
+    const routes = readFileSync(join(root, 'src/routes/udo.rs'), 'utf8');
+    expect(routes).toContain('route.put("/boards/{board}/labels", boards::sync_labels);');
+    expect(routes).toContain('route.delete("/authors/{author}/follows", authors::detach_follows);');
+  });
+
+  const rustfmt = (() => {
+    const devHome = process.env.UDO_GEN_DEV_HOME ?? join(homedir(), '.cache', 'udo-gen-dev');
+    const env = { ...process.env, RUSTUP_HOME: join(devHome, 'rustup'), CARGO_HOME: join(devHome, 'cargo') };
+    for (const [cmd, e] of [[join(devHome, 'cargo', 'bin', 'rustfmt'), env], ['rustfmt', process.env]] as const) {
+      if (spawnSync(cmd, ['--version'], { env: e }).status === 0) return { cmd, env: e };
+    }
+    return null;
+  })();
+  it.runIf(rustfmt !== null)('writes Rust exactly as rustfmt would', async () => {
+    const { root } = await generateAll('laravel-rust');
+    const rust = files(join(root, 'src')).filter((f) => f.endsWith('.rs') && /generated|routes/.test(f));
+    expect(rust.length).toBeGreaterThan(5);
+    for (const file of rust) {
+      const source = readFileSync(file, 'utf8');
+      const res = spawnSync(rustfmt!.cmd, ['--edition', '2024', '--config', 'max_width=120'], { input: source, env: rustfmt!.env, encoding: 'utf8' });
+      expect(res.status, `${file}: ${res.stderr}`).toBe(0);
+      expect(res.stdout, file).toBe(source);
+    }
   });
 });

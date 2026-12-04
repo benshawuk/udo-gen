@@ -5,6 +5,18 @@ import { Eta } from 'eta';
 import type { ProjectConfig } from '../../config.js';
 import { snakeToPascal } from '../../utils/naming.js';
 import { describe, NUMERIC_TYPES, STRING_TYPES, type RustColumn, type RustRelation, type RustResource } from './describe.js';
+import {
+  idsBody,
+  itemsBody,
+  linksFn,
+  payloadInputFields,
+  payloadRuleOrder,
+  relationInputItems,
+  rustEndpointWrites,
+  rustPayloadWrites,
+  rustPivotWrites,
+  rulePositionCall,
+} from './pivot-writes.js';
 import { CALL_WIDTH, MAX_WIDTH, assign, assignCall, attribute, call, chain, fieldIdent, letChain, letClosure, str, useBlock } from './syntax.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -378,21 +390,34 @@ function inputStruct(r: RustResource, update: boolean, warnings: InputWarning[])
     if (c.serverManaged || c.udo.type === 'binary') continue;
     // The route key is fixed once created: an update drops it unread.
     if (update && c === r.routeKey) continue;
-    const required = c.udo.required === true;
-    const sometimes = update || !required;
-    const type = sometimes ? `Sometimes<${c.inputRust}>` : c.inputRust;
-    const lead: string[] = [];
-    if (!sometimes) lead.push('required');
-    else if (!c.nullable || (update && required)) lead.push(`required.message(${str(c.invalid)})`);
-    const args = [...lead, ...derivedRules(r, c, update, warnings), `invalid = ${str(c.invalid)}`];
-    if (c.ident !== c.name) lines.push(`    #[serde(rename = ${str(c.name)})]`);
-    // The framework hashes a `String` into a `PasswordHash` column but has no fill from an
-    // `Option<String>`, so the handlers hash a nullable `hashed` field themselves.
-    if (hashedByHandler(c)) lines.push('    #[fill(skip)]');
-    lines.push(...attribute('    ', 'validate', args));
-    lines.push(`    pub ${c.ident}: ${type},`);
+    lines.push(...columnField(r, c, update, warnings));
   }
+  // The relations the body writes (docs/WIRE.md 5.4), never filled onto the row.
+  lines.push(...payloadInputFields(r));
   lines.push('}');
+  return lines;
+}
+
+/**
+ * One column of an input: `T` with `required` when required on create, else `Sometimes<T>`,
+ * whose `required.message` makes a present null fail the type rule when the column is not
+ * nullable (WIRE 8.2); then the derived rules and the type's `invalid` message.
+ */
+function columnField(r: RustResource, c: RustColumn, update: boolean, warnings: InputWarning[]): string[] {
+  const lines: string[] = [];
+  const required = c.udo.required === true;
+  const sometimes = update || !required;
+  const type = sometimes ? `Sometimes<${c.inputRust}>` : c.inputRust;
+  const lead: string[] = [];
+  if (!sometimes) lead.push('required');
+  else if (!c.nullable || (update && required)) lead.push(`required.message(${str(c.invalid)})`);
+  const args = [...lead, ...derivedRules(r, c, update, warnings), `invalid = ${str(c.invalid)}`];
+  if (c.ident !== c.name) lines.push(`    #[serde(rename = ${str(c.name)})]`);
+  // The framework hashes a `String` into a `PasswordHash` column but has no fill from an
+  // `Option<String>`, so the handlers hash a nullable `hashed` field themselves.
+  if (hashedByHandler(c)) lines.push('    #[fill(skip)]');
+  lines.push(...attribute('    ', 'validate', args));
+  lines.push(`    pub ${c.ident}: ${type},`);
   return lines;
 }
 
@@ -436,6 +461,11 @@ function inputParts(r: RustResource): { imports: Set<string>; items: string; war
   }
   const fields = r.columns.filter((c) => !c.serverManaged && c.udo.type !== 'binary');
   const positions = fields.map((c, i) => `        ${str(c.name)} => ${i},`);
+  const relationItems = relationInputItems(r, imports, (c, required) => columnField(r, c, !required, []));
+  for (const rule of ['StrictBoolean', 'TimeOfDay', 'JsonArray']) {
+    if (relationItems.join('\n').includes(rule)) imports.add(`crate::udo::runtime::${rule}`);
+  }
+  if (rustPivotWrites(r).length > 0 && relationItems.join('').includes('Sometimes')) imports.add('laravel::validation::Sometimes');
   const wireInput = (name: string) =>
     [
       `impl runtime::WireInput for ${name}${r.resource} {`,
@@ -448,16 +478,25 @@ function inputParts(r: RustResource): { imports: Set<string>; items: string; war
     [...store, '', ...update].join('\n'),
     wireInput('Store'),
     wireInput('Update'),
-    [
-      '/// Each field\'s place in the UDO, the order a 422 body lists failing fields in.',
-      'fn position(field: &str) -> usize {',
-      '    match field {',
-      ...positions,
-      '        _ => usize::MAX,',
-      '    }',
-      '}',
-    ].join('\n'),
+    rustPayloadWrites(r).length > 0
+      ? [
+          "/// Each key's place among the rules, the order a 422 body lists failing keys in: the fields in",
+          '/// UDO order, then the relations, every item of a rule before the next rule (WIRE 5.4).',
+          'fn position(field: &str) -> usize {',
+          ...rulePositionCall('    ', payloadRuleOrder(r, fields.map((c) => c.name))),
+          '}',
+        ].join('\n')
+      : [
+          '/// Each field\'s place in the UDO, the order a 422 body lists failing fields in.',
+          'fn position(field: &str) -> usize {',
+          '    match field {',
+          ...positions,
+          '        _ => usize::MAX,',
+          '    }',
+          '}',
+        ].join('\n'),
     ...tenantRules,
+    ...relationItems,
   ];
   return { imports, items: items.join('\n\n'), warnings };
 }
@@ -831,12 +870,15 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
     ...(r.ownedBy ? [`    create = create.${column(r.ownedBy).ident}(${keyFor(r.ownedBy, 'user')});`] : []),
     ...setHashed('create', true),
   ];
+  const payload = rustPayloadWrites(r).length > 0;
   const store = [
     `/// \`POST /api${r.path}\``,
     'pub async fn store(request: Request) -> laravel::Result<(StatusCode, Json<Value>)> {',
     ...tenantLine,
     ...userLine(true),
-    ...assign('    ', `let input: Store${R}`, `wire::validate(&request, ${validateTenant}).await?`),
+    ...assign('    ', `let ${payload ? 'mut ' : ''}input: Store${R}`, `wire::validate(&request, ${validateTenant}).await?`),
+    // The relations the body names are written in the row's transaction (WIRE 5.4).
+    ...(payload ? ['    let relations = input.take_relations();'] : []),
     ...hashLines(true),
     ...(r.issue
       ? [
@@ -846,15 +888,32 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
           ...assign('        ', 'let reference', `issue_reference(tx${r.issue.tenant ? ', tenant' : ''}).await?`),
           `        let ${managed.length > 0 ? 'mut ' : ''}create = ${R}::create().fill(input);`,
           ...managed.map((l) => `    ${l}`),
-          `        create.${r.routeKey!.ident}(reference).await`,
+          ...(payload
+            ? [
+                `        let created = create.${r.routeKey!.ident}(reference).await?;`,
+                '        relations.write(&created).await?;',
+                '        Ok(created)',
+              ]
+            : [`        create.${r.routeKey!.ident}(reference).await`]),
           '    })',
           '    .await?;',
         ]
-      : [
-          `    let ${managed.length > 0 ? 'mut ' : ''}create = ${R}::create().fill(input);`,
-          ...managed,
-          '    let created = create.await?;',
-        ]),
+      : payload
+        ? [
+            `    let ${managed.length > 0 ? 'mut ' : ''}create = ${R}::create().fill(input);`,
+            ...managed,
+            '    let created = laravel::db::transaction(async |_| {',
+            '        let created = create.await?;',
+            '        relations.write(&created).await?;',
+            '        Ok(created)',
+            '    })',
+            '    .await?;',
+          ]
+        : [
+            `    let ${managed.length > 0 ? 'mut ' : ''}create = ${R}::create().fill(input);`,
+            ...managed,
+            '    let created = create.await?;',
+          ]),
     `    let record = ${R}::find_or_fail(created.id).await?;`,
     `    Ok((StatusCode::CREATED, wire::wrap(${res('&record')})))`,
     '}',
@@ -864,11 +923,27 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
     'pub async fn update(request: Request) -> laravel::Result<Json<Value>> {',
     ...find,
     ...lookup('mut record', false),
-    ...assign('    ', `let input: Update${R}`, `wire::validate(&request, ${validateTenant}).await?`),
+    ...assign('    ', `let ${payload ? 'mut ' : ''}input: Update${R}`, `wire::validate(&request, ${validateTenant}).await?`),
     ...owned('record'),
+    ...(payload ? ['    let relations = input.take_relations();'] : []),
     ...(hashed.length > 0
-      ? [...hashLines(false), '    let mut changes = record.update().fill(input);', ...setHashed('changes', false), '    changes.await?;']
-      : ['    record.update().fill(input).await?;']),
+      ? [
+          ...hashLines(false),
+          '    let mut changes = record.update().fill(input);',
+          ...setHashed('changes', false),
+          ...(payload
+            ? ['    laravel::db::transaction(async |_| {', '        changes.await?;', '        relations.write(&record).await', '    })', '    .await?;']
+            : ['    changes.await?;']),
+        ]
+      : payload
+        ? [
+            '    laravel::db::transaction(async |_| {',
+            '        record.update().fill(input).await?;',
+            '        relations.write(&record).await',
+            '    })',
+            '    .await?;',
+          ]
+        : ['    record.update().fill(input).await?;']),
     `    let record = ${R}::find_or_fail(${r.routeKey ? 'record.id' : 'key'}).await?;`,
     `    Ok(wire::wrap(${res('&record')}))`,
     '}',
@@ -886,9 +961,15 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
     '}',
   ];
   const writes = r.writes === 'open';
-  const actions = [index, show, ...(writes ? [store, update, destroy] : []), ...(writes && r.issue ? [issueReference(r)] : [])].map((a) =>
-    a.join('\n'),
-  );
+  const relationImports = new Set<string>();
+  const relationActions = relationHandlers(r, { find, lookup, owned, validateTenant, scope, hooks }, relationImports);
+  const actions = [
+    index,
+    show,
+    ...(writes ? [store, update, destroy] : []),
+    ...(writes && r.issue ? [issueReference(r)] : []),
+    ...relationActions,
+  ].map((a) => a.join('\n'));
 
   const imports = new Set([
     'laravel::db::Builder',
@@ -898,6 +979,7 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
     'crate::udo::runtime as wire',
   ]);
   if (byHand.length > 0) imports.add('serde_json::json');
+  relationImports.forEach((i) => imports.add(i));
   if (writes && r.issue) {
     imports.add('laravel::db::AnyTransaction');
     imports.add('laravel::db::Driver');
@@ -1094,5 +1176,114 @@ export function routeLines(doc: RustResource['doc'], config: ProjectConfig | und
       `${indent}route.delete(${str(member)}, ${m}::destroy);`,
     );
   }
+  // The relation writes (docs/WIRE.md section 5.4).
+  for (const w of rustEndpointWrites(r)) {
+    const path = str(`${member}/${w.write.segment}`);
+    for (const [verb, action] of [
+      ['put', 'sync'],
+      ['post', 'attach'],
+      ['delete', 'detach'],
+    ] as const) {
+      const line = `${indent}route.${verb}(${path}, ${m}::${action}_${w.snake});`;
+      lines.push(line.length <= MAX_WIDTH ? line : `${indent}route.${verb}(\n${indent}    ${path},\n${indent}    ${m}::${action}_${w.snake},\n${indent});`);
+    }
+  }
   return lines;
+}
+
+interface HandlerParts {
+  find: string[];
+  lookup: (binding: string, eager: boolean) => string[];
+  owned: (binding: string) => string[];
+  validateTenant: string;
+  scope: string;
+  hooks: { tenant: string; user: string };
+}
+
+/**
+ * The relation endpoints' handlers (docs/WIRE.md section 5.4): sync, attach and detach for each
+ * relation with `sync: ["endpoint"]`, each finding the row as show does (404 for one the API
+ * cannot see), validating its body, writing in a transaction and answering the relation's rows
+ * in related id order.
+ */
+function relationHandlers(r: RustResource, p: HandlerParts, imports: Set<string>): string[][] {
+  const writes = rustEndpointWrites(r);
+  if (writes.length === 0) return [];
+  imports.add('serde_json::json');
+  const R = r.resource;
+  const input = r.requestCustom ? `super::super::${r.module}` : `super::${r.module}_input`;
+  const out: string[][] = [];
+  for (const w of writes) {
+    imports.add(`crate::models::${w.rel.model}`);
+    const body = w.write.items ? itemsBody(w) : idsBody(w);
+    imports.add(`${input}::${body}`);
+    imports.add(`${input}::${idsBody(w)}`);
+    if (w.write.items) imports.add(`${input}::${linksFn(w)}`);
+    const member = `${r.path}/{${r.param}}/${w.write.segment}`;
+    const list = w.write.items ? `${linksFn(w)}(input.items)` : 'input.ids';
+    const head = (action: string, verb: string, what: string, type: string) => [
+      `/// \`${verb} /api${member}\`: ${what}`,
+      `pub async fn ${action}_${w.snake}(request: Request) -> laravel::Result<Json<Value>> {`,
+      ...p.find,
+      ...p.lookup('record', false),
+      ...p.owned('record'),
+      ...assign('    ', `let input: ${type}`, `wire::validate(&request, ${p.validateTenant}).await?`),
+    ];
+    const answer = `    ${w.snake}_answer(record.id${r.tenant ? ', tenant' : ''}).await`;
+    out.push([
+      ...head('sync', 'PUT', `the ${w.write.relation} become exactly the ones sent.`, body),
+      ...assign('    ', 'let links', list),
+      `    laravel::db::transaction(async |_| record.${w.snake}().sync(links).await).await?;`,
+      answer,
+      '}',
+    ]);
+    out.push([
+      ...head('attach', 'POST', `the ${w.write.relation} sent are added, and the pivot values of ones already there updated.`, body),
+      ...assign('    ', 'let links', list),
+      '    laravel::db::transaction(async |_| {',
+      `        let linked = record.${w.snake}().query().get().await?;`,
+      '        for link in links {',
+      ...(w.write.items
+        ? [
+            '            let (id, values) = link;',
+            '            if linked.iter().any(|row| row.id == id) {',
+            `                record.${w.snake}().update_join_row(id, values).await?;`,
+            '            } else {',
+            `                record.${w.snake}().attach((id, values)).await?;`,
+            '            }',
+          ]
+        : [
+            '            if !linked.iter().any(|row| row.id == link) {',
+            `                record.${w.snake}().attach(link).await?;`,
+            '            }',
+          ]),
+      '        }',
+      '        Ok(())',
+      '    })',
+      '    .await?;',
+      answer,
+      '}',
+    ]);
+    out.push([
+      ...head('detach', 'DELETE', `the ${w.write.relation} whose ids are sent are removed.`, idsBody(w)),
+      `    laravel::db::transaction(async |_| record.${w.snake}().detach(input.ids).await).await?;`,
+      answer,
+      '}',
+    ]);
+    const pivot = w.rel.pivot!;
+    const value = `wire::${w.rel.joinRow ? 'with_join_pivot' : 'with_pivot'}(rows, ${str(pivot[0])}, record.id, ${str(pivot[1])})`;
+    out.push([
+      `/// The ${w.write.relation} of a ${R} as they now are, in related id order, each in its related form`,
+      '/// with its pivot (docs/WIRE.md sections 5.3 and 5.4).',
+      `async fn ${w.snake}_answer(id: u64${r.tenant ? ', tenant: u64' : ''}) -> laravel::Result<Json<Value>> {`,
+      `    let mut query = ${R}::query().filter(${R}::id.eq(id));`,
+      ...call('    ', 'query = query.with', [`${R}::${w.snake}.query(move |rows| wire::related(${p.scope})(rows).order_by(${w.rel.model}::id))`], ';'),
+      '    let record = query.first().await?.ok_or_else(wire::not_found)?;',
+      `    let rows = record.${w.snake}.try_loaded().unwrap_or_default();`,
+      ...assign('    ', 'let data', value),
+      '    Ok(Json(json!({ "data": data })))',
+      '}',
+    ]);
+  }
+  return out;
 }

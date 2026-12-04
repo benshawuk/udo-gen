@@ -6,7 +6,7 @@ import { parseUdoFile } from './parse.js';
 import { documentWarnings } from './authoring/result.js';
 import { loadProjectConfig, type ProjectConfig } from './config.js';
 import { defaultTable } from './utils/naming.js';
-import { planAndGenerate, planMigration, type PlannedAction } from './generate/index.js';
+import { planAndGenerate, planMigration, planPivotMigrations, type PlannedAction } from './generate/index.js';
 import {
   backendNames,
   frontendNames,
@@ -16,7 +16,8 @@ import {
   type Adapter,
   type ArtifactContext,
 } from './generate/adapter.js';
-import { diffUdo } from './generate/migration-alter.js';
+import { diffUdo, type UdoDiff } from './generate/migration-alter.js';
+import { planPivotChanges, type PivotMigrationPlan } from './generate/pivot-migrate.js';
 import { readSnapshot, writeSnapshot } from './generate/snapshot.js';
 import { CheckInputError, checkProject } from './generate/check.js';
 import { relative, join, resolve } from 'node:path';
@@ -295,35 +296,48 @@ program
       console.error(`${kleur.red('✗')} ${e instanceof Error ? e.message : String(e)}`);
       process.exit(1);
     }
-    const hasAny =
-      diff.added.length + diff.renamed.length + diff.removed.length + diff.changed.length;
-    if (hasAny === 0) {
+    const count = (d: UdoDiff) => d.added.length + d.renamed.length + d.removed.length + d.changed.length;
+    // The UDO's pivot tables are diffed too, each against its relation in the snapshot.
+    let pivots: PivotMigrationPlan;
+    try {
+      pivots = planPivotChanges(snapshot, current, options.out);
+    } catch (e) {
+      console.error(`${kleur.red('✗')} ${e instanceof Error ? e.message : String(e)}`);
+      process.exit(1);
+    }
+    if (count(diff) === 0 && pivots.changes.length === 0) {
+      for (const w of pivots.warnings) console.log(`${kleur.yellow('!')} ${w}`);
+      if (pivots.warnings.length > 0 && !options.dryRun) writeSnapshot(options.out, current);
       console.log(`${kleur.dim('●')} No changes detected for ${current.resource}.`);
       return;
     }
 
     // Print diff summary
-    console.log(`${kleur.bold(current.resource)} - pending changes:`);
-    for (const a of diff.added) {
-      console.log(`  ${kleur.green('+ ADD ')} ${a.name} (${a.field.type})`);
-    }
-    for (const r of diff.renamed) {
-      console.log(`  ${kleur.cyan('~ MOVE')} ${r.from} -> ${r.to}`);
-    }
-    for (const r of diff.removed) {
-      console.log(`  ${kleur.red('- DROP')} ${r.name}`);
-    }
-    for (const c of diff.changed) {
-      const props = c.changes.map((cc) => cc.property).join(', ');
-      console.log(`  ${kleur.yellow('~ WARN')} ${c.name} (${props}) - manual ALTER required`);
-    }
+    const summary = (label: string, d: UdoDiff) => {
+      console.log(`${kleur.bold(label)} - pending changes:`);
+      for (const a of d.added) {
+        console.log(`  ${kleur.green('+ ADD ')} ${a.name} (${a.field.type})`);
+      }
+      for (const r of d.renamed) {
+        console.log(`  ${kleur.cyan('~ MOVE')} ${r.from} -> ${r.to}`);
+      }
+      for (const r of d.removed) {
+        console.log(`  ${kleur.red('- DROP')} ${r.name}`);
+      }
+      for (const c of d.changed) {
+        const props = c.changes.map((cc) => cc.property).join(', ');
+        console.log(`  ${kleur.yellow('~ WARN')} ${c.name} (${props}) - manual ALTER required`);
+      }
+    };
+    if (count(diff) > 0) summary(current.resource, diff);
+    for (const change of pivots.changes) summary(`${current.resource}.${change.spec.relation} (pivot ${change.spec.table})`, change.diff);
 
-    const plan = await planMigration(current, snapshot, diff, {
-      out: options.out,
-      dryRun: options.dryRun,
-      backend: backend.name,
-      config,
-    });
+    const migrateOptions = { out: options.out, dryRun: options.dryRun, backend: backend.name, config };
+    const plan = [
+      ...(count(diff) > 0 ? await planMigration(current, snapshot, diff, migrateOptions) : []),
+      ...(await planPivotMigrations(pivots.changes, migrateOptions)),
+    ];
+    for (const w of pivots.warnings) console.log(`${kleur.yellow('!')} ${w}`);
     const rel = (a: PlannedAction) => relative(options.out, a.path);
 
     if (options.dryRun) {

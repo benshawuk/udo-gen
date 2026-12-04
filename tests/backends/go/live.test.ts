@@ -334,7 +334,7 @@ describe.skipIf(!LIVE)('laravel-go live (UDO_LIVE_GO=1)', () => {
           return { status: res.status, body: (await res.json()) as { data?: unknown; errors?: Record<string, string[]> } };
         };
         // Author is not owned, nor are the authors it follows: no user is read, so no 500.
-        const followed = await call('PUT', '/api/authors/aut-2026-0001/follows', { ids: [2, 3] });
+        const followed = await call('PUT', '/api/authors/aut-2026-0001/follows', { items: [{ id: 2 }, { id: 3, muted: true }] });
         expect(followed.status, JSON.stringify(followed.body)).toBe(200);
         expect((followed.body.data as { id: number }[]).map((a) => a.id)).toEqual([2, 3]);
         expect((await call('GET', '/api/authors/aut-2026-0001')).status).toBe(200);

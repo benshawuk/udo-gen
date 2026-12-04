@@ -8,9 +8,11 @@ use App\Http\Controllers\Controller;
 <% if (it.emitWrites !== false) { %>use App\Http\Requests\<%= it.resource %>Request;
 <% } %>use App\Http\Resources\<%= it.resource %>Resource;
 use App\Models\<%= it.resource %>;
-<% if (it.emitWrites !== false) { %>use Illuminate\Http\JsonResponse;
+<% if (it.emitWrites !== false || (it.endpoints || []).length > 0) { %>use Illuminate\Http\JsonResponse;
+<% } %><% if ((it.endpoints || []).length > 0) { %>use Illuminate\Http\Request;
 <% } %>use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
-
+<% if (it.transactions) { %>use Illuminate\Support\Facades\DB;
+<% } %>
 /**
  * DO NOT EDIT.
  *
@@ -37,7 +39,7 @@ abstract class <%= it.resource %>ControllerBase extends Controller
         return <%= it.resource %>Resource::collection($query->paginate(<%= it.pageSize %>));
     }
 
-<% if (it.emitWrites !== false) { %>    public function store(<%= it.resource %>Request $request): JsonResponse
+<% if (it.emitWrites !== false && it.payload) { %><%~ it.payloadStore %><% } else if (it.emitWrites !== false) { %>    public function store(<%= it.resource %>Request $request): JsonResponse
     {
 <% if (it.ownedBy) { %>        $data = $request->validated();
         $data['<%= it.ownedBy %>'] = auth()->id();
@@ -63,8 +65,8 @@ abstract class <%= it.resource %>ControllerBase extends Controller
     {
 <% if (it.ownedBy) { %>        $this->authorizeOwnership($<%= it.modelVar %>);
 
-<% } %>        $<%= it.modelVar %>->update($request->validated());
-
+<% } %><% if (it.payload) { %><%~ it.payloadUpdate %><% } else { %>        $<%= it.modelVar %>->update($request->validated());
+<% } %>
         return new <%= it.resource %>Resource($<%= it.modelVar %>->fresh());
     }
 
@@ -76,7 +78,7 @@ abstract class <%= it.resource %>ControllerBase extends Controller
 
         return response()->json(['message' => '<%= it.resource %> deleted.']);
     }
-<% } %><% if (it.ownedBy) { %>
+<% } %><%~ it.pivotMethods || "" %><% if (it.ownedBy) { %>
     /**
      * 404 (not 403) for rows the caller does not own, so foreign ids are
      * indistinguishable from missing ones.

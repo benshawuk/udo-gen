@@ -5,6 +5,7 @@ import type { ProjectConfig } from '../config.js';
 import type { UdoDocument, UdoField, PrimitiveType } from '../types.js';
 import { routeKeyColumn, serverManagedColumns, tenantColumn, tenantParentValidation } from '../utils/doc.js';
 import { defaultTable, deriveBelongsTo, singularize } from '../utils/naming.js';
+import { payloadWrites, phpExists, phpRuleRows } from './pivot-writes.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const templateDir = resolve(here, '..', '..', 'templates');
@@ -135,6 +136,8 @@ export interface FormRequestContext {
   tenantScopedExists: boolean;
   /** True when at least one rule is a Rule::unique() object. */
   usesUniqueRule: boolean;
+  /** True when a relation write checks its ids through the related model (existsInTenantItem). */
+  tenantScopedItems: boolean;
 }
 
 /**
@@ -226,7 +229,17 @@ export function buildFormRequestContext(
       return { field: name, expression };
     });
 
-  return { resource: doc.resource, rows, tenantScopedExists, usesUniqueRule };
+  // The relations the body carries (`sync: ["payload"]`, docs/WIRE.md 5.4),
+  // after the fields: each optional, a list when sent, each id checked.
+  const writes = payloadWrites(doc, config);
+  for (const write of writes) {
+    for (const row of phpRuleRows(write, write.payloadKey, 'sometimes', phpExists(write, '$this'), write.items)) {
+      rows.push({ field: row.key, expression: row.expression });
+    }
+  }
+  const tenantScopedItems = writes.some((w) => w.scoped);
+
+  return { resource: doc.resource, rows, tenantScopedExists, usesUniqueRule, tenantScopedItems };
 }
 
 export async function renderFormRequest(

@@ -1,0 +1,806 @@
+[
+  {
+    "name": "pivot: show loads each label's pivot values and each member's keys",
+    "request": {
+      "method": "GET",
+      "path": "/api/boards/scc-2026-0001"
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "data": {
+          "id": 1,
+          "organisation_id": 3,
+          "reference": "scc-2026-0001",
+          "name": "Roadmap",
+          "created_at": "2026-04-01T09:00:00.000000Z",
+          "updated_at": "2026-04-01T09:00:00.000000Z",
+          "labels": [
+            {
+              "id": 1,
+              "organisation_id": 3,
+              "name": "Urgent",
+              "created_at": "2026-04-01T09:00:00.000000Z",
+              "updated_at": "2026-04-01T09:00:00.000000Z",
+              "pivot": {
+                "board_id": 1,
+                "label_id": 1,
+                "position": 1,
+                "note": "first",
+                "pinned_on": "2026-03-01",
+                "created_at": "2026-04-02T09:00:00.000000Z",
+                "updated_at": "2026-04-02T09:00:00.000000Z"
+              }
+            },
+            {
+              "id": 2,
+              "organisation_id": 3,
+              "name": "Backlog",
+              "created_at": "2026-04-01T09:00:00.000000Z",
+              "updated_at": "2026-04-01T09:00:00.000000Z",
+              "pivot": {
+                "board_id": 1,
+                "label_id": 2,
+                "position": 2,
+                "note": null,
+                "pinned_on": null,
+                "created_at": "2026-04-02T09:00:00.000000Z",
+                "updated_at": "2026-04-02T09:00:00.000000Z"
+              }
+            }
+          ],
+          "members": [
+            {
+              "id": 1,
+              "reference": "mem-2026-0001",
+              "name": "Ada",
+              "created_at": "2026-04-01T09:00:00.000000Z",
+              "updated_at": "2026-04-01T09:00:00.000000Z",
+              "pivot": {
+                "board_id": 1,
+                "member_id": 1
+              }
+            }
+          ]
+        }
+      }
+    },
+    "relationOrder": "any"
+  },
+  {
+    "name": "pivot: store writes the labels and members its body names",
+    "request": {
+      "method": "POST",
+      "path": "/api/boards",
+      "body": {
+        "name": "Launch",
+        "labels": [
+          {
+            "id": 3,
+            "position": 1,
+            "pinned_on": "2026-05-01"
+          },
+          {
+            "id": 1,
+            "position": 2
+          }
+        ],
+        "member_ids": [
+          2,
+          3
+        ]
+      }
+    },
+    "response": {
+      "status": 201,
+      "body": {
+        "data": {
+          "id": 3,
+          "organisation_id": 3,
+          "reference": "scc-2026-0002",
+          "name": "Launch",
+          "created_at": "2026-05-02T10:00:00.000000Z",
+          "updated_at": "2026-05-02T10:00:00.000000Z"
+        }
+      }
+    },
+    "then": {
+      "request": {
+        "method": "GET",
+        "path": "/api/boards/scc-2026-0002"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "data": {
+            "id": 3,
+            "organisation_id": 3,
+            "reference": "scc-2026-0002",
+            "name": "Launch",
+            "created_at": "2026-05-02T10:00:00.000000Z",
+            "updated_at": "2026-05-02T10:00:00.000000Z",
+            "labels": [
+              {
+                "id": 1,
+                "organisation_id": 3,
+                "name": "Urgent",
+                "created_at": "2026-04-01T09:00:00.000000Z",
+                "updated_at": "2026-04-01T09:00:00.000000Z",
+                "pivot": {
+                  "board_id": 3,
+                  "label_id": 1,
+                  "position": 2,
+                  "note": null,
+                  "pinned_on": null,
+                  "created_at": "2026-05-02T10:00:00.000000Z",
+                  "updated_at": "2026-05-02T10:00:00.000000Z"
+                }
+              },
+              {
+                "id": 3,
+                "organisation_id": 3,
+                "name": "Review",
+                "created_at": "2026-04-01T09:00:00.000000Z",
+                "updated_at": "2026-04-01T09:00:00.000000Z",
+                "pivot": {
+                  "board_id": 3,
+                  "label_id": 3,
+                  "position": 1,
+                  "note": null,
+                  "pinned_on": "2026-05-01",
+                  "created_at": "2026-05-02T10:00:00.000000Z",
+                  "updated_at": "2026-05-02T10:00:00.000000Z"
+                }
+              }
+            ],
+            "members": [
+              {
+                "id": 2,
+                "reference": "mem-2026-0002",
+                "name": "Grace",
+                "created_at": "2026-04-01T09:00:00.000000Z",
+                "updated_at": "2026-04-01T09:00:00.000000Z",
+                "pivot": {
+                  "board_id": 3,
+                  "member_id": 2
+                }
+              },
+              {
+                "id": 3,
+                "reference": "mem-2026-0003",
+                "name": "Linus",
+                "created_at": "2026-04-01T09:00:00.000000Z",
+                "updated_at": "2026-04-01T09:00:00.000000Z",
+                "pivot": {
+                  "board_id": 3,
+                  "member_id": 3
+                }
+              }
+            ]
+          }
+        }
+      },
+      "relationOrder": "any"
+    }
+  },
+  {
+    "name": "pivot: update syncs the labels it names and leaves the members alone",
+    "request": {
+      "method": "PATCH",
+      "path": "/api/boards/scc-2026-0001",
+      "body": {
+        "labels": [
+          {
+            "id": 2,
+            "position": 5,
+            "note": "moved"
+          }
+        ]
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "data": {
+          "id": 1,
+          "organisation_id": 3,
+          "reference": "scc-2026-0001",
+          "name": "Roadmap",
+          "created_at": "2026-04-01T09:00:00.000000Z",
+          "updated_at": "2026-04-01T09:00:00.000000Z"
+        }
+      }
+    },
+    "then": {
+      "request": {
+        "method": "GET",
+        "path": "/api/boards/scc-2026-0001"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "data": {
+            "id": 1,
+            "organisation_id": 3,
+            "reference": "scc-2026-0001",
+            "name": "Roadmap",
+            "created_at": "2026-04-01T09:00:00.000000Z",
+            "updated_at": "2026-04-01T09:00:00.000000Z",
+            "labels": [
+              {
+                "id": 2,
+                "organisation_id": 3,
+                "name": "Backlog",
+                "created_at": "2026-04-01T09:00:00.000000Z",
+                "updated_at": "2026-04-01T09:00:00.000000Z",
+                "pivot": {
+                  "board_id": 1,
+                  "label_id": 2,
+                  "position": 5,
+                  "note": "moved",
+                  "pinned_on": null,
+                  "created_at": "2026-04-02T09:00:00.000000Z",
+                  "updated_at": "2026-05-02T10:00:00.000000Z"
+                }
+              }
+            ],
+            "members": [
+              {
+                "id": 1,
+                "reference": "mem-2026-0001",
+                "name": "Ada",
+                "created_at": "2026-04-01T09:00:00.000000Z",
+                "updated_at": "2026-04-01T09:00:00.000000Z",
+                "pivot": {
+                  "board_id": 1,
+                  "member_id": 1
+                }
+              }
+            ]
+          }
+        }
+      },
+      "relationOrder": "any"
+    }
+  },
+  {
+    "name": "pivot: an empty list detaches every member",
+    "request": {
+      "method": "PATCH",
+      "path": "/api/boards/scc-2026-0001",
+      "body": {
+        "member_ids": []
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "data": {
+          "id": 1,
+          "organisation_id": 3,
+          "reference": "scc-2026-0001",
+          "name": "Roadmap",
+          "created_at": "2026-04-01T09:00:00.000000Z",
+          "updated_at": "2026-04-01T09:00:00.000000Z"
+        }
+      }
+    },
+    "then": {
+      "request": {
+        "method": "GET",
+        "path": "/api/boards/scc-2026-0001"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "data": {
+            "id": 1,
+            "organisation_id": 3,
+            "reference": "scc-2026-0001",
+            "name": "Roadmap",
+            "created_at": "2026-04-01T09:00:00.000000Z",
+            "updated_at": "2026-04-01T09:00:00.000000Z",
+            "labels": [
+              {
+                "id": 1,
+                "organisation_id": 3,
+                "name": "Urgent",
+                "created_at": "2026-04-01T09:00:00.000000Z",
+                "updated_at": "2026-04-01T09:00:00.000000Z",
+                "pivot": {
+                  "board_id": 1,
+                  "label_id": 1,
+                  "position": 1,
+                  "note": "first",
+                  "pinned_on": "2026-03-01",
+                  "created_at": "2026-04-02T09:00:00.000000Z",
+                  "updated_at": "2026-04-02T09:00:00.000000Z"
+                }
+              },
+              {
+                "id": 2,
+                "organisation_id": 3,
+                "name": "Backlog",
+                "created_at": "2026-04-01T09:00:00.000000Z",
+                "updated_at": "2026-04-01T09:00:00.000000Z",
+                "pivot": {
+                  "board_id": 1,
+                  "label_id": 2,
+                  "position": 2,
+                  "note": null,
+                  "pinned_on": null,
+                  "created_at": "2026-04-02T09:00:00.000000Z",
+                  "updated_at": "2026-04-02T09:00:00.000000Z"
+                }
+              }
+            ],
+            "members": []
+          }
+        }
+      },
+      "relationOrder": "any"
+    }
+  },
+  {
+    "name": "pivot: another tenant's label is invalid",
+    "request": {
+      "method": "POST",
+      "path": "/api/boards",
+      "body": {
+        "name": "Mixed",
+        "labels": [
+          {
+            "id": 1,
+            "position": 1
+          },
+          {
+            "id": 4,
+            "position": 2
+          }
+        ]
+      }
+    },
+    "response": {
+      "status": 422,
+      "body": {
+        "message": "The selected labels.1.id is invalid.",
+        "errors": {
+          "labels.1.id": [
+            "The selected labels.1.id is invalid."
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "pivot: an unknown member and a non-integer id are invalid",
+    "request": {
+      "method": "PATCH",
+      "path": "/api/boards/scc-2026-0001",
+      "body": {
+        "member_ids": [
+          2,
+          999,
+          "x"
+        ]
+      }
+    },
+    "response": {
+      "status": 422,
+      "body": {
+        "message": "The selected member_ids.1 is invalid. (and 1 more error)",
+        "errors": {
+          "member_ids.1": [
+            "The selected member_ids.1 is invalid."
+          ],
+          "member_ids.2": [
+            "The member_ids.2 field must be an integer."
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "pivot: a relation that is not a list is invalid",
+    "request": {
+      "method": "PATCH",
+      "path": "/api/boards/scc-2026-0001",
+      "body": {
+        "member_ids": 5
+      }
+    },
+    "response": {
+      "status": 422,
+      "body": {
+        "message": "The member ids field must be an array.",
+        "errors": {
+          "member_ids": [
+            "The member ids field must be an array."
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "pivot: pivot columns are validated by their rules, in rule order",
+    "request": {
+      "method": "PUT",
+      "path": "/api/boards/scc-2026-0001/labels",
+      "body": {
+        "items": [
+          {
+            "id": 1,
+            "note": "this note is far too long"
+          },
+          {
+            "id": 2,
+            "position": 100,
+            "pinned_on": "2026-02-30"
+          }
+        ]
+      }
+    },
+    "response": {
+      "status": 422,
+      "body": {
+        "message": "The items.0.position field is required. (and 3 more errors)",
+        "errors": {
+          "items.0.position": [
+            "The items.0.position field is required."
+          ],
+          "items.1.position": [
+            "The items.1.position field must not be greater than 99."
+          ],
+          "items.0.note": [
+            "The items.0.note field must not be greater than 20 characters."
+          ],
+          "items.1.pinned_on": [
+            "The items.1.pinned_on field must be a valid date."
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "pivot: sync makes the labels exactly the ones sent",
+    "request": {
+      "method": "PUT",
+      "path": "/api/boards/scc-2026-0001/labels",
+      "body": {
+        "items": [
+          {
+            "id": 2,
+            "position": 1,
+            "note": "kept"
+          },
+          {
+            "id": 3,
+            "position": 2
+          }
+        ]
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "data": [
+          {
+            "id": 2,
+            "organisation_id": 3,
+            "name": "Backlog",
+            "created_at": "2026-04-01T09:00:00.000000Z",
+            "updated_at": "2026-04-01T09:00:00.000000Z",
+            "pivot": {
+              "board_id": 1,
+              "label_id": 2,
+              "position": 1,
+              "note": "kept",
+              "pinned_on": null,
+              "created_at": "2026-04-02T09:00:00.000000Z",
+              "updated_at": "2026-05-02T10:00:00.000000Z"
+            }
+          },
+          {
+            "id": 3,
+            "organisation_id": 3,
+            "name": "Review",
+            "created_at": "2026-04-01T09:00:00.000000Z",
+            "updated_at": "2026-04-01T09:00:00.000000Z",
+            "pivot": {
+              "board_id": 1,
+              "label_id": 3,
+              "position": 2,
+              "note": null,
+              "pinned_on": null,
+              "created_at": "2026-05-02T10:00:00.000000Z",
+              "updated_at": "2026-05-02T10:00:00.000000Z"
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "pivot: attach adds labels and updates the pivot values of the ones it names",
+    "request": {
+      "method": "POST",
+      "path": "/api/boards/scc-2026-0001/labels",
+      "body": {
+        "items": [
+          {
+            "id": 3,
+            "position": 3
+          },
+          {
+            "id": 1,
+            "position": 9
+          }
+        ]
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "data": [
+          {
+            "id": 1,
+            "organisation_id": 3,
+            "name": "Urgent",
+            "created_at": "2026-04-01T09:00:00.000000Z",
+            "updated_at": "2026-04-01T09:00:00.000000Z",
+            "pivot": {
+              "board_id": 1,
+              "label_id": 1,
+              "position": 9,
+              "note": "first",
+              "pinned_on": "2026-03-01",
+              "created_at": "2026-04-02T09:00:00.000000Z",
+              "updated_at": "2026-05-02T10:00:00.000000Z"
+            }
+          },
+          {
+            "id": 2,
+            "organisation_id": 3,
+            "name": "Backlog",
+            "created_at": "2026-04-01T09:00:00.000000Z",
+            "updated_at": "2026-04-01T09:00:00.000000Z",
+            "pivot": {
+              "board_id": 1,
+              "label_id": 2,
+              "position": 2,
+              "note": null,
+              "pinned_on": null,
+              "created_at": "2026-04-02T09:00:00.000000Z",
+              "updated_at": "2026-04-02T09:00:00.000000Z"
+            }
+          },
+          {
+            "id": 3,
+            "organisation_id": 3,
+            "name": "Review",
+            "created_at": "2026-04-01T09:00:00.000000Z",
+            "updated_at": "2026-04-01T09:00:00.000000Z",
+            "pivot": {
+              "board_id": 1,
+              "label_id": 3,
+              "position": 3,
+              "note": null,
+              "pinned_on": null,
+              "created_at": "2026-05-02T10:00:00.000000Z",
+              "updated_at": "2026-05-02T10:00:00.000000Z"
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "pivot: detach removes the labels whose ids are sent",
+    "request": {
+      "method": "DELETE",
+      "path": "/api/boards/scc-2026-0001/labels",
+      "body": {
+        "ids": [
+          1,
+          3
+        ]
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "data": [
+          {
+            "id": 2,
+            "organisation_id": 3,
+            "name": "Backlog",
+            "created_at": "2026-04-01T09:00:00.000000Z",
+            "updated_at": "2026-04-01T09:00:00.000000Z",
+            "pivot": {
+              "board_id": 1,
+              "label_id": 2,
+              "position": 2,
+              "note": null,
+              "pinned_on": null,
+              "created_at": "2026-04-02T09:00:00.000000Z",
+              "updated_at": "2026-04-02T09:00:00.000000Z"
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "pivot: a write without its list is invalid",
+    "request": {
+      "method": "PUT",
+      "path": "/api/boards/scc-2026-0001/labels",
+      "body": {}
+    },
+    "response": {
+      "status": 422,
+      "body": {
+        "message": "The items field must be present.",
+        "errors": {
+          "items": [
+            "The items field must be present."
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "pivot: another tenant's board answers 404",
+    "request": {
+      "method": "PUT",
+      "path": "/api/boards/abc-2026-0001/labels",
+      "body": {
+        "items": []
+      }
+    },
+    "response": {
+      "status": 404,
+      "bodyShape": "message"
+    }
+  },
+  {
+    "name": "pivot: a model related to itself syncs through its own pivot keys",
+    "request": {
+      "method": "PUT",
+      "path": "/api/members/mem-2026-0001/follows",
+      "body": {
+        "items": [
+          {
+            "id": 3,
+            "muted": true
+          },
+          {
+            "id": 1
+          }
+        ]
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "data": [
+          {
+            "id": 1,
+            "reference": "mem-2026-0001",
+            "name": "Ada",
+            "created_at": "2026-04-01T09:00:00.000000Z",
+            "updated_at": "2026-04-01T09:00:00.000000Z",
+            "pivot": {
+              "follower_id": 1,
+              "followed_id": 1,
+              "muted": false
+            }
+          },
+          {
+            "id": 3,
+            "reference": "mem-2026-0003",
+            "name": "Linus",
+            "created_at": "2026-04-01T09:00:00.000000Z",
+            "updated_at": "2026-04-01T09:00:00.000000Z",
+            "pivot": {
+              "follower_id": 1,
+              "followed_id": 3,
+              "muted": true
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "pivot: show loads a self relation through its own pivot keys",
+    "request": {
+      "method": "GET",
+      "path": "/api/members/mem-2026-0001"
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "data": {
+          "id": 1,
+          "reference": "mem-2026-0001",
+          "name": "Ada",
+          "created_at": "2026-04-01T09:00:00.000000Z",
+          "updated_at": "2026-04-01T09:00:00.000000Z",
+          "follows": [
+            {
+              "id": 2,
+              "reference": "mem-2026-0002",
+              "name": "Grace",
+              "created_at": "2026-04-01T09:00:00.000000Z",
+              "updated_at": "2026-04-01T09:00:00.000000Z",
+              "pivot": {
+                "follower_id": 1,
+                "followed_id": 2,
+                "muted": false
+              }
+            }
+          ]
+        }
+      }
+    },
+    "relationOrder": "any"
+  },
+  {
+    "name": "pivot: detach can empty a relation",
+    "request": {
+      "method": "DELETE",
+      "path": "/api/members/mem-2026-0001/follows",
+      "body": {
+        "ids": [
+          2
+        ]
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "data": []
+      }
+    }
+  },
+  {
+    "name": "pivot: an unknown related id is invalid",
+    "request": {
+      "method": "POST",
+      "path": "/api/members/mem-2026-0001/follows",
+      "body": {
+        "items": [
+          {
+            "id": 999
+          }
+        ]
+      }
+    },
+    "response": {
+      "status": 422,
+      "body": {
+        "message": "The selected items.0.id is invalid.",
+        "errors": {
+          "items.0.id": [
+            "The selected items.0.id is invalid."
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "pivot: a numeric id in the path answers 404",
+    "request": {
+      "method": "PUT",
+      "path": "/api/members/1/follows",
+      "body": {
+        "items": []
+      }
+    },
+    "response": {
+      "status": 404,
+      "bodyShape": "message"
+    }
+  }
+]

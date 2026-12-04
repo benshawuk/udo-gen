@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,6 +7,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { parseUdoFile } from '../../../src/parse.js';
 import type { UdoDocument } from '../../../src/types.js';
 import { checkBodies, type ContractBody } from '../../support/model-contract.js';
+import { pivotExchanges, pivotSeedSql, pivotUdos, replayPivots, runPivotSql, type Driver } from '../../support/pivot-replay.js';
 
 /**
  * Live check of the laravel (PHP) backend's route keys, issued references and bare-day dates
@@ -281,6 +282,86 @@ describe.skipIf(!LIVE)('laravel (PHP) model-types contract live (UDO_LIVE_PHP=1)
         expect(failed.some((p) => p.startsWith(`${body.label}: Zod`))).toBe(true);
       }
       expect(failed.filter((p) => p.startsWith('TypeScript:')).length).toBeGreaterThanOrEqual(wrong.length);
+    }, 180_000);
+  }
+});
+
+/**
+ * The relation writes (docs/WIRE.md section 5.4) over HTTP: the pivot-write
+ * fixtures (tests/fixtures/wire/pivot) generated into a bare Laravel app
+ * (tests/backends/php/harness: the framework's defaults, the generated
+ * routes, a tenancy trait for organisation 3), migrated with the generated
+ * migrations, served by `php -S` with the scenario's clock frozen, and every
+ * exchange replayed on a freshly seeded database (tests/support/pivot-replay.ts,
+ * the same replay the Go and Rust suites run).
+ */
+describe.skipIf(!LIVE)('laravel (PHP) relation writes live (UDO_LIVE_PHP=1)', () => {
+  const pvApp = mkdtempSync(join(tmpdir(), 'udo-php-pivot-'));
+  const pvPg = `udo_php_pivot_pg_${process.pid}`;
+  const pvMy = `udo_php_pivot_my_${process.pid}`;
+  const servers: ReturnType<typeof spawn>[] = [];
+
+  afterAll(() => {
+    for (const server of servers) server.kill();
+    spawnSync('dropdb', ['-h', '127.0.0.1', '--if-exists', pvPg]);
+    spawnSync('mariadb', ['-h127.0.0.1', '-uudo_verify', '-e', `drop database if exists ${pvMy}`], { env: mariaEnv() });
+    rmSync(pvApp, { recursive: true, force: true });
+  });
+
+  const appEnv = (driver: Driver, database: string): NodeJS.ProcessEnv => ({
+    ...process.env,
+    DB_CONNECTION: driver === 'postgres' ? 'pgsql' : 'mariadb',
+    DB_HOST: '127.0.0.1',
+    DB_PORT: driver === 'postgres' ? '5432' : '3306',
+    DB_DATABASE: database,
+    DB_USERNAME: driver === 'postgres' ? (process.env.USER ?? '') : 'udo_verify',
+    DB_PASSWORD: driver === 'postgres' ? '' : readFileSync(pw, 'utf8').trim(),
+    APP_KEY: 'base64:dWRvLWdlbi1saXZlLXBocC10ZXN0LWtleS0zMi1ieXQ=',
+    CACHE_STORE: 'array',
+    SESSION_DRIVER: 'array',
+    LOG_CHANNEL: 'stderr',
+    UDO_CLOCK: '2026-05-02T10:00:00Z',
+  });
+
+  it('generates the fixtures into a bare Laravel app, with each resource\'s relation routes after its apiResource line', () => {
+    cpSync(join(here, 'harness'), pvApp, { recursive: true });
+    for (const dir of ['udo', 'routes', 'bootstrap/cache', 'storage/framework/views', 'storage/framework/cache', 'storage/logs']) {
+      mkdirSync(join(pvApp, dir), { recursive: true });
+    }
+    writeFileSync(
+      join(pvApp, 'udo/config.json'),
+      JSON.stringify({ tenant: { key: 'organisation_id', trait: 'App\\Models\\Concerns\\BelongsToOrganisation' } }),
+    );
+    writeFileSync(join(pvApp, 'routes/api.php'), '<?php\n\nuse Illuminate\\Support\\Facades\\Route;\n');
+    for (const udo of pivotUdos()) run('npx', ['tsx', 'src/cli.ts', 'gen', udo, '-o', pvApp, '--no-react-page']);
+    const routes = readFileSync(join(pvApp, 'routes/api.php'), 'utf8');
+    expect(routes).toContain(
+      "Route::apiResource('boards', BoardController::class);\n" +
+        "Route::put('boards/{board}/labels', [BoardController::class, 'syncLabels']);\n" +
+        "Route::post('boards/{board}/labels', [BoardController::class, 'attachLabels']);\n" +
+        "Route::delete('boards/{board}/labels', [BoardController::class, 'detachLabels']);\n",
+    );
+    expect(readdirSync(join(pvApp, 'database/migrations')).filter((f) => /_create_(board_label|board_member|member_follows)_table\.php$/.test(f))).toHaveLength(3);
+    run('createdb', ['-h', '127.0.0.1', pvPg]);
+    run('mariadb', ['-h127.0.0.1', '-uudo_verify', '-e', `create database ${pvMy}`], mariaEnv());
+  }, 180_000);
+
+  for (const [label, driver, database, port] of [
+    ['PostgreSQL', 'postgres', pvPg, 18731 + (process.pid % 500) * 2],
+    ['MariaDB', 'mariadb', pvMy, 18732 + (process.pid % 500) * 2],
+  ] as const) {
+    it(`answers every relation write exchange as the fixture says on ${label}`, async () => {
+      const env = appEnv(driver, database);
+      const migrated = spawnSync('php', ['migrate.php'], { cwd: pvApp, env, encoding: 'utf8' });
+      expect(migrated.status, `${migrated.stdout}${migrated.stderr}`).toBe(0);
+      const server = spawn('php', ['-S', `127.0.0.1:${port}`, '-t', 'public', 'public/index.php'], { cwd: pvApp, env, stdio: 'ignore' });
+      servers.push(server);
+      await new Promise((done) => setTimeout(done, 1500));
+      const sqlEnv = driver === 'mariadb' ? mariaEnv() : process.env;
+      const results = await replayPivots(port, () => runPivotSql(driver, database, pivotSeedSql(driver), sqlEnv));
+      server.kill();
+      expect(results.filter((r) => !r.ok).map((r) => `${r.name}: ${r.problems.join('; ')}`)).toEqual([]);
+      expect(results.length).toBe(pivotExchanges().length);
     }, 180_000);
   }
 });

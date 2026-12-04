@@ -3,6 +3,7 @@ import type { ProjectConfig } from '../config.js';
 import type { UdoDocument } from '../types.js';
 import { defaultTable } from '../utils/naming.js';
 import { offersWrites } from '../utils/doc.js';
+import { pivotRouteLines } from './controller-base.js';
 
 export interface RoutesInjection {
   /** Final contents of routes/api.php after injection. */
@@ -43,6 +44,11 @@ function apiResourceLine(doc: UdoDocument, routePath: string): string {
   return offersWrites(doc) ? `${call};` : `${call}->only(['index', 'show']);`;
 }
 
+/** A resource's block entry: its apiResource line, then its relation endpoints' routes (docs/WIRE.md 5.4). */
+function entryLines(doc: UdoDocument, routePath: string, config?: ProjectConfig): string[] {
+  return [apiResourceLine(doc, routePath), ...pivotRouteLines(doc, config)];
+}
+
 function sentinel(resource: string): string {
   return `${SENTINEL_PREFIX}${resource}`;
 }
@@ -72,23 +78,30 @@ function findBlock(contents: string): BlockLocation | null {
 
 interface RouteEntry {
   resource: string;
-  line: string;
+  /** The apiResource line, then any relation endpoint routes. */
+  lines: string[];
 }
 
-/** Pull the per-resource entries out of an existing managed block, in order. */
-function parseEntries(blockText: string): RouteEntry[] {
+/**
+ * Pull the per-resource entries out of an existing managed block, in order:
+ * every consecutive code line after a sentinel (a resource's apiResource line
+ * and its relation routes), so an old single-line entry reads the same.
+ */
+export function parseEntries(blockText: string): RouteEntry[] {
   const lines = blockText.split('\n');
   const entries: RouteEntry[] = [];
   for (let i = 0; i < lines.length; i++) {
     const match = /^\s*\/\/ >>> udo-gen:([A-Z][A-Za-z0-9]*)\s*$/.exec(lines[i] ?? '');
     if (!match) continue;
-    for (let j = i + 1; j < lines.length; j++) {
+    const body: string[] = [];
+    let j = i + 1;
+    while (j < lines.length && (lines[j] ?? '').trim() === '') j++;
+    for (; j < lines.length; j++) {
       const candidate = (lines[j] ?? '').trim();
-      if (candidate === '') continue;
-      if (candidate.startsWith('//')) break;
-      entries.push({ resource: match[1]!, line: candidate });
-      break;
+      if (candidate === '' || candidate.startsWith('//') || candidate.startsWith('});')) break;
+      body.push(candidate);
     }
+    if (body.length > 0) entries.push({ resource: match[1]!, lines: body });
   }
   return entries;
 }
@@ -97,7 +110,7 @@ function renderBlock(entries: RouteEntry[], middleware: string[]): string {
   const grouped = middleware.length > 0;
   const indent = grouped ? '    ' : '';
   const body = entries
-    .map((e) => `${indent}${sentinel(e.resource)}\n${indent}${e.line}`)
+    .map((e) => [sentinel(e.resource), ...e.lines].map((l) => `${indent}${l}`).join('\n'))
     .join('\n\n');
 
   if (!grouped) {
@@ -166,7 +179,7 @@ export function injectRoutes(
   const resource = doc.resource;
   const route = tableToRoutePath(doc.table ?? defaultTable(resource));
   const use = useStatement(resource);
-  const line = apiResourceLine(doc, route);
+  const lines = entryLines(doc, route, config);
 
   const block = findBlock(existing);
   const outsideBlock = block
@@ -188,21 +201,21 @@ export function injectRoutes(
   // No routes config: keep the historical append, byte for byte, but say so.
   if (middleware === undefined) {
     if (block === null) {
-      const contents = `${addUseStatement(existing, use).replace(/\n+$/, '')}\n\n${sentinel(resource)}\n${line}\n`;
+      const contents = `${addUseStatement(existing, use).replace(/\n+$/, '')}\n\n${[sentinel(resource), ...lines].join('\n')}\n`;
       return { contents, changed: true, warning: NO_MIDDLEWARE_WARNING };
     }
     // A block exists but the config that created it is gone: keep maintaining
     // the block rather than scattering new lines around it.
-    return upsertIntoBlock(existing, block, { resource, line }, [], use);
+    return upsertIntoBlock(existing, block, { resource, lines }, [], use);
   }
 
   if (block === null) {
     const withUse = addUseStatement(existing, use).replace(/\n+$/, '');
-    const rendered = renderBlock([{ resource, line }], middleware);
+    const rendered = renderBlock([{ resource, lines }], middleware);
     return { contents: `${withUse}\n\n${rendered}`, changed: true };
   }
 
-  return upsertIntoBlock(existing, block, { resource, line }, middleware, use);
+  return upsertIntoBlock(existing, block, { resource, lines }, middleware, use);
 }
 
 function upsertIntoBlock(

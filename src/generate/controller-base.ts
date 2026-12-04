@@ -1,9 +1,12 @@
+import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Eta } from 'eta';
+import type { ProjectConfig } from '../config.js';
 import type { UdoDocument, WritesPolicy } from '../types.js';
-import { pascalToCamel, snakeToCamel } from '../utils/naming.js';
+import { defaultTable, pascalToCamel, singularize, snakeToCamel } from '../utils/naming.js';
 import { modelRelations, offersWrites, writesPolicy } from '../utils/doc.js';
+import { endpointWrites, payloadWrites, phpExists, phpRuleRows, type PivotWrite } from './pivot-writes.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const templateDir = resolve(here, '..', '..', 'templates');
@@ -21,6 +24,18 @@ export interface ControllerBaseContext {
   writes: WritesPolicy;
   /** False for readonly/custom: no store, update or destroy is generated. */
   emitWrites: boolean;
+  /** Store and update write relations from their bodies (docs/WIRE.md 5.4). */
+  payload: boolean;
+  /** The store method with its relation writes, when `payload`. */
+  payloadStore: string;
+  /** The lines of update that write the row and its relations, when `payload`. */
+  payloadUpdate: string;
+  /** The relations with sync, attach and detach endpoints. */
+  endpoints: string[];
+  /** The relation write methods and their helpers, or ''. */
+  pivotMethods: string;
+  /** Whether the class uses DB::transaction. */
+  transactions: boolean;
 }
 
 /**
@@ -57,7 +72,7 @@ function controllerKnobs(doc: UdoDocument): {
   };
 }
 
-export function buildControllerBaseContext(doc: UdoDocument): ControllerBaseContext {
+export function buildControllerBaseContext(doc: UdoDocument, config?: ProjectConfig): ControllerBaseContext {
   const knobs = controllerKnobs(doc);
   let defaultSortColumn: string | null = null;
   let defaultSortDirection: 'asc' | 'desc' = 'asc';
@@ -81,11 +96,12 @@ export function buildControllerBaseContext(doc: UdoDocument): ControllerBaseCont
     ownedBy: knobs.ownedBy,
     writes: writesPolicy(doc),
     emitWrites: offersWrites(doc),
+    ...pivotParts(doc, config, knobs.ownedBy),
   };
 }
 
-export async function renderControllerBase(doc: UdoDocument): Promise<string> {
-  const ctx = buildControllerBaseContext(doc);
+export async function renderControllerBase(doc: UdoDocument, config?: ProjectConfig): Promise<string> {
+  const ctx = buildControllerBaseContext(doc, config);
   const rendered = await eta.renderAsync('controller-base', ctx);
   if (typeof rendered !== 'string') {
     throw new Error('Eta returned non-string output for controller-base template.');
@@ -103,4 +119,238 @@ export async function renderControllerExtension(doc: UdoDocument): Promise<strin
     throw new Error('Eta returned non-string output for controller-extension template.');
   }
   return rendered.replace(/\n*$/, '\n');
+}
+
+/**
+ * The relation writes of the controller base (docs/WIRE.md section 5.4): a
+ * store and update that sync the relations their body names in the same
+ * transaction, and per endpoint relation `sync{R}`, `attach{R}` and
+ * `detach{R}`, each answering the relation as it then is.
+ */
+function pivotParts(
+  doc: UdoDocument,
+  config: ProjectConfig | undefined,
+  ownedBy: string | null,
+): Pick<ControllerBaseContext, 'payload' | 'payloadStore' | 'payloadUpdate' | 'endpoints' | 'pivotMethods' | 'transactions'> {
+  const R = doc.resource;
+  const v = pascalToCamel(R);
+  const payload = offersWrites(doc) ? payloadWrites(doc, config) : [];
+  const endpoints = doc.controller === 'custom' ? [] : endpointWrites(doc, config);
+  const out: string[] = [];
+  const ownership = ownedBy ? `        $this->authorizeOwnership($${v});\n\n` : '';
+
+  let payloadStore = '';
+  let payloadUpdate = '';
+  if (payload.length > 0) {
+    payloadStore = [
+      `    public function store(${R}Request $request): JsonResponse`,
+      '    {',
+      '        $data = $request->validated();',
+      ...(ownedBy ? [`        $data['${ownedBy}'] = auth()->id();`] : []),
+      '        $writes = $this->pullRelationWrites($data);',
+      '',
+      `        $record = DB::transaction(function () use ($data, $writes): ${R} {`,
+      `            $record = ${R}::create($data);`,
+      '            $this->writeRelations($record, $writes);',
+      '',
+      '            return $record;',
+      '        }, 5);',
+      '        $record->refresh();',
+      '',
+      `        return (new ${R}Resource($record))`,
+      '            ->response()',
+      '            ->setStatusCode(201);',
+      '    }',
+      '',
+      '',
+    ].join('\n');
+    payloadUpdate = [
+      '        $data = $request->validated();',
+      '        $writes = $this->pullRelationWrites($data);',
+      '',
+      `        DB::transaction(function () use ($${v}, $data, $writes): void {`,
+      `            $${v}->update($data);`,
+      `            $this->writeRelations($${v}, $writes);`,
+      '        }, 5);',
+      '',
+    ].join('\n');
+
+    out.push(
+      '',
+      '    /**',
+      '     * Takes the relations a store or update body writes out of the validated',
+      '     * data (udo-gen docs/WIRE.md section 5.4), so they are not mass-assigned:',
+      '     * each relation the body names, as sync takes it. A relation the body',
+      '     * leaves out is left alone; an empty list detaches every row.',
+      '     *',
+      '     * @param  array<string, mixed>  $data',
+      '     * @return array<string, array<int|string, mixed>>',
+      '     */',
+      '    protected function pullRelationWrites(array &$data): array',
+      '    {',
+      '        $writes = [];',
+    );
+    for (const w of payload) {
+      out.push(
+        `        if (array_key_exists('${w.payloadKey}', $data)) {`,
+        `            $writes['${w.relation}'] = ${w.items ? `$this->pivotRecords($data['${w.payloadKey}'])` : `$data['${w.payloadKey}']`};`,
+        `            unset($data['${w.payloadKey}']);`,
+        '        }',
+      );
+    }
+    out.push(
+      '',
+      '        return $writes;',
+      '    }',
+      '',
+      '    /**',
+      '     * Syncs each relation a store or update body named.',
+      '     *',
+      '     * @param  array<string, array<int|string, mixed>>  $writes',
+      '     */',
+      `    protected function writeRelations(${R} $${v}, array $writes): void`,
+      '    {',
+      '        foreach ($writes as $relation => $records) {',
+      `            $${v}->{$relation}()->sync($records);`,
+      '        }',
+      '    }',
+    );
+  }
+
+  const table = doc.table ?? defaultTable(R);
+  const path = table.replace(/_/g, '-');
+  for (const w of endpoints) {
+    const list = w.items ? 'items' : 'ids';
+    const records = w.items ? `$this->pivotRecords($data['items'])` : `$data['ids']`;
+    const doc1 = (verb: string, what: string[]) => [
+      '',
+      '    /**',
+      `     * ${verb} /api/${path}/{${singularize(table)}}/${w.segment}: ${what[0]}`,
+      ...what.slice(1).map((l) => `     * ${l}`),
+      '     * Answers the relation as it then is (udo-gen docs/WIRE.md section 5.4).',
+      '     */',
+    ];
+    out.push(
+      ...doc1('PUT', [`the ${w.relation} become exactly the ones sent.`]),
+      `    public function sync${w.pascal}(Request $request, ${R} $${v}): JsonResponse`,
+      '    {',
+      ...(ownership ? [ownership.replace(/\n$/, '')] : []),
+      `        $data = $request->validate($this->${w.relation}Rules(${w.items ? `'${list}'` : ''}));`,
+      `        DB::transaction(fn () => $${v}->${w.relation}()->sync(${records}), 5);`,
+      '',
+      `        return $this->${w.relation}Response($${v});`,
+      '    }',
+      ...doc1('POST', [`the ${w.relation} sent are added to the ones already`, 'there, whose pivot values are updated when sent.']),
+      `    public function attach${w.pascal}(Request $request, ${R} $${v}): JsonResponse`,
+      '    {',
+      ...(ownership ? [ownership.replace(/\n$/, '')] : []),
+      `        $data = $request->validate($this->${w.relation}Rules(${w.items ? `'${list}'` : ''}));`,
+      `        DB::transaction(fn () => $${v}->${w.relation}()->syncWithoutDetaching(${records}), 5);`,
+      '',
+      `        return $this->${w.relation}Response($${v});`,
+      '    }',
+      ...doc1('DELETE', [`the ${w.relation} whose ids are sent are removed.`]),
+      `    public function detach${w.pascal}(Request $request, ${R} $${v}): JsonResponse`,
+      '    {',
+      ...(ownership ? [ownership.replace(/\n$/, '')] : []),
+      `        $data = $request->validate($this->${w.relation}Rules(${w.items ? "'ids'" : ''}));`,
+      `        $${v}->${w.relation}()->detach($data['ids']);`,
+      '',
+      `        return $this->${w.relation}Response($${v});`,
+      '    }',
+      '',
+      '    /**',
+      ...(w.items
+        ? [
+            `     * The rules of a ${w.relation} write body: \`items\`, each a related id with`,
+            '     * its pivot values (sync, attach), or `ids`, the related ids (detach).',
+          ]
+        : [`     * The rules of a ${w.relation} write body: \`ids\`, the related ids.`]),
+      '     *',
+      '     * @return array<string, array<int, \\Closure|string>>',
+      '     */',
+      `    protected function ${w.relation}Rules(${w.items ? 'string $list' : ''}): array`,
+      '    {',
+    );
+    const exists = phpExists(w, '$this');
+    const idsRows = phpRuleRows(w, 'ids', 'present', exists, false);
+    const render = (rows: { key: string; expression: string }[], indent: string) =>
+      rows.map((r) => `${indent}'${r.key}' => ${r.expression},`);
+    if (w.items) {
+      out.push(
+        "        if ($list === 'items') {",
+        '            return [',
+        ...render(phpRuleRows(w, 'items', 'present', exists, true), '                '),
+        '            ];',
+        '        }',
+        '',
+      );
+    }
+    out.push(
+      '        return [',
+      ...render(idsRows, '            '),
+      '        ];',
+      '    }',
+      '',
+      '    /** The relation as it is, related id order, each row with its pivot (WIRE 5.3). */',
+      `    protected function ${w.relation}Response(${R} $${v}): JsonResponse`,
+      '    {',
+      `        $relation = $${v}->${w.relation}();`,
+      '',
+      "        return response()->json(['data' => $relation->orderBy($relation->getRelated()->getQualifiedKeyName())->get()]);",
+      '    }',
+    );
+  }
+
+  if (payload.some((w) => w.items) || endpoints.some((w) => w.items)) {
+    out.push(
+      '',
+      '    /**',
+      '     * A list of `{id, ...pivot columns}` items as sync and attach take it: each',
+      '     * related id with the pivot values sent for it. A repeated id keeps its',
+      '     * last item.',
+      '     *',
+      '     * @param  list<array<string, mixed>>  $items',
+      '     * @return array<int|string, array<string, mixed>>',
+      '     */',
+      '    protected function pivotRecords(array $items): array',
+      '    {',
+      '        $records = [];',
+      '        foreach ($items as $item) {',
+      "            $records[$item['id']] = array_diff_key($item, ['id' => true]);",
+      '        }',
+      '',
+      '        return $records;',
+      '    }',
+    );
+  }
+  if (endpoints.some((w) => w.scoped)) {
+    out.push('', partial('exists-in-tenant-item').replace(/\n$/, ''));
+  }
+
+  return {
+    payload: payload.length > 0,
+    payloadStore,
+    payloadUpdate,
+    endpoints: endpoints.map((w) => w.relation),
+    pivotMethods: out.length > 0 ? `${out.join('\n')}\n` : '',
+    transactions: payload.length > 0 || endpoints.length > 0,
+  };
+}
+
+function partial(name: string): string {
+  return readFileSync(resolve(templateDir, 'partials', `${name}.eta`), 'utf8');
+}
+
+/** The routes a resource's relation endpoints add after its apiResource line (docs/WIRE.md 5.4). */
+export function pivotRouteLines(doc: UdoDocument, config?: ProjectConfig): string[] {
+  if (doc.controller === 'custom') return [];
+  const table = doc.table ?? defaultTable(doc.resource);
+  const path = table.replace(/_/g, '-');
+  const param = singularize(table);
+  return endpointWrites(doc, config).flatMap((w: PivotWrite) => [
+    `Route::put('${path}/{${param}}/${w.segment}', [${doc.resource}Controller::class, 'sync${w.pascal}']);`,
+    `Route::post('${path}/{${param}}/${w.segment}', [${doc.resource}Controller::class, 'attach${w.pascal}']);`,
+    `Route::delete('${path}/{${param}}/${w.segment}', [${doc.resource}Controller::class, 'detach${w.pascal}']);`,
+  ]);
 }

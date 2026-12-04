@@ -22,7 +22,7 @@ class <%= it.resource %>Request extends FormRequest
     }
 
     /**
-     * @return array<string, array<int, <%= [it.tenantScopedExists ? '\\Closure' : null, it.usesUniqueRule ? '\\Illuminate\\Validation\\Rules\\Unique' : null, 'string'].filter(Boolean).join('|') %>>>
+     * @return array<string, array<int, <%= [it.tenantScopedExists || it.tenantScopedItems ? '\\Closure' : null, it.usesUniqueRule ? '\\Illuminate\\Validation\\Rules\\Unique' : null, 'string'].filter(Boolean).join('|') %>>>
      */
     public function rules(): array
     {
@@ -55,4 +55,5 @@ class <%= it.resource %>Request extends FormRequest
             }
         };
     }
-<% } %>}
+<% } %><% if (it.tenantScopedItems) { %>
+<%~ include('partials/exists-in-tenant-item') %><% } %>}

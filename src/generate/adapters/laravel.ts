@@ -299,7 +299,7 @@ export const laravelAdapter: Adapter = {
       name: 'controller-base',
       mode: 'regenerate',
       path: (ctx) => join(ctx.root, 'app/Http/Controllers/Generated', `${r(ctx)}ControllerBase.php`),
-      render: (ctx) => renderControllerBase(ctx.doc),
+      render: (ctx) => renderControllerBase(ctx.doc, ctx.config),
       optOut: controllerCustom,
     },
     {

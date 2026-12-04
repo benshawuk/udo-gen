@@ -3,7 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Ajv2020, { type ErrorObject } from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
-import type { UdoDocument } from '../types.js';
+import type { UdoDocument, UdoField } from '../types.js';
 import { modelRelations } from '../utils/doc.js';
 import { pivotProblems } from '../utils/pivot.js';
 
@@ -181,15 +181,35 @@ export function searchProblems(doc: UdoDocument): string[] {
       problems.push(
         `/controller/search/${i}: '${column}' is of type ${field.type}; search reads text columns only (string, text, mediumText, longText)`,
       );
+    } else {
+      const secret = searchSecret(field);
+      if (secret) problems.push(`/controller/search/${i}: '${column}' ${secret}`);
     }
   });
   return problems;
 }
 
 /**
+ * Why a text column may not be searched, or null. A search term is matched as
+ * an exact substring, so any reader allowed to list the resource could grow a
+ * known prefix one character at a time and read back a value the API never
+ * sends (a hidden column, a password hash, a token); an encrypted column holds
+ * ciphertext, which a term never matches meaningfully.
+ */
+function searchSecret(field: UdoField): string | null {
+  const why = 'search would let any reader recover its value one character at a time from which terms match';
+  if (field.cast === 'hashed') return `is hashed (cast: hashed); ${why}`;
+  if (field.cast?.startsWith('encrypted')) return `is encrypted (cast: ${field.cast}); search would compare the term with ciphertext`;
+  if (field.hidden === true) return `is hidden; ${why}`;
+  if (field.inResource === false) return `is not sent by the resource (inResource: false); ${why}`;
+  return null;
+}
+
+/**
  * What the schema cannot say about `exclusive`: every column is a declared,
- * nullable field (a non-null column always holds a value, so it could never
- * be the one left empty), and a column belongs to one group at most.
+ * nullable field with no default other than null (a non-null column, or one
+ * the database fills, always holds a value, so it could never be the one left
+ * empty), and a column belongs to one group at most.
  */
 export function exclusiveProblems(doc: UdoDocument): string[] {
   const problems: string[] = [];
@@ -200,6 +220,11 @@ export function exclusiveProblems(doc: UdoDocument): string[] {
       const field = doc.fields[column];
       if (field === undefined) problems.push(`${where}: '${column}' is not a declared field`);
       else if (field.nullable !== true) problems.push(`${where}: '${column}' must be nullable: true to be left empty`);
+      else if (field.default !== undefined && field.default !== null) {
+        problems.push(
+          `${where}: '${column}' may not declare a default: a row that fills another column of the group would hold two values`,
+        );
+      }
       const previous = owner.get(column);
       if (previous !== undefined && previous !== g) {
         problems.push(`${where}: '${column}' is already in exclusive group ${previous}; a column belongs to one group at most`);

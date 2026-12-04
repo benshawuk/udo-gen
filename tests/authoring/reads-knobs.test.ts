@@ -148,6 +148,42 @@ describe('validation of paginate, search and exclusive', () => {
     ]);
   });
 
+  it('refuses search over a column the API never sends: hidden, not in the resource, hashed or encrypted', () => {
+    const doc = (fields: Record<string, unknown>) =>
+      ({ udoVersion: 1, resource: 'Account', controller: { mode: 'auto', search: Object.keys(fields) }, fields }) as unknown;
+    const why = 'search would let any reader recover its value one character at a time from which terms match';
+    expect(
+      errors(
+        doc({
+          name: { type: 'string' },
+          secret: { type: 'string', hidden: true },
+          token: { type: 'string', inResource: false },
+          password: { type: 'string', hidden: true, cast: 'hashed' },
+          note: { type: 'text', cast: 'encrypted' },
+        }),
+      ),
+    ).toEqual([
+      `/controller/search/1: 'secret' is hidden; ${why}`,
+      `/controller/search/2: 'token' is not sent by the resource (inResource: false); ${why}`,
+      `/controller/search/3: 'password' is hashed (cast: hashed); ${why}`,
+      "/controller/search/4: 'note' is encrypted (cast: encrypted); search would compare the term with ciphertext",
+    ]);
+  });
+
+  it('refuses a default on an exclusive column, which would fill a second column of the group', () => {
+    const doc = base({
+      fields: {
+        title: { type: 'string', required: true },
+        starts_at: { type: 'dateTime', nullable: true, default: null },
+        note: { type: 'string', nullable: true, default: 'none' },
+      },
+      exclusive: [{ columns: ['starts_at', 'note'] }],
+    });
+    expect(errors(doc)).toEqual([
+      "/exclusive/0/columns/1: 'note' may not declare a default: a row that fills another column of the group would hold two values",
+    ]);
+  });
+
   it('accepts groups of declared nullable columns, each in one group', () => {
     expect(errors(base({ exclusive: [{ columns: ['starts_at', 'ends_on'], required: true }] }))).toEqual([]);
     expect(errors(base({ exclusive: [{ columns: ['starts_at'] }] })).join('\n')).toMatch(/columns: must NOT have fewer than 2 items/);

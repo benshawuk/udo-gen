@@ -183,6 +183,25 @@ impl Berth {
 `;
 
 /**
+ * The wire scenario's `listed` scope on Supplier: it keeps every row, written as an OR, which the
+ * builder ANDs onto the tenant and soft-delete filters as one condition.
+ */
+const SUPPLIER_EXTENSION = `//! The Supplier model: the wire scenario's \`listed\` scope.
+
+use laravel::db::Builder;
+use laravel::http::Request;
+
+pub use super::generated::supplier::*;
+
+impl Supplier {
+    /// A listed supplier has a name or, failing that, an email (docs/WIRE.md section 10.2).
+    pub fn listed_scope(_request: &Request, query: Builder<Self>) -> Builder<Self> {
+        query.filter(laravel::db::any([Supplier::name.ne(""), Supplier::email.is_not_null()]))
+    }
+}
+`;
+
+/**
  * A Booking extension written before the UDO named its `upcoming` scope: the generated index
  * falls back to keeping every row, and the app still builds.
  */
@@ -388,6 +407,16 @@ async function regressionProbes(port: number, driver: Driver, database: string):
   // Authentication: the auth middleware maps to the configured guard (finding 3).
   const guest = await send(port, 'GET', '/api/projects', undefined, { headers: {} });
   step('a request no guard authenticates is a 401, not a 500 (rust.guard)', guest.status === 401, `${guest.status} ${guest.text}`);
+
+  // A named scope the model extension predates keeps every row (review 2, I1), and it never
+  // breaks the index: the trait's fallback logs once and passes the query through.
+  runSql(driver, database, "DELETE FROM bookings; INSERT INTO bookings (title, owner_id, starts_on) VALUES ('Early', 7, '2026-03-01'), ('Late', 7, '2026-03-02');", sqlEnv(driver));
+  for (const round of [1, 2]) {
+    const listed = await send(port, 'GET', '/api/bookings');
+    const rows = (listed.body as { data?: unknown[] } | undefined)?.data;
+    step(`an unwritten scope keeps every row (request ${round})`, listed.status === 200 && rows?.length === 2, `${listed.status} ${listed.text}`);
+  }
+  runSql(driver, database, 'DELETE FROM bookings;', sqlEnv(driver));
 
   // Keys and pages past i64::MAX (finding 12).
   const bigKey = await send(port, 'GET', '/api/projects/9223372036854775808');
@@ -630,6 +659,7 @@ export async function runLive(options: { keep?: boolean; drivers?: Driver[] } = 
     writeFileSync(udoMod, `pub mod test_guard;\n\n${readFileSync(udoMod, 'utf8')}`);
     writeFileSync(join(app, 'src', 'models', 'project.rs'), PROJECT_EXTENSION);
     writeFileSync(join(app, 'src', 'models', 'berth.rs'), BERTH_EXTENSION);
+    writeFileSync(join(app, 'src', 'models', 'supplier.rs'), SUPPLIER_EXTENSION);
     writeFileSync(join(app, 'src', 'models', 'booking.rs'), BOOKING_EXTENSION);
     writeFileSync(join(app, 'src', 'http', 'handlers', 'documents.rs'), DOCUMENT_HANDLERS);
     writeFileSync(join(app, 'src', 'console', 'udo_factory.rs'), FACTORY_COMMAND);

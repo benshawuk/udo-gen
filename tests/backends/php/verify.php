@@ -5,7 +5,7 @@
 // for tests/backends/php/live.test.ts. UDO_LARAVEL_VENDOR names a Laravel
 // app's vendor directory, used read-only. Usage:
 //   php verify.php <app dir> <driver> <database> setup|issue|hold|check|resource|stale|retry|days
-//   php verify.php <app dir> <driver> <database> contract|encoders|unfinished|reads|writes
+//   php verify.php <app dir> <driver> <database> contract|encoders|unfinished|reads|writes|scopes
 declare(strict_types=1);
 
 [$self, $appDir, $driver, $database, $mode] = $argv + [null, null, null, null, null];
@@ -129,15 +129,31 @@ if ($mode === 'reads') {
 if ($mode === 'writes') {
     // The exclusive-group exchanges (docs/WIRE.md section 8.7) through the
     // generated BerthRequest's rules and Laravel's validator with its English
-    // lines. Prints one JSON line per exchange: 422 with the body a failed
-    // FormRequest answers, or "passes".
+    // lines, an update's berth bound from the scenario's rows as route model
+    // binding binds it. Prints one JSON line per exchange: 422 with the body a
+    // failed FormRequest answers, or "passes".
+    $schema = $db->getSchemaBuilder();
+    $schema->dropIfExists('berths');
+    foreach (glob($appDir . '/database/migrations/*_create_berths_table.php') as $file) (require $file)->up();
+    $wire = getenv('UDO_WIRE_DIR');
+    $db->table('berths')->insert(json_decode(file_get_contents("$wire/scenario.json"), true)['berths']);
     $lines = getenv('UDO_LARAVEL_VENDOR') . '/laravel/framework/src/Illuminate/Translation/lang';
     $translator = new Illuminate\Translation\Translator(new Illuminate\Translation\FileLoader(new Illuminate\Filesystem\Filesystem(), $lines), 'en');
     $factory = new Illuminate\Validation\Factory($translator, $container);
-    $wire = getenv('UDO_WIRE_DIR');
     foreach (json_decode(file_get_contents("$wire/exchanges.json"), true) as $x) {
         if (! str_starts_with($x['name'], 'exclusive: ')) continue;
         $request = App\Http\Requests\BerthRequest::create($x['request']['path'], $x['request']['method'], $x['request']['body'] ?? []);
+        if (preg_match('#^/api/berths/(\d+)$#', $x['request']['path'], $m)) {
+            $berth = App\Models\Berth::query()->findOrFail((int) $m[1]);
+            $request->setRouteResolver(fn () => new class($berth) {
+                public function __construct(private object $berth) {}
+
+                public function parameter(string $name, mixed $default = null): mixed
+                {
+                    return $name === 'berth' ? $this->berth : $default;
+                }
+            });
+        }
         $validator = $factory->make($request->all(), $request->rules());
         $answer = ['name' => $x['name'], 'status' => 'passes', 'body' => null];
         if ($validator->fails()) {
@@ -146,6 +162,38 @@ if ($mode === 'writes') {
         }
         echo json_encode($answer, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n";
     }
+    exit(0);
+}
+
+if ($mode === 'scopes') {
+    // Named scopes the model does not implement as the index calls them
+    // (docs/WIRE.md section 10.2): the generated MooringControllerBase keeps
+    // every row, never a 500, and logs each scope once however many requests.
+    // Prints the rows each index answers, then the warnings logged.
+    $schema = $db->getSchemaBuilder();
+    $schema->dropIfExists('moorings');
+    foreach (glob($appDir . '/database/migrations/*_create_moorings_table.php') as $file) (require $file)->up();
+    $db->table('moorings')->insert([['name' => 'Inner'], ['name' => 'Outer']]);
+    $logged = new ArrayObject();
+    $container->instance('log', new class($logged) extends Psr\Log\AbstractLogger {
+        public function __construct(private ArrayObject $logged) {}
+
+        public function log($level, string|\Stringable $message, array $context = []): void
+        {
+            $this->logged[] = ['level' => $level, 'message' => (string) $message, 'context' => $context];
+        }
+    });
+    if (! class_exists(App\Http\Controllers\Controller::class)) {
+        eval('namespace App\\Http\\Controllers; abstract class Controller {}');
+    }
+    $controller = new class extends App\Http\Controllers\Generated\MooringControllerBase {};
+    $rows = [];
+    foreach ([1, 2] as $_) {
+        $request = Illuminate\Http\Request::create('/api/moorings', 'GET');
+        $container->instance('request', $request);
+        $rows[] = count(json_decode($controller->index()->toResponse($request)->getContent(), true)['data']);
+    }
+    echo json_encode(['rows' => $rows, 'logged' => $logged->getArrayCopy()], JSON_UNESCAPED_SLASHES) . "\n";
     exit(0);
 }
 

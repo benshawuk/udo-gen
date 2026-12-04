@@ -40,6 +40,51 @@ class Berth extends BerthBase
     }
 }
 `;
+/**
+ * The wire scenario's listed scope on Supplier: it keeps every row, written with an OR, which
+ * Eloquent groups, so other tenants' and soft-deleted rows stay out.
+ */
+const SUPPLIER_EXTENSION = `<?php
+
+declare(strict_types=1);
+
+namespace App\\Models;
+
+use App\\Models\\Generated\\SupplierBase;
+use Illuminate\\Database\\Eloquent\\Builder;
+
+class Supplier extends SupplierBase
+{
+    /** A listed supplier has a name or, failing that, an email. */
+    public function scopeListed(Builder $query): void
+    {
+        $query->where('name', '<>', '')->orWhereNotNull('email');
+    }
+}
+`;
+/** Mooring's scopes as a developer might get them wrong: one misspelt, one taking an argument. */
+const MOORING_EXTENSION = `<?php
+
+declare(strict_types=1);
+
+namespace App\\Models;
+
+use App\\Models\\Generated\\MooringBase;
+use Illuminate\\Database\\Eloquent\\Builder;
+
+class Mooring extends MooringBase
+{
+    public function scopeVisable(Builder $query): void
+    {
+        $query->whereRaw('1 = 0');
+    }
+
+    public function scopeSince(Builder $query, string $name): void
+    {
+        $query->where('name', '>=', $name);
+    }
+}
+`;
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, '../../..');
 const pw = join(homedir(), '.cache', 'udo-gen-dev', 'mariadb-udo-verify.pw');
@@ -88,12 +133,23 @@ describe.skipIf(!LIVE)('laravel (PHP) route keys live (UDO_LIVE_PHP=1)', () => {
       run('npx', ['tsx', 'src/cli.ts', 'gen', `tests/fixtures/wire/route-key/${name}.udo.json`, '-o', app, '--no-react-page']);
     }
     run('npx', ['tsx', 'src/cli.ts', 'gen', join(here, 'fixtures/Hearing.udo.json'), '-o', app, '--no-react-page']);
+    run('npx', ['tsx', 'src/cli.ts', 'gen', join(here, 'fixtures/Mooring.udo.json'), '-o', app, '--no-react-page']);
     for (const name of ['Supplier', 'Berth']) {
       run('npx', ['tsx', 'src/cli.ts', 'gen', `tests/fixtures/wire/reads/${name}.udo.json`, '-o', app, '--no-react-page']);
     }
     // The scaffolded Berth extension stubs its charted scope; the scenario's is written here.
     expect(readFileSync(join(app, 'app/Models/Berth.php'), 'utf8')).toContain('public function scopeCharted(Builder $query): void');
     writeFileSync(join(app, 'app/Models/Berth.php'), BERTH_EXTENSION);
+    expect(readFileSync(join(app, 'app/Models/Supplier.php'), 'utf8')).toContain('public function scopeListed(Builder $query): void');
+    writeFileSync(join(app, 'app/Models/Supplier.php'), SUPPLIER_EXTENSION);
+    writeFileSync(join(app, 'app/Models/Mooring.php'), MOORING_EXTENSION);
+    // udo check names both of Mooring's scopes: one misspelt, one needing an argument.
+    const check = spawnSync('npx', ['tsx', 'src/cli.ts', 'check', join(here, 'fixtures/Mooring.udo.json'), '-o', app, '--no-react-page'], {
+      cwd: repo,
+      encoding: 'utf8',
+    });
+    expect(check.stdout).toMatch(/Mooring: the named scope 'visible' has no scopeVisible method/);
+    expect(check.stdout).toMatch(/Mooring: the named scope 'since' needs arguments the index cannot give/);
     run('createdb', ['-h', '127.0.0.1', pg]);
     run('mariadb', ['-h127.0.0.1', '-uudo_verify', '-e', `create database ${my}`], mariaEnv());
   }, 120_000);
@@ -131,6 +187,18 @@ describe.skipIf(!LIVE)('laravel (PHP) route keys live (UDO_LIVE_PHP=1)', () => {
         // Key order too: the bodies must be the same JSON text once parsed.
         expect(JSON.stringify(answers[i]!.body), x.name).toBe(JSON.stringify(x.response.body));
       }
+    }, 120_000);
+
+    it(`keeps every row for a scope not written or needing arguments, and logs each once, on ${label}`, () => {
+      const out = JSON.parse(verify(driver, database, 'scopes').trim()) as {
+        rows: number[];
+        logged: { level: string; message: string; context: { resource: string; scope: string } }[];
+      };
+      expect(out.rows).toEqual([2, 2]);
+      expect(out.logged.map((l) => [l.level, l.message, l.context.resource, l.context.scope])).toEqual([
+        ['warning', 'udo: a named scope is not written, so the index keeps every row', 'Mooring', 'visible'],
+        ['warning', 'udo: a named scope is not written, so the index keeps every row', 'Mooring', 'since'],
+      ]);
     }, 120_000);
 
     it(`validates the exclusive-group exchanges through the generated FormRequest on ${label}`, () => {

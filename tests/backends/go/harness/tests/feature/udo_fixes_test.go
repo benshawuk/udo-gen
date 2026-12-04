@@ -5,8 +5,10 @@ package feature_test
 // harness's Squad, Member and Badge UDOs (tests/backends/go/harness/udo).
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 
@@ -237,5 +239,33 @@ func TestUdoExclusiveFactory(t *testing.T) {
 		Count(ctx)
 	if err != nil || broken != 0 {
 		t.Fatalf("%d bookings break an exclusive group (%v)", broken, err)
+	}
+}
+
+// TestUdoUnwrittenScope lists Bookings, whose model extension predates the
+// UDO's upcoming scope (review I1): the index keeps every row, and logs once,
+// however many requests, that the scope is not written.
+func TestUdoUnwrittenScope(t *testing.T) {
+	s, _ := fixtures(t)
+	client := newClient(t, s)
+	ctx := client.Context()
+	seed(t, ctx, s)
+	empty(t, ctx, "bookings")
+	insert(t, ctx, "bookings",
+		db.Values{"title": "Early", "owner_id": 7, "starts_on": "2026-03-01"},
+		db.Values{"title": "Late", "owner_id": 7, "starts_on": "2026-03-02"},
+	)
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	defer slog.SetDefault(previous)
+	for range 2 {
+		status, res := send(t, client, s, "GET", "/api/bookings", nil)
+		if data, _ := answer(t, status, res, 200)["data"].([]any); len(data) != 2 {
+			t.Fatalf("want both bookings: %s", res)
+		}
+	}
+	if n := strings.Count(logs.String(), "a named scope is not written"); n != 1 || !strings.Contains(logs.String(), "scope=upcoming") {
+		t.Fatalf("want one warning for the upcoming scope, got %d:\n%s", n, logs.String())
 	}
 }

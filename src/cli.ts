@@ -58,6 +58,7 @@ program
       const relCount = Object.keys(result.document.relationships ?? {}).length;
       console.log(`  ${kleur.dim(`${fieldCount} field(s), ${relCount} relationship(s)`)}`);
       for (const warning of documentWarnings(result.document)) console.log(`${kleur.yellow('!')} ${warning}`);
+      for (const note of result.notes ?? []) console.log(`  ${kleur.dim(note)}`);
       process.exit(0);
     }
 

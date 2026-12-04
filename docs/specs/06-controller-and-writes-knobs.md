@@ -1,6 +1,6 @@
 # 06 - `controller: custom` versus `writes: custom`
 
-Status: specced (small).
+Status: built (ruling R6.1 as recommended: the knobs stay independent). The PUDO `$controller` property, the `udo validate` notes (`ParseSuccess.notes`) and the matrix in docs/SPEC.md section 3.5.
 
 ## Problem
 

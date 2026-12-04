@@ -1,6 +1,6 @@
 # 07 - Factories: nullable dates, and mutually exclusive columns
 
-Status: specced (small). The larger part of the field note item is fixed.
+Status: partly built (rulings R7.1 and R7.2 as recommended). Built: (a) on every backend's factory, and (b) the `exclusive` key in all four formats with its validation, and the factory rows of every backend. Still to build: the FormRequest `prohibits` and `required_without_all` rules with their laravel-go and laravel-rust twins (and their 422 messages in docs/WIRE.md), and the Zod refine. Note for that work: `required_without_all` is implicit in Laravel, so it must be a create-only rule, or a partial update that sends none of the group fails.
 
 ## Problem
 

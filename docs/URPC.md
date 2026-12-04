@@ -94,6 +94,13 @@ getPage: async <T>(url: string, params?: Record<string, unknown>) =>
   (await api.get<T>(url, { params })).data,
 ```
 
+A resource declared `paginate: false` answers its index whole, so its client
+has no `listPage` (a compile error) and `listAll` is the same single request
+as `list`; the per-resource file says so itself, so it works with any
+runtime. A resource that declares `search` types its list calls with the
+module's `ListParams` (`{ q?, page? }`): `supplier.listAll({ q: 'harbour' })`.
+
+
 ## Why a runtime instead of inlining axios
 
 - Generated files stay portable across apps/adapters (no hard dependency on one

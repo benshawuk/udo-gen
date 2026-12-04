@@ -820,7 +820,7 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
     !r.paginate
       ? '    Ok(wire::collection(data))'
       : r.search.length > 0
-        ? '    Ok(wire::page_envelope_search(&request, data, total, PER_PAGE, page, term.as_deref()))'
+        ? '    Ok(wire::searched_page(&request, data, total, PER_PAGE, page, term))'
         : '    Ok(wire::page_envelope(&request, data, total, PER_PAGE, page))',
     '}',
   ];

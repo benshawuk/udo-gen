@@ -272,6 +272,44 @@ controller can reuse it. `readonly` means nothing writes through this resource;
 controller, registered under your own routes, with their own payloads. In both
 cases the generated client never advertises a call the server does not answer.
 
+`writes` and `controller` are separate knobs: `controller: "custom"` routes and
+generates nothing server side, while `writes` shapes the TS and URPC surface.
+To route nothing and advertise no writes, set both (`controller: "custom"`,
+`writes: "custom"`; in PUDO `protected string $controller = 'custom';`).
+`writes: "custom"` alone still routes the generated index and show, which
+`udo validate` points out. The full matrix is in docs/SPEC.md section 3.5.
+
+### Index reads: search and unpaginated collections
+
+```jsonc
+"controller": { "mode": "auto", "search": ["name", "email"], "defaultSort": "name" }
+```
+
+`search` lists text columns that `GET /api/{table}?q=term` searches: a row
+matches when any of them contains the term, ignoring case (accents count),
+inside the usual tenant, ownership and soft-delete scopes, and the term is
+kept in the page links. The URPC client takes it: `supplier.listPage({ q:
+'harbour', page: 2 })`. PostgreSQL and MariaDB give the same rows on every
+backend (docs/WIRE.md section 10.1).
+
+`"paginate": false` answers the whole collection as `{ "data": [...] }`, with
+no links or meta. Use it for collections bounded by the product (a team's
+boards, its labels), never ones that grow with time (messages); it cannot be
+combined with `pageSize`, which stays capped at 200. The URPC client then has
+no `listPage`, and `listAll` is a single request.
+
+### Exclusive columns
+
+```jsonc
+"exclusive": [{ "columns": ["starts_at", "starts_on"], "required": true }]
+```
+
+Nullable columns of which at most one holds a value (exactly one with
+`required`). The generated factories on every backend fill the first column of
+each group and leave the others null; validation does not enforce the group
+yet. Factories also leave every nullable `date`, `dateTime`, `timestamp` and
+`time` column null unless it has a default.
+
 ### Custom controllers and relationships
 
 Set `controller: "custom"` for endpoints whose URL or payload is not flat CRUD.
@@ -424,10 +462,10 @@ Most real UDOs are a fraction of this size; this one is a tour.
   "controller": {
     "mode": "auto",
     "eagerLoad": ["author", "tags"], // ->with([...]) on index() and show()
-    "scopes": ["published"],          // named scopes applied to the index query
-    "search": ["title", "body"],      // ?q= searches these columns
+    "scopes": ["published"],          // reserved: not generated yet (docs/specs/11)
+    "search": ["title", "body"],      // ?q= searches these text columns, ignoring case
     "defaultSort": "-published_at",   // leading - = descending
-    "pageSize": 25                    // paginate(N)
+    "pageSize": 25                    // paginate(N), 1 to 200; or "paginate": false for the whole set
   },
   "transformer": "auto",          // "auto" | "custom" (skip the API Resource)
   "factory": "auto",              // "auto" | false (skip the factory)
@@ -684,7 +722,7 @@ The full vocabulary maps 1:1 onto the JSONC syntax:
 
 - Document knobs are properties: `$resource` (defaults to the class name), `$table`,
   `$timestamps`, `$softDeletes`, `$transformer`, `$request`, `$factory`, `$tenant`,
-  `$writes`, `$nav`, and `$appends` (computed accessors: `['has_password' => 'boolean', 'display_name' =>
+  `$writes`, `$controller` (`'auto'` or `'custom'`; a `controller()` method wins), `$nav`, and `$appends` (computed accessors: `['has_password' => 'boolean', 'display_name' =>
   ['type' => 'string', 'nullable' => true]]` - the accessor bodies live in your model
   extension; the declared type flows to the API Resource and the frontend Shape; an
   array entry may add `'values'` and `'inResource' => false`), `$resourceFields`

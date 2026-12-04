@@ -516,21 +516,21 @@ pub fn collection(data: Vec<Value>) -> Json<Value> {
 
 /// Laravel's paginated resource collection: `data`, `links` and `meta`, with absolute URLs.
 pub fn page_envelope(request: &Request, data: Vec<Value>, total: u64, per_page: u64, page: u64) -> Json<Value> {
-    page_envelope_search(request, data, total, per_page, page, None)
+    searched_page(request, data, total, per_page, page, None)
 }
 
 /// [`page_envelope`] for a searched index: a term is carried into every page link before the
 /// page, as Laravel's `$paginator->appends('q', $term)` does.
-pub fn page_envelope_search(
+pub fn searched_page(
     request: &Request,
     data: Vec<Value>,
     total: u64,
     per_page: u64,
     page: u64,
-    term: Option<&str>,
+    term: Option<String>,
 ) -> Json<Value> {
     let path = request.url().trim_end_matches('/').to_owned();
-    let query = term.map_or_else(String::new, |term| format!("q={}&", raw_url_encode(term)));
+    let query = term.map_or_else(String::new, |term| format!("q={}&", raw_url_encode(&term)));
     let url = |page: u64| format!("{path}?{query}page={page}");
     let last = total.div_ceil(per_page).max(1);
     let count = data.len() as u64;

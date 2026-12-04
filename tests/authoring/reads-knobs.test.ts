@@ -173,3 +173,32 @@ describe('validation of paginate, search and exclusive', () => {
     ]);
   });
 });
+
+describe('notes on the controller and writes pair (spec 06)', () => {
+  const notes = (extra: Partial<UdoDocument>) => {
+    const result = validateDocument('/x/Booking.udo.json', base(extra));
+    if (!result.ok) throw new Error(result.errors.join('; '));
+    return result.notes;
+  };
+
+  it('explains writes: custom under the generated controller, and readonly under a custom one', () => {
+    expect(notes({ writes: 'custom' })).toEqual([
+      '/writes: index and show are generated and routed; writes live in the extension. Set controller: "custom" to route nothing.',
+    ]);
+    expect(notes({ writes: 'readonly', controller: 'custom' })).toEqual([
+      '/writes: nothing is routed (controller: "custom"); writes only trims the TS write schemas.',
+    ]);
+  });
+
+  it('says nothing about the other pairs', () => {
+    for (const extra of [
+      {},
+      { writes: 'readonly' as const },
+      { writes: 'custom' as const, controller: 'custom' as const },
+      { controller: 'custom' as const },
+      { writes: 'open' as const, controller: { mode: 'auto' as const } },
+    ]) {
+      expect(notes(extra)).toBeUndefined();
+    }
+  });
+});

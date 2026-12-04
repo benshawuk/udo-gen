@@ -22,6 +22,11 @@ export interface ParseSuccess {
   ok: true;
   filePath: string;
   document: UdoDocument;
+  /**
+   * Explanations that never fail validation (documentNotes): what a pairing
+   * of knobs does that the UDO does not show. `udo validate` prints them.
+   */
+  notes?: string[];
 }
 
 /**
@@ -112,11 +117,34 @@ export function validateDocument(absolute: string, document: unknown): ParseResu
     return { ok: false, filePath: absolute, stage: 'schema', errors: semantic };
   }
 
+  const notes = documentNotes(document as UdoDocument);
   return {
     ok: true,
     filePath: absolute,
     document: document as UdoDocument,
+    ...(notes.length > 0 ? { notes } : {}),
   };
+}
+
+/**
+ * What the controller and writes knobs do together, where the UDO alone does
+ * not say (docs/specs/06-controller-and-writes-knobs.md): `controller`
+ * decides whether anything is routed or generated server side, `writes`
+ * shapes the TS and URPC surface and trims the generated base. Never an
+ * error.
+ */
+export function documentNotes(doc: UdoDocument): string[] {
+  const writes = doc.writes ?? 'open';
+  const custom = doc.controller === 'custom';
+  if (writes === 'custom' && !custom) {
+    return [
+      '/writes: index and show are generated and routed; writes live in the extension. Set controller: "custom" to route nothing.',
+    ];
+  }
+  if (writes === 'readonly' && custom) {
+    return ['/writes: nothing is routed (controller: "custom"); writes only trims the TS write schemas.'];
+  }
+  return [];
 }
 
 const ROUTE_KEY_TYPES = new Set(['string', 'text', 'mediumText', 'longText']);

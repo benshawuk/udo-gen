@@ -286,6 +286,17 @@ applies, which, as WIRE section 8.1 says, sees soft-deleted and other tenants' r
 `controller.ownedBy` scopes index to the user's rows (401 without a user), stamps the column on
 store and answers 404 for another user's row.
 
+`controller.search` filters index by `?q=` (docs/WIRE.md section 10.1): `wire::search_term` reads
+the term as Laravel's middleware leaves it, and each column becomes
+`wire::search_match(laravel::db::raw!("lower(column)"), term)`, a case-sensitive `like` of the
+lower-cased column against the lower-cased, escaped pattern (the framework adds `collate
+utf8mb4_bin` on MySQL and MariaDB), ORed with `laravel::db::any`. `wire::searched_page` carries the
+term into the page links. Under `controller.paginate: false` index answers `wire::collection(data)`,
+`{"data": [...]}`, and the handlers file declares no `PER_PAGE`.
+
+The factory fills the first column of each `exclusive` group with `Some(...)` and leaves the
+others, like every nullable column, unset.
+
 ## Route keys and issued references
 
 With `routeKey` (SPEC section 3.7, docs/WIRE.md sections 2.3 and 8.6) the

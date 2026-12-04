@@ -120,10 +120,12 @@ Both apply recursively inside arrays and objects.
 
 ### 3.4 Query parameters
 
-The index reads exactly one query parameter, `page` (section 7.3). Every
-other parameter is ignored: there is no filtering, sorting, `per_page` or
-`include`. Laravel reads `page` with `$request->input('page')`, so a `page`
-key in a JSON body is honoured too; clients must not rely on that.
+The index reads at most two query parameters: `page` (section 7.3), on a
+paginated index, and `q` (section 10.1), on a resource that declares
+`search`. Every other parameter is ignored: there is no filtering, sorting,
+`per_page` or `include`. Laravel reads `page` with `$request->input('page')`,
+so a `page` key in a JSON body is honoured too; clients must not rely on
+that.
 
 ## 4. Status codes and error bodies
 
@@ -154,7 +156,8 @@ client accepts both).
 ### 5.1 Wrapping
 
 A single resource is wrapped: `{"data": {...}}`. That holds for show, store
-and update. A collection is the paginator envelope of section 7.
+and update. A collection is the paginator envelope of section 7, or
+`{"data": [...]}` alone for an unpaginated resource (section 7.4).
 
 ### 5.2 Keys and their order
 
@@ -407,6 +410,22 @@ of the contract because the version checked (13.35.0) sends it.
 last answers 200 with `data: []`, `from` and `to` `null`, and `current_page`
 as requested.
 
+### 7.4 Unpaginated collections
+
+A resource whose controller declares `paginate: false` answers index with the
+whole collection, wrapped and nothing else:
+
+```json
+{ "data": [ { "id": 2, ... }, { "id": 1, ... } ] }
+```
+
+- No `links`, no `meta`, whatever the row count; there is no ceiling.
+- `page` is ignored: `?page=2` answers the whole collection too.
+- The rows are those of section 10 (tenancy, soft deletes, ownership, the
+  search of section 10.1), in the `defaultSort` order, each with its
+  eager-loaded relations, exactly as a page's `data` would carry them.
+- An empty collection is `{"data": []}`.
+
 ## 8. Validation
 
 ### 8.1 Rules per field
@@ -635,14 +654,51 @@ show, update, destroy). `unique` and `exists` still see it (section 8.1).
 ## 10. Index query
 
 The index is: the resource's rows, filtered by tenancy (9.1), soft deletes
-(9.3) and ownership (9.2), sorted, paginated, with relations loaded.
+(9.3), ownership (9.2) and the search term (10.1), sorted, paginated (or not,
+section 7.4), with relations loaded.
 
 - `defaultSort`: one `ORDER BY` on that column, ascending, or descending with
   a leading `-`. Ties, and the order when no `defaultSort` is declared, are
   whatever the database returns and are not part of the contract.
 - `pageSize`: the page size, default 25.
+- `paginate: false`: no pages (section 7.4).
 - `eagerLoad`: relations loaded on index and show (section 5.3).
-- `scopes` and `search` are reserved and have no wire effect in v1.
+- `search`: the columns `?q=` searches (section 10.1).
+- `scopes` is reserved and has no wire effect.
+
+### 10.1 Search, `?q=`
+
+A resource whose controller declares `search` (a list of text columns) reads
+`q` on index:
+
+1. The term is `q` as Laravel leaves it after input normalisation (section
+   3.2): trimmed, so `?q=%20%20` and `?q=` are no term at all, and a `+` in
+   the query is a space. When `q` appears more than once the last one counts;
+   a `q[]` array is no term.
+2. With no term, the index is exactly what it is without search.
+3. With a term, a row matches when any search column contains the term as a
+   substring. Case is ignored by lower-casing both sides in the database
+   (`lower(column) like lower(pattern)`); accents are significant on every
+   database (`cafe` does not find `Café`, `café` does). The term's `\`, `%`
+   and `_` match only themselves. A `null` column matches nothing.
+4. The search is ANDed with the other filters: other tenants' rows,
+   soft-deleted rows and rows another user owns never match, and `meta.total`
+   counts the matching rows only. Sorting and paging are unchanged.
+5. On a paginated index every page link carries the term before the page:
+   `{path}?q={term}&page={n}`, the term encoded as PHP's `rawurlencode` does
+   (RFC 3986: every byte but `A-Z a-z 0-9 - _ . ~` as `%XX`, uppercase hex,
+   so a space is `%20` and `%` is `%25`). `meta.path` stays bare. With no term
+   the links are those of section 7.
+
+Backends get identical results on PostgreSQL and MariaDB by comparing with
+the binary collation on MySQL and MariaDB (`... like lower(?) collate
+utf8mb4_bin`), whose default case-insensitive collations would also fold
+accents. The ASCII letters fold alike everywhere; how a database lower-cases
+other letters (`É` to `é`) follows its own Unicode tables and, on PostgreSQL,
+the database's locale, so terms and data outside ASCII should be compared in
+the case they are stored in. Search columns are text types only (validation
+refuses others), and a term is matched as given: there is no splitting into
+words, no ranking and no full-text index.
 
 ## 11. Not part of the contract
 
@@ -692,6 +748,14 @@ resource:
   the exchanges named `route key: ...` and `issued prefix: ...` cover them.
   They sit in a subdirectory so the Laravel golden output, which sweeps
   `tests/fixtures/wire/*.udo.json`, does not include them.
+- `reads/Supplier.udo.json` and `reads/Berth.udo.json`: the read knobs
+  (sections 7.4 and 10.1), a tenant-scoped, soft-deleting resource searched
+  over two columns with a page size of 2, and an unpaginated, searchable one.
+  `scenario.json` seeds `suppliers` (including a soft-deleted row and another
+  tenant's, both matching the search term) and `berths`; the exchanges named
+  `search: ...` and `unpaginated: ...` cover them. The PHP live suite answers
+  them through the generated controller bases themselves, on PostgreSQL and
+  MariaDB.
 
 `tests/support/wire-reference.ts` is a reference encoder for the read side
 (`encodeResource`, `encodePage`, `encodeValidationError`, `encodeValue`), and
@@ -747,6 +811,22 @@ the fixture exchange that tests it, where there is one.
 - [ ] WIRE-14 The index sorts by `defaultSort` (descending with `-`), pages
   by `pageSize` (default 25), and ignores every other query parameter
   (`index page 1`).
+- [ ] WIRE-37 Under `paginate: false` the index answers the whole collection
+  as `{"data": [...]}`, sorted, with no `links` or `meta`, and ignores `page`
+  (`unpaginated: index answers the whole collection with no links or meta`);
+  `?q=` narrows it like any index (`unpaginated: search narrows the whole
+  collection`).
+- [ ] WIRE-38 `?q=` finds the term in any search column, ignoring ASCII case,
+  within the tenant and soft-delete scopes, with `total` counting the matches
+  (`search: ?q= matches any search column, ignoring case`), and carries the
+  term into every page link before `page` (`search: the term is kept in every
+  page link`).
+- [ ] WIRE-39 A search term is trimmed, `+` is a space, `%` and `_` match only
+  themselves and are `%25` and `_` in the links, accents are significant on
+  PostgreSQL and MariaDB alike, and a blank term searches nothing (`search: %
+  and _ in the term match only themselves`, `search: a plus is a space and
+  the term is trimmed`, `search: accents are significant`, `search: a term
+  with an accent matches it`, `search: a blank term lists everything`).
 
 **Writes**
 
@@ -836,4 +916,6 @@ corpus, checked by each live suite's model-types contract step)
 - [ ] WIRE-27 The generated URPC client, unchanged, completes `list`,
   `listPage`, `listAll`, `get`, `create`, `update` and `remove` against the
   backend, and every read body parses with the TS module's types
-  (`DayString`, `InstantString`).
+  (`DayString`, `InstantString`). An unpaginated resource's client has no
+  `listPage`, and its `listAll` is the one `list` request; a searchable
+  resource's list calls take `{ q }`.

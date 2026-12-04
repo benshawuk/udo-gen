@@ -150,15 +150,21 @@ export const fields = {
   founded_on: { type: 'date', nullable: true },
 } as const;
 
-/** Zod schema for create (POST). */
-export const createSchema = z.object({
+/**
+ * The writable fields as a plain object schema, on every resource: use it for
+ * `.shape`, `.extend()` and `.pick()`, which a refined createSchema lacks.
+ */
+export const createFields = z.object({
   code: z.string().min(1).max(20),
   name: z.string().min(1).max(200),
   founded_on: z.string().date().nullable().optional(),
 });
 
+/** Zod schema for create (POST). */
+export const createSchema = createFields;
+
 /** Zod schema for update (PATCH/PUT). All fields optional; the route key is fixed once created. */
-export const updateSchema = createSchema.omit({ code: true }).partial();
+export const updateSchema = createFields.omit({ code: true }).partial();
 
 /** Type derived from createSchema. Use as the input type for new records. */
 export type Create = z.infer<typeof createSchema>;
@@ -295,16 +301,22 @@ export const fields = {
   pinned: { type: 'boolean' },
 } as const;
 
-/** Zod schema for create (POST). */
-export const createSchema = z.object({
+/**
+ * The writable fields as a plain object schema, on every resource: use it for
+ * `.shape`, `.extend()` and `.pick()`, which a refined createSchema lacks.
+ */
+export const createFields = z.object({
   body: z.string().min(1),
   notable_type: z.string().min(1).max(120),
   notable_id: z.number().int().nonnegative(),
   pinned: z.boolean().optional(),
 });
 
+/** Zod schema for create (POST). */
+export const createSchema = createFields;
+
 /** Zod schema for update (PATCH/PUT). All fields optional. */
-export const updateSchema = createSchema.partial();
+export const updateSchema = createFields.partial();
 
 /** Type derived from createSchema. Use as the input type for new records. */
 export type Create = z.infer<typeof createSchema>;
@@ -434,8 +446,11 @@ export const fields = {
   internal_note: { type: 'text', nullable: true },
 } as const;
 
-/** Zod schema for create (POST). */
-export const createSchema = z.object({
+/**
+ * The writable fields as a plain object schema, on every resource: use it for
+ * `.shape`, `.extend()` and `.pick()`, which a refined createSchema lacks.
+ */
+export const createFields = z.object({
   company_id: z.number().int().nonnegative(),
   owner_id: z.number().int().nonnegative(),
   reviewed_by: z.number().int().nonnegative().nullable().optional(),
@@ -449,8 +464,11 @@ export const createSchema = z.object({
   internal_note: z.string().nullable().optional(),
 });
 
+/** Zod schema for create (POST). */
+export const createSchema = createFields;
+
 /** Zod schema for update (PATCH/PUT). All fields optional. */
-export const updateSchema = createSchema.partial();
+export const updateSchema = createFields.partial();
 
 /** Type derived from createSchema. Use as the input type for new records. */
 export type Create = z.infer<typeof createSchema>;
@@ -647,14 +665,20 @@ export const fields = {
   colour: { type: 'string', nullable: true, values: ['red', 'green', 'blue'] as const },
 } as const;
 
-/** Zod schema for create (POST). */
-export const createSchema = z.object({
+/**
+ * The writable fields as a plain object schema, on every resource: use it for
+ * `.shape`, `.extend()` and `.pick()`, which a refined createSchema lacks.
+ */
+export const createFields = z.object({
   name: z.string().min(1).max(50),
   colour: z.enum(['red', 'green', 'blue']).nullable().optional(),
 });
 
+/** Zod schema for create (POST). */
+export const createSchema = createFields;
+
 /** Zod schema for update (PATCH/PUT). All fields optional. */
-export const updateSchema = createSchema.partial();
+export const updateSchema = createFields.partial();
 
 /** Type derived from createSchema. Use as the input type for new records. */
 export type Create = z.infer<typeof createSchema>;

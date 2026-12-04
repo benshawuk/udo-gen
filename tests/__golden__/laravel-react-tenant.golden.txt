@@ -533,8 +533,10 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\ArticleRequest;
 use App\Http\Resources\ArticleResource;
 use App\Models\Article;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Support\Facades\Log;
 
 /**
  * DO NOT EDIT.
@@ -551,19 +553,14 @@ abstract class ArticleControllerBase extends Controller
     public function index(): AnonymousResourceCollection
     {
         $query = Article::query();
-        // The UDO's named scopes, each the model's local scope; one not written
-        // yet keeps every row (docs/WIRE.md section 10.2).
-        foreach (['published'] as $scope) {
-            if ($query->hasNamedScope($scope)) {
-                $query->{$scope}();
-            }
-        }
+        $this->applyScopes($query, ['published']);
         $query->with(['author', 'tags']);
         $query->orderBy('published_at', 'desc');
         $search = request()->query('q');
         // A term as Laravel's input normalisation leaves it: text, not blank,
-        // and valid UTF-8; anything else searches nothing (docs/WIRE.md 10.1).
-        $searching = is_string($search) && $search !== '' && mb_check_encoding($search, 'UTF-8');
+        // valid UTF-8 and with no NUL, which PostgreSQL refuses in text;
+        // anything else searches nothing (docs/WIRE.md 10.1).
+        $searching = is_string($search) && $search !== '' && mb_check_encoding($search, 'UTF-8') && ! str_contains($search, "\0");
         if ($searching) {
             // Any search column contains the term, case folded by the
             // database on both sides. The binary collation keeps MySQL and
@@ -588,6 +585,34 @@ abstract class ArticleControllerBase extends Controller
         }
 
         return ArticleResource::collection($page);
+    }
+
+    /**
+     * Applies the UDO's named scopes (docs/WIRE.md section 10.2), each the
+     * model's local scope, which Eloquent groups in parentheses and ANDs. One
+     * not written yet, misspelt, or needing arguments keeps every row and is
+     * logged once.
+     *
+     * @param  Builder<Article>  $query
+     * @param  list<string>  $scopes
+     */
+    protected function applyScopes(Builder $query, array $scopes): void
+    {
+        static $logged = [];
+        $model = $query->getModel();
+        foreach ($scopes as $scope) {
+            $method = method_exists($model, 'scope'.ucfirst($scope)) ? 'scope'.ucfirst($scope) : $scope;
+            if ($query->hasNamedScope($scope) && (new \ReflectionMethod($model, $method))->getNumberOfRequiredParameters() <= 1) {
+                $query->scopes([$scope]);
+            } elseif (! isset($logged[$model::class][$scope])) {
+                $logged[$model::class][$scope] = true;
+                Log::warning('udo: a named scope is not written, so the index keeps every row', [
+                    'resource' => class_basename($model),
+                    'scope' => $scope,
+                    'write' => 'public function scope'.ucfirst($scope).'(Builder $query): void',
+                ]);
+            }
+        }
     }
 
     public function store(ArticleRequest $request): JsonResponse
@@ -948,8 +973,9 @@ abstract class OrderControllerBase extends Controller
         $query->orderBy('created_at', 'desc');
         $search = request()->query('q');
         // A term as Laravel's input normalisation leaves it: text, not blank,
-        // and valid UTF-8; anything else searches nothing (docs/WIRE.md 10.1).
-        $searching = is_string($search) && $search !== '' && mb_check_encoding($search, 'UTF-8');
+        // valid UTF-8 and with no NUL, which PostgreSQL refuses in text;
+        // anything else searches nothing (docs/WIRE.md 10.1).
+        $searching = is_string($search) && $search !== '' && mb_check_encoding($search, 'UTF-8') && ! str_contains($search, "\0");
         if ($searching) {
             // Any search column contains the term, case folded by the
             // database on both sides. The binary collation keeps MySQL and
@@ -6040,8 +6066,11 @@ export const fields = {
   published_at: { type: 'dateTime', nullable: true },
 } as const;
 
-/** Zod schema for create (POST). */
-export const createSchema = z.object({
+/**
+ * The writable fields as a plain object schema, on every resource: use it for
+ * `.shape`, `.extend()` and `.pick()`, which a refined createSchema lacks.
+ */
+export const createFields = z.object({
   title: z.string().min(1).max(255),
   slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'Must be kebab-case').min(1).max(255),
   body: z.string().nullable().optional(),
@@ -6056,8 +6085,11 @@ export const createSchema = z.object({
   published_at: z.string().datetime({ offset: true }).nullable().optional(),
 });
 
+/** Zod schema for create (POST). */
+export const createSchema = createFields;
+
 /** Zod schema for update (PATCH/PUT). All fields optional. */
-export const updateSchema = createSchema.partial();
+export const updateSchema = createFields.partial();
 
 /** Type derived from createSchema. Use as the input type for new records. */
 export type Create = z.infer<typeof createSchema>;
@@ -6247,8 +6279,11 @@ export const fields = {
   parent_id: { type: 'foreignId', nullable: true },
 } as const;
 
-/** Zod schema for create (POST). */
-export const createSchema = z.object({
+/**
+ * The writable fields as a plain object schema, on every resource: use it for
+ * `.shape`, `.extend()` and `.pick()`, which a refined createSchema lacks.
+ */
+export const createFields = z.object({
   body: z.string().min(1).max(2000),
   status: z.enum(['pending', 'approved', 'spam']),
   is_pinned: z.boolean().optional(),
@@ -6257,8 +6292,11 @@ export const createSchema = z.object({
   parent_id: z.number().int().nonnegative().nullable().optional(),
 });
 
+/** Zod schema for create (POST). */
+export const createSchema = createFields;
+
 /** Zod schema for update (PATCH/PUT). All fields optional. */
-export const updateSchema = createSchema.partial();
+export const updateSchema = createFields.partial();
 
 /** Type derived from createSchema. Use as the input type for new records. */
 export type Create = z.infer<typeof createSchema>;
@@ -6394,8 +6432,11 @@ export const fields = {
   employee_count: { type: 'unsignedInteger' },
 } as const;
 
-/** Zod schema for create (POST). */
-export const createSchema = z.object({
+/**
+ * The writable fields as a plain object schema, on every resource: use it for
+ * `.shape`, `.extend()` and `.pick()`, which a refined createSchema lacks.
+ */
+export const createFields = z.object({
   name: z.string().min(1).max(200),
   email: z.string().email().min(1),
   phone: z.string().nullable().optional(),
@@ -6404,8 +6445,11 @@ export const createSchema = z.object({
   employee_count: z.number().int().nonnegative().optional(),
 });
 
+/** Zod schema for create (POST). */
+export const createSchema = createFields;
+
 /** Zod schema for update (PATCH/PUT). All fields optional. */
-export const updateSchema = createSchema.partial();
+export const updateSchema = createFields.partial();
 
 /** Type derived from createSchema. Use as the input type for new records. */
 export type Create = z.infer<typeof createSchema>;
@@ -6540,8 +6584,11 @@ export const fields = {
   organizer_id: { type: 'foreignId', required: true },
 } as const;
 
-/** Zod schema for create (POST). */
-export const createSchema = z.object({
+/**
+ * The writable fields as a plain object schema, on every resource: use it for
+ * `.shape`, `.extend()` and `.pick()`, which a refined createSchema lacks.
+ */
+export const createFields = z.object({
   title: z.string().min(1).max(255),
   description: z.string().nullable().optional(),
   starts_at: z.string().datetime({ offset: true }),
@@ -6554,8 +6601,11 @@ export const createSchema = z.object({
   organizer_id: z.number().int().nonnegative(),
 });
 
+/** Zod schema for create (POST). */
+export const createSchema = createFields;
+
 /** Zod schema for update (PATCH/PUT). All fields optional. */
-export const updateSchema = createSchema.partial();
+export const updateSchema = createFields.partial();
 
 /** Type derived from createSchema. Use as the input type for new records. */
 export type Create = z.infer<typeof createSchema>;
@@ -6699,8 +6749,11 @@ export const fields = {
   size_bytes: { type: 'bigInteger', nullable: true },
 } as const;
 
-/** Zod schema for create (POST). */
-export const createSchema = z.object({
+/**
+ * The writable fields as a plain object schema, on every resource: use it for
+ * `.shape`, `.extend()` and `.pick()`, which a refined createSchema lacks.
+ */
+export const createFields = z.object({
   path: z.string().min(1).max(2048),
   alt_text: z.string().max(255).nullable().optional(),
   width: z.number().int().nonnegative().nullable().optional(),
@@ -6708,8 +6761,11 @@ export const createSchema = z.object({
   size_bytes: z.number().int().nullable().optional(),
 });
 
+/** Zod schema for create (POST). */
+export const createSchema = createFields;
+
 /** Zod schema for update (PATCH/PUT). All fields optional. */
-export const updateSchema = createSchema.partial();
+export const updateSchema = createFields.partial();
 
 /** Type derived from createSchema. Use as the input type for new records. */
 export type Create = z.infer<typeof createSchema>;
@@ -6952,8 +7008,11 @@ export const fields = {
   shipped_at: { type: 'timestamp', nullable: true },
 } as const;
 
-/** Zod schema for create (POST). */
-export const createSchema = z.object({
+/**
+ * The writable fields as a plain object schema, on every resource: use it for
+ * `.shape`, `.extend()` and `.pick()`, which a refined createSchema lacks.
+ */
+export const createFields = z.object({
   reference: z.string().min(1).max(32),
   customer_id: z.number().int().nonnegative(),
   status: z.enum(['pending', 'paid', 'shipped', 'delivered', 'cancelled', 'refunded']),
@@ -6967,8 +7026,11 @@ export const createSchema = z.object({
   shipped_at: z.string().datetime({ offset: true }).nullable().optional(),
 });
 
+/** Zod schema for create (POST). */
+export const createSchema = createFields;
+
 /** Zod schema for update (PATCH/PUT). All fields optional. */
-export const updateSchema = createSchema.partial();
+export const updateSchema = createFields.partial();
 
 /** Type derived from createSchema. Use as the input type for new records. */
 export type Create = z.infer<typeof createSchema>;
@@ -7148,8 +7210,11 @@ export const fields = {
   ssn: { type: 'uuid', format: 'uuid', nullable: true, unique: true },
 } as const;
 
-/** Zod schema for create (POST). */
-export const createSchema = z.object({
+/**
+ * The writable fields as a plain object schema, on every resource: use it for
+ * `.shape`, `.extend()` and `.pick()`, which a refined createSchema lacks.
+ */
+export const createFields = z.object({
   first_name: z.string().min(1).max(100),
   last_name: z.string().min(1).max(100),
   email: z.string().email().nullable().optional(),
@@ -7157,8 +7222,11 @@ export const createSchema = z.object({
   ssn: z.string().uuid().nullable().optional(),
 });
 
+/** Zod schema for create (POST). */
+export const createSchema = createFields;
+
 /** Zod schema for update (PATCH/PUT). All fields optional. */
-export const updateSchema = createSchema.partial();
+export const updateSchema = createFields.partial();
 
 /** Type derived from createSchema. Use as the input type for new records. */
 export type Create = z.infer<typeof createSchema>;
@@ -7288,8 +7356,11 @@ export const fields = {
   published_at: { type: 'dateTime', nullable: true },
 } as const;
 
-/** Zod schema for create (POST). */
-export const createSchema = z.object({
+/**
+ * The writable fields as a plain object schema, on every resource: use it for
+ * `.shape`, `.extend()` and `.pick()`, which a refined createSchema lacks.
+ */
+export const createFields = z.object({
   title: z.string().min(1).max(255),
   slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'Must be kebab-case').min(1).max(255),
   description: z.string().nullable().optional(),
@@ -7300,8 +7371,11 @@ export const createSchema = z.object({
   published_at: z.string().datetime({ offset: true }).nullable().optional(),
 });
 
+/** Zod schema for create (POST). */
+export const createSchema = createFields;
+
 /** Zod schema for update (PATCH/PUT). All fields optional. */
-export const updateSchema = createSchema.partial();
+export const updateSchema = createFields.partial();
 
 /** Type derived from createSchema. Use as the input type for new records. */
 export type Create = z.infer<typeof createSchema>;
@@ -7443,8 +7517,11 @@ export const fields = {
   birthday: { type: 'date', nullable: true },
 } as const;
 
-/** Zod schema for create (POST). */
-export const createSchema = z.object({
+/**
+ * The writable fields as a plain object schema, on every resource: use it for
+ * `.shape`, `.extend()` and `.pick()`, which a refined createSchema lacks.
+ */
+export const createFields = z.object({
   user_id: z.number().int().nonnegative(),
   bio: z.string().nullable().optional(),
   avatar_url: z.string().url().nullable().optional(),
@@ -7453,8 +7530,11 @@ export const createSchema = z.object({
   birthday: z.string().date().nullable().optional(),
 });
 
+/** Zod schema for create (POST). */
+export const createSchema = createFields;
+
 /** Zod schema for update (PATCH/PUT). All fields optional. */
-export const updateSchema = createSchema.partial();
+export const updateSchema = createFields.partial();
 
 /** Type derived from createSchema. Use as the input type for new records. */
 export type Create = z.infer<typeof createSchema>;
@@ -7593,8 +7673,11 @@ export const fields = {
   secret_token: { type: 'string', nullable: true },
 } as const;
 
-/** Zod schema for create (POST). */
-export const createSchema = z.object({
+/**
+ * The writable fields as a plain object schema, on every resource: use it for
+ * `.shape`, `.extend()` and `.pick()`, which a refined createSchema lacks.
+ */
+export const createFields = z.object({
   client_id: z.number().int().nonnegative().nullable().optional(),
   name: z.string().min(1).max(120),
   code: z.string().uuid(),
@@ -7610,8 +7693,11 @@ export const createSchema = z.object({
   secret_token: z.string().nullable().optional(),
 });
 
+/** Zod schema for create (POST). */
+export const createSchema = createFields;
+
 /** Zod schema for update (PATCH/PUT). All fields optional. */
-export const updateSchema = createSchema.partial();
+export const updateSchema = createFields.partial();
 
 /** Type derived from createSchema. Use as the input type for new records. */
 export type Create = z.infer<typeof createSchema>;
@@ -7778,14 +7864,20 @@ export const fields = {
   slug: { type: 'string', format: 'slug', required: true, max: 60 },
 } as const;
 
-/** Zod schema for create (POST). */
-export const createSchema = z.object({
+/**
+ * The writable fields as a plain object schema, on every resource: use it for
+ * `.shape`, `.extend()` and `.pick()`, which a refined createSchema lacks.
+ */
+export const createFields = z.object({
   name: z.string().min(1).max(50),
   slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'Must be kebab-case').min(1).max(60),
 });
 
+/** Zod schema for create (POST). */
+export const createSchema = createFields;
+
 /** Zod schema for update (PATCH/PUT). All fields optional. */
-export const updateSchema = createSchema.partial();
+export const updateSchema = createFields.partial();
 
 /** Type derived from createSchema. Use as the input type for new records. */
 export type Create = z.infer<typeof createSchema>;
@@ -7898,8 +7990,11 @@ export const fields = {
   ip_address: { type: 'string', format: 'ipAddress', nullable: true, length: 45 },
 } as const;
 
-/** Zod schema for create (POST). */
-export const createSchema = z.object({
+/**
+ * The writable fields as a plain object schema, on every resource: use it for
+ * `.shape`, `.extend()` and `.pick()`, which a refined createSchema lacks.
+ */
+export const createFields = z.object({
   identifier: z.string().min(1).max(255),
   code: z.string().length(4),
   expires_at: z.string().datetime({ offset: true }),
@@ -7907,8 +8002,11 @@ export const createSchema = z.object({
   ip_address: z.string().regex(/^((\d{1,3}\.){3}\d{1,3}|[0-9a-fA-F:]+)$/, 'Invalid IP address').length(45).nullable().optional(),
 });
 
+/** Zod schema for create (POST). */
+export const createSchema = createFields;
+
 /** Zod schema for update (PATCH/PUT). All fields optional. */
-export const updateSchema = createSchema.partial();
+export const updateSchema = createFields.partial();
 
 /** Type derived from createSchema. Use as the input type for new records. */
 export type Create = z.infer<typeof createSchema>;

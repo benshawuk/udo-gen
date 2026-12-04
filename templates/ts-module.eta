@@ -10,12 +10,15 @@ export const fields = {
 <% it.fieldsMetadata.forEach(function (f) { %>  <%= f.name %>: <%= f.meta %>,
 <% }) %>} as const;
 
-<% if (it.emitWriteSchemas !== false) { %><% if ((it.exclusive || []).length > 0) { %>/** The writable fields, before the exclusive groups are checked. */
-const writeFields = z.object({
+<% if (it.emitWriteSchemas !== false) { %>/**
+ * The writable fields as a plain object schema, on every resource: use it for
+ * `.shape`, `.extend()` and `.pick()`, which a refined createSchema lacks.
+ */
+export const createFields = z.object({
 <% it.fields.forEach(function (f) { %>  <%= f.name %>: <%= f.zod %>,
 <% }) %>});
 
-/**
+<% if ((it.exclusive || []).length > 0) { %>/**
  * The exclusive column groups (docs/WIRE.md section 8.7): at most one column
  * of each holds a value, and on create exactly one when the group is
  * required. A failing column gets the message the server's 422 gives it.
@@ -25,8 +28,13 @@ export const exclusiveGroups: readonly { readonly columns: readonly string[]; re
 <% }) %>];
 
 function exclusiveIssues(value: Record<string, unknown>, ctx: z.RefinementCtx, create: boolean): void {
-  const filled = (v: unknown) =>
-    v !== undefined && v !== null && !(typeof v === 'string' && v.trim() === '') && !(Array.isArray(v) && v.length === 0);
+  // Filled as Laravel's required rule reads it: not null, not a blank string,
+  // not an empty array or JSON object.
+  const empty = (v: unknown) =>
+    (typeof v === 'string' && v.trim() === '') ||
+    (Array.isArray(v) && v.length === 0) ||
+    (typeof v === 'object' && v !== null && Object.getPrototypeOf(v) === Object.prototype && Object.keys(v).length === 0);
+  const filled = (v: unknown) => v !== undefined && v !== null && !empty(v);
   const label = (column: string) => column.replace(/_/g, ' ');
   for (const group of exclusiveGroups) {
     const others = (column: string) => group.columns.filter((c) => c !== column).map(label).join(' / ');
@@ -44,22 +52,26 @@ function exclusiveIssues(value: Record<string, unknown>, ctx: z.RefinementCtx, c
 }
 
 /** Zod schema for create (POST). */
-export const createSchema = writeFields.superRefine((value, ctx) => exclusiveIssues(value, ctx, true));
+export const createSchema = createFields.superRefine((value, ctx) => exclusiveIssues(value, ctx, true));
 
-<% if (it.routeKeyInCreate) { %>/** Zod schema for update (PATCH/PUT). All fields optional, the route key fixed once created; a group is checked on the columns sent. */
-export const updateSchema = writeFields
+/**
+ * Zod schema for update (PATCH/PUT). All fields optional<% if (it.routeKeyInCreate) { %>, the route key fixed once
+ * created<% } %>. It checks a group on the body alone, so it refuses two filled
+ * columns; the server is authoritative, judging a group against the row as it
+ * would be stored (a column left out keeps its stored value), so a body that
+ * fills one column while the row holds another passes here and fails there.
+ * To move a value, send the old column as null with the new one.
+ */
+<% if (it.routeKeyInCreate) { %>export const updateSchema = createFields
   .omit({ <%= it.routeKey %>: true })
   .partial()
-  .superRefine((value, ctx) => exclusiveIssues(value, ctx, false));<% } else { %>/** Zod schema for update (PATCH/PUT). All fields optional; a group is checked on the columns sent. */
-export const updateSchema = writeFields.partial().superRefine((value, ctx) => exclusiveIssues(value, ctx, false));<% } %>
+  .superRefine((value, ctx) => exclusiveIssues(value, ctx, false));<% } else { %>export const updateSchema = createFields.partial().superRefine((value, ctx) => exclusiveIssues(value, ctx, false));<% } %>
 <% } else { %>/** Zod schema for create (POST). */
-export const createSchema = z.object({
-<% it.fields.forEach(function (f) { %>  <%= f.name %>: <%= f.zod %>,
-<% }) %>});
+export const createSchema = createFields;
 
 <% if (it.routeKeyInCreate) { %>/** Zod schema for update (PATCH/PUT). All fields optional; the route key is fixed once created. */
-export const updateSchema = createSchema.omit({ <%= it.routeKey %>: true }).partial();<% } else { %>/** Zod schema for update (PATCH/PUT). All fields optional. */
-export const updateSchema = createSchema.partial();<% } %>
+export const updateSchema = createFields.omit({ <%= it.routeKey %>: true }).partial();<% } else { %>/** Zod schema for update (PATCH/PUT). All fields optional. */
+export const updateSchema = createFields.partial();<% } %>
 <% } %>
 /** Type derived from createSchema. Use as the input type for new records. */
 export type Create = z.infer<typeof createSchema>;

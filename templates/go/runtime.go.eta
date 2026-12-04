@@ -857,6 +857,28 @@ func Filled(value any) bool {
 	return true
 }
 
+// Kept reports whether a column of an exclusive group holds a value once an
+// update is applied (WIRE section 8.7): the value the request sends, as
+// Filled reads it, or, when the request leaves the column out, the stored
+// one, a json column's as Laravel's array cast reads it.
+func Kept(sent, stored any) bool {
+	if optional, ok := sent.(interface{ OptionalValue() (any, bool) }); ok {
+		if _, present := optional.OptionalValue(); present {
+			return Filled(sent)
+		}
+	}
+	if raw, ok := stored.(JSON); ok {
+		var value any
+		if len(raw) == 0 || json.Unmarshal(raw, &value) != nil {
+			return false
+		}
+
+		return Filled(value)
+	}
+
+	return Filled(stored)
+}
+
 // Prohibits is Laravel's prohibits rule for a column of an exclusive group
 // (WIRE section 8.7): a filled field fails when any other column of the group
 // is filled too. others names those columns for the message, as Laravel
@@ -866,9 +888,9 @@ func Prohibits(others string, filled ...bool) validation.Rule {
 }
 
 // RequiredWithoutAll is Laravel's required_without_all rule for a column of
-// a required exclusive group, on create (WIRE section 8.7): the field must be
-// filled when none of the group's other columns is. Like Laravel's, it runs
-// on a missing or null field.
+// a required exclusive group (WIRE section 8.7): the field must be filled when
+// none of the group's other columns is. Like Laravel's, it runs on a missing
+// or null field; on update a column the request leaves out is not checked.
 func RequiredWithoutAll(others string, filled ...bool) validation.Rule {
 	return exclusiveRule{rule: "required_without_all", key: "values", others: others, filled: filled, implicit: true}
 }

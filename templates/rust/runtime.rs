@@ -692,6 +692,7 @@ fn window(current: u64, last: u64) -> Vec<Option<u64>> {
 
 tokio::task_local! {
     static TENANT: Option<u64>;
+    static STORED: Stored;
 }
 
 /// A generated input: the position of each field in UDO order, the order the 422 body lists them in.
@@ -709,6 +710,106 @@ where
         Ok(input) => Ok(input),
         Err(ValidationError::Invalid(errors)) => Err(in_field_order(&errors, T::position).into()),
         Err(ValidationError::Failed(error)) => Err(error),
+    }
+}
+
+/// Validate an update as `T` like [`validate`], with the row being updated as [`Stored`] holds it,
+/// for [`KeptExclusive`].
+pub async fn validate_update<T>(request: &Request, tenant: Option<u64>, stored: Stored) -> laravel::Result<T>
+where
+    T: DeserializeOwned + ValidatesRequest + WireInput + Send,
+{
+    STORED.scope(stored, validate(request, tenant)).await
+}
+
+/// Which columns of the UDO's exclusive groups hold a value in the row an update changes, by wire
+/// name, as Laravel's `required` rule reads a value: not null, not a blank string, not an empty
+/// array or object. A row the request may not read (another user's) is read as holding none.
+pub struct Stored {
+    readable: bool,
+    filled: Vec<(&'static str, bool)>,
+}
+
+impl Stored {
+    /// Nothing read yet, from a row the request may read or not.
+    pub fn new(readable: bool) -> Self {
+        Self {
+            readable,
+            filled: Vec::new(),
+        }
+    }
+
+    /// The stored `value` of the column `name`.
+    #[must_use]
+    pub fn column<T: Serialize>(mut self, name: &'static str, value: &T) -> Self {
+        let filled = self.readable
+            && serde_json::to_value(value).is_ok_and(|value| match value {
+                Value::Null => false,
+                Value::String(text) => !text.trim().is_empty(),
+                Value::Array(items) => !items.is_empty(),
+                Value::Object(entries) => !entries.is_empty(),
+                _ => true,
+            });
+        self.filled.push((name, filled));
+        self
+    }
+
+    fn filled(&self, name: &str) -> bool {
+        self.filled.iter().any(|(column, filled)| *column == name && *filled)
+    }
+}
+
+/// Whether a submitted value is filled as Laravel's `required` rule reads it.
+fn input_filled(value: &InputValue) -> bool {
+    match value {
+        InputValue::Null => false,
+        InputValue::String(text) => !text.trim().is_empty(),
+        InputValue::Array(items) => !items.is_empty(),
+        InputValue::Object(entries) => !entries.is_empty(),
+        _ => true,
+    }
+}
+
+/// A column of an exclusive group on update (docs/WIRE.md section 8.7): Laravel's `prohibits`
+/// and, in a `required` group, `required_without_all`, with their messages, judged against the
+/// row as it would be stored. A column of the group the request leaves out keeps its stored value
+/// (inside [`validate_update`]); a column the request leaves out is not checked, as it does not
+/// change. `others` are the group's other columns by wire name.
+pub struct KeptExclusive {
+    pub others: &'static [&'static str],
+    pub prohibits: bool,
+    pub required: bool,
+}
+
+impl ValidationRule for KeptExclusive {
+    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+        let Some(value) = field.value else {
+            return Ok(());
+        };
+        let kept = |name: &str| match field.get(name) {
+            Some(sent) => input_filled(sent),
+            None => STORED.try_with(|stored| stored.filled(name)).unwrap_or(false),
+        };
+        let another = self.others.iter().any(|other| kept(other));
+        let labels = self
+            .others
+            .iter()
+            .map(|other| other.replace('_', " "))
+            .collect::<Vec<_>>()
+            .join(" / ");
+        if self.prohibits && another && input_filled(value) {
+            return Err(field.reject(format!("The :attribute field prohibits {labels} from being present.")));
+        }
+        if self.required && !another && !input_filled(value) {
+            return Err(field.reject(format!(
+                "The :attribute field is required when none of {labels} are present."
+            )));
+        }
+        Ok(())
+    }
+
+    fn implicit(&self) -> bool {
+        true
     }
 }
 

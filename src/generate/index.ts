@@ -3,6 +3,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import type { ProjectConfig } from '../config.js';
 import { loadProjectConfig } from '../config.js';
 import type { UdoDocument } from '../types.js';
+import { tenantColumn } from '../utils/doc.js';
 import {
   appliesToDoc,
   getFrontend,
@@ -146,6 +147,13 @@ export function resolveRun(doc: UdoDocument, options: GenOptions): RunSetup {
   if (!frontend) {
     throw new Error(
       `Unknown frontend target '${targetName}'. Known: ${frontendNames().join(', ')}`,
+    );
+  }
+  // The tenant key is the server's (WIRE 9.1), which only the config can say.
+  const tenant = (doc.exclusive ?? []).length > 0 ? tenantColumn(doc, config) : null;
+  if (tenant !== null && (doc.exclusive ?? []).some((group) => group.columns.includes(tenant))) {
+    throw new Error(
+      `${doc.resource}: the tenant key '${tenant}' is set by the server, never by the client, so it cannot be in an exclusive group.`,
     );
   }
   const ctx: ArtifactContext = {

@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { Eta } from 'eta';
 import type { ProjectConfig } from '../config.js';
 import type { UdoDocument, UdoField, PrimitiveType } from '../types.js';
-import { exclusivePeers, routeKeyColumn, serverManagedColumns, tenantColumn, tenantParentValidation } from '../utils/doc.js';
+import { exclusivePeers, ownedByColumn, routeKeyColumn, serverManagedColumns, tenantColumn, tenantParentValidation } from '../utils/doc.js';
 import { defaultTable, deriveBelongsTo, singularize } from '../utils/naming.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -130,24 +130,28 @@ function phpArrayLiteral(rules: string[], leadOption: string, expressions: strin
 }
 
 /**
- * The rules an `exclusive` group adds to one of its columns, last: it
- * prohibits the others, and on create, in a required group, is required
- * without all of them. `required_without_all` is implicit, so it is
- * create-only, or a partial update that sends none of the group would fail
- * (docs/WIRE.md section 8.7).
+ * The rules an `exclusive` group adds to one of its columns, last
+ * (docs/WIRE.md section 8.7). On create, Laravel's own: it prohibits the
+ * others, and in a required group is required without all of them. On
+ * update, `exclusiveOnUpdate` runs both against the row as it would be
+ * stored, a column of the group the request leaves out keeping its stored
+ * value. A validation.backend extra that repeats one of them is dropped from
+ * `rules`, so it is not run twice.
  */
-function exclusiveRules(doc: UdoDocument, name: string, skip: Set<string>, rules: string[]): string[] {
+function exclusiveRules(doc: UdoDocument, name: string, skip: Set<string>, rules: string[]): { rules: string[]; tail: string[] } {
   const peers = exclusivePeers(doc, name);
-  if (!peers) return [];
+  if (!peers) return { rules, tail: [] };
   const others = peers.others.join(',');
-  // A rule the derivation already holds (a validation.backend extra) is kept once.
-  const wanted = (rule: string) => !skip.has(rule.split(':')[0]!) && !rules.includes(rule);
-  const prohibits = `prohibits:${others}`;
-  const required = `required_without_all:${others}`;
-  return [
-    ...(wanted(prohibits) ? [`'${prohibits}'`] : []),
-    ...(peers.required && wanted(required) ? [`...($isUpdate ? [] : ['${required}'])`] : []),
-  ];
+  const prohibits = !skip.has('prohibits');
+  const required = peers.required && !skip.has('required_without_all');
+  const create = [...(prohibits ? [`'prohibits:${others}'`] : []), ...(required ? [`'required_without_all:${others}'`] : [])];
+  if (create.length === 0) return { rules, tail: [] };
+  const list = peers.others.map((o) => `'${o}'`).join(', ');
+  const update = `$this->exclusiveOnUpdate([${list}], ${prohibits}, ${required})`;
+  return {
+    rules: rules.filter((r) => r !== `prohibits:${others}` && r !== `required_without_all:${others}`),
+    tail: [`...($isUpdate ? [${update}] : [${create.join(', ')}])`],
+  };
 }
 
 export interface FormRequestContext {
@@ -157,6 +161,12 @@ export interface FormRequestContext {
   tenantScopedExists: boolean;
   /** True when at least one rule is a Rule::unique() object. */
   usesUniqueRule: boolean;
+  /** True when the UDO declares an exclusive group, which update checks against the stored row. */
+  usesExclusive: boolean;
+  /** The route parameter the bound model is read from. */
+  routeParameter: string;
+  /** The ownedBy column, whose other users' rows an update's exclusive check does not read. */
+  ownedBy: string | null;
 }
 
 /**
@@ -242,14 +252,22 @@ export function buildFormRequestContext(
         usesUniqueRule = true;
       }
 
-      const tail = exclusiveRules(doc, name, new Set(field.validation?.skip?.backend ?? []), rules);
-      const literal = phpArrayLiteral(rules, lead, expressions, tail);
+      const exclusive = exclusiveRules(doc, name, new Set(field.validation?.skip?.backend ?? []), rules);
+      const literal = phpArrayLiteral(exclusive.rules, lead, expressions, exclusive.tail);
       // The route key is immutable after create: an update drops it unread.
       const expression = name === routeKey ? `$isUpdate ? ['exclude'] : ${literal}` : literal;
       return { field: name, expression };
     });
 
-  return { resource: doc.resource, rows, tenantScopedExists, usesUniqueRule };
+  return {
+    resource: doc.resource,
+    rows,
+    tenantScopedExists,
+    usesUniqueRule,
+    usesExclusive: rows.some((r) => r.expression.includes('$this->exclusiveOnUpdate(')),
+    routeParameter: routeParameter(table),
+    ownedBy: ownedByColumn(doc),
+  };
 }
 
 export async function renderFormRequest(

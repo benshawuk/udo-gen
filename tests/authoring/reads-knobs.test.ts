@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseUdoFile, validateDocument } from '../../src/parse.js';
 import type { UdoDocument } from '../../src/types.js';
+import { resolveRun } from '../../src/generate/index.js';
 
 /**
  * The read and factory knobs (docs/specs/03, 06 and 07, and controller.search)
@@ -201,6 +202,44 @@ describe('validation of paginate, search and exclusive', () => {
       "/exclusive/1/columns/0: 'starts_at' is already in exclusive group 0; a column belongs to one group at most",
       "/exclusive/1/columns/1: 'nowhere' is not a declared field",
     ]);
+  });
+
+  it('refuses a column the client never writes, or whose stored value an update cannot read as sent', () => {
+    const doc = base({
+      fields: {
+        title: { type: 'string', required: true },
+        owner_id: { type: 'foreignId', nullable: true, references: 'users.id' },
+        blob: { type: 'binary', nullable: true },
+        pin: { type: 'string', nullable: true, cast: 'hashed', hidden: true },
+        secret: { type: 'string', nullable: true, cast: 'encrypted' },
+        note: { type: 'string', nullable: true },
+      },
+      controller: { mode: 'auto', ownedBy: 'owner_id' },
+      exclusive: [{ columns: ['owner_id', 'blob', 'pin', 'secret', 'note'] }],
+    });
+    expect(errors(doc)).toEqual([
+      "/exclusive/0/columns/0: 'owner_id' is set by the server (ownedBy or an issued reference), never by the client, so it cannot be in an exclusive group",
+      "/exclusive/0/columns/1: 'blob' is binary, which no backend accepts in a request body, so it cannot be in an exclusive group",
+      "/exclusive/0/columns/2: 'pin' is hashed (cast: hashed); an exclusive group is checked on update against the stored value, which such a column does not hold as sent",
+      "/exclusive/0/columns/3: 'secret' is encrypted (cast: encrypted); an exclusive group is checked on update against the stored value, which such a column does not hold as sent",
+    ]);
+  });
+
+  it('refuses the tenant key in a group when generating, as only the config names it', () => {
+    const doc = {
+      udoVersion: 1,
+      resource: 'Booking',
+      fields: {
+        organisation_id: { type: 'foreignId', nullable: true, references: 'organisations.id' },
+        note: { type: 'string', nullable: true },
+      },
+      exclusive: [{ columns: ['organisation_id', 'note'] }],
+    } as UdoDocument;
+    expect(errors(doc)).toEqual([]);
+    expect(() => resolveRun(doc, { out: tmpdir(), config: { tenant: { key: 'organisation_id' } } })).toThrow(
+      "Booking: the tenant key 'organisation_id' is set by the server, never by the client, so it cannot be in an exclusive group.",
+    );
+    expect(() => resolveRun(doc, { out: tmpdir(), config: {} })).not.toThrow();
   });
 
   it('keeps exclusive off type-only descriptions', () => {

@@ -377,16 +377,20 @@ function derivedRules(
     rules.push(update ? `unique(${column}, ignore = route(${str(r.param)}))` : `unique(${column})`);
   }
   // An exclusive group's rules come last (docs/WIRE.md section 8.7), naming the group's other
-  // input fields.
+  // input fields; on update judged against the stored row too (`KeptExclusive`). Every column of
+  // a group is writable: validation refuses the server's columns and binary ones.
   const peers = exclusivePeers(r.doc, c.name);
-  const others = (peers?.others ?? [])
-    .map((name) => r.columns.find((x) => x.name === name))
-    .filter((x): x is RustColumn => x !== undefined && !x.serverManaged && x.udo.type !== 'binary')
-    .map((x) => x.ident)
-    .join(', ');
-  if (peers && others !== '') {
-    if (!skip.has('prohibits')) rules.push(`prohibits(${others})`);
-    if (!update && peers.required && !skip.has('required_without_all')) rules.push(`required_without_all(${others})`);
+  if (peers && peers.others.length > 0) {
+    const prohibits = !skip.has('prohibits');
+    const required = peers.required && !skip.has('required_without_all');
+    if (update && (prohibits || required)) {
+      const names = peers.others.map((name) => str(name)).join(', ');
+      rules.push(`KeptExclusive { others: &[${names}], prohibits: ${prohibits}, required: ${required} }`);
+    } else {
+      const others = peers.others.map((name) => r.columns.find((x) => x.name === name)!.ident).join(', ');
+      if (prohibits) rules.push(`prohibits(${others})`);
+      if (required) rules.push(`required_without_all(${others})`);
+    }
   }
   return rules;
 }
@@ -442,7 +446,7 @@ function inputParts(r: RustResource): { imports: Set<string>; items: string; war
     c.inputImports.forEach((i) => imports.add(i));
     if (c.enumType) imports.add(`crate::models::${c.enumType.name}`);
   }
-  for (const rule of ['StrictBoolean', 'TimeOfDay', 'JsonArray']) {
+  for (const rule of ['StrictBoolean', 'TimeOfDay', 'JsonArray', 'KeptExclusive']) {
     if (body.includes(rule)) imports.add(`crate::udo::runtime::${rule}`);
   }
   const tenantRules = r.columns
@@ -926,12 +930,29 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
     `    Ok((StatusCode::CREATED, wire::wrap(${res('&record')})))`,
     '}',
   ];
+  // The columns of the exclusive groups, in field order, which an update reads off the stored row.
+  const grouped = r.columns.filter((c) => exclusivePeers(doc, c.name) !== null);
   const update = [
     `/// \`PUT\` and \`PATCH /api${r.path}/{${r.param}}\`: a partial update.`,
     'pub async fn update(request: Request) -> laravel::Result<Json<Value>> {',
     ...find,
     ...lookup('mut record', false),
-    ...assign('    ', `let input: Update${R}`, `wire::validate(&request, ${validateTenant}).await?`),
+    ...(grouped.length > 0
+      ? [
+          // An exclusive group is judged against the row as stored (docs/WIRE.md section 8.7);
+          // another user's row is not read, and the update answers 404 below.
+          ...(r.ownedBy
+            ? [`    let readable = wire::ensure_owned(record.${column(r.ownedBy).ident}, user).is_ok();`]
+            : []),
+          ...letChain(
+            '    ',
+            'stored',
+            `wire::Stored::new(${r.ownedBy ? 'readable' : 'true'})`,
+            grouped.map((c) => `column(${str(c.name)}, &record.${c.ident})`),
+          ),
+          ...assign('    ', `let input: Update${R}`, `wire::validate_update(&request, ${validateTenant}, stored).await?`),
+        ]
+      : assign('    ', `let input: Update${R}`, `wire::validate(&request, ${validateTenant}).await?`)),
     ...owned('record'),
     ...(hashed.length > 0
       ? [...hashLines(false), '    let mut changes = record.update().fill(input);', ...setHashed('changes', false), '    changes.await?;']

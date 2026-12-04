@@ -394,6 +394,8 @@ interface RuleSet {
   imports: Set<string>;
   usesTenant: boolean;
   usesID: boolean;
+  /** True when a rule reads the stored row (an exclusive group on update). */
+  usesStored: boolean;
 }
 
 const SLUG = '^[a-z0-9]+(?:-[a-z0-9]+)*$';
@@ -478,7 +480,7 @@ function goRaw(text: string): string {
  * type rule, so only the rules Go types do not carry are listed.
  */
 function fieldRules(f: GoField, r: GoResource, update: boolean): RuleSet {
-  const set: RuleSet = { rules: [], notes: [], imports: new Set(), usesTenant: false, usesID: false };
+  const set: RuleSet = { rules: [], notes: [], imports: new Set(), usesTenant: false, usesID: false, usesStored: false };
   const field = f.field;
   const skip = new Set(field.validation?.skip?.backend ?? []);
   const add = (base: string, expr: string) => {
@@ -579,16 +581,17 @@ function fieldRules(f: GoField, r: GoResource, update: boolean): RuleSet {
   }
 
   // An exclusive group's rules come last (WIRE section 8.7), reading the
-  // group's other columns off the bound form.
+  // group's other columns off the bound form, and on update, for a column the
+  // request leaves out, off the stored row. Every column of a group is
+  // writable: validation refuses the server's columns and binary ones.
   const peers = exclusivePeers(r.doc, f.name);
-  const others = (peers?.others ?? [])
-    .map((name) => r.fields.find((x) => x.name === name))
-    .filter((x): x is GoField => x !== undefined && !x.serverManaged);
+  const others = (peers?.others ?? []).map((name) => r.fields.find((x) => x.name === name)!);
   if (peers && others.length > 0) {
     const labels = goString(peers.others.map((o) => o.replace(/_/g, ' ')).join(' / '));
-    const filled = others.map((o) => `udogen.Filled(f.${o.go})`).join(', ');
+    const filled = others.map((o) => (update ? `udogen.Kept(f.${o.go}, stored.${o.go})` : `udogen.Filled(f.${o.go})`)).join(', ');
+    if (update) set.usesStored = true;
     add('prohibits', `udogen.Prohibits(${labels}, ${filled})`);
-    if (!update && peers.required) add('required_without_all', `udogen.RequiredWithoutAll(${labels}, ${filled})`);
+    if (peers.required) add('required_without_all', `udogen.RequiredWithoutAll(${labels}, ${filled})`);
   }
   return set;
 }
@@ -637,11 +640,19 @@ export function renderForms(r: GoResource): string {
         ? '// field may be left out, and only the fields sent change (docs/WIRE.md 8.2).'
         : '// the required ones required (docs/WIRE.md section 8).',
     );
+    const usesStored = sets.some((s) => s.set.usesStored);
     if (fields.length === 0) {
       body.push(`type ${type} struct{}`);
     } else {
       body.push(`type ${type} struct {`);
       body.push(...alignFields(fields.map((f) => ({ name: f.go, type: formFieldType(f, r, update), tag: `json:"${f.name}"` })), '\t'));
+      if (usesStored) {
+        body.push('');
+        body.push('\t// stored is the row being updated, which udoUpdate sets before validating:');
+        body.push("\t// an exclusive group's column the request leaves out keeps its stored value");
+        body.push('\t// (docs/WIRE.md section 8.7).');
+        body.push(`\tstored *models.${r.resource}`);
+      }
       body.push('}');
     }
     body.push('');
@@ -660,6 +671,14 @@ export function renderForms(r: GoResource): string {
     } else if (usesID) {
       imports.add(`${r.module}/udogen`);
       body.push(`\tid, _ := udogen.RouteKey(r, ${goString(r.routeParam)})`);
+    }
+    if (usesStored) {
+      // Validated without the row (a handler of the app's own), the group is
+      // judged on the request alone.
+      body.push(`\tvar stored models.${r.resource}`);
+      body.push('\tif f.stored != nil {');
+      body.push('\t\tstored = *f.stored');
+      body.push('\t}');
     }
     if (!usesTenant && !usesID) body.push('\t_ = r');
     body.push('');
@@ -1231,10 +1250,17 @@ export function renderHandlers(r: GoResource): string {
     L.push('\tif fail != nil {');
     L.push('\t\treturn fail');
     L.push('\t}');
-    L.push(`\tform, err := r.Validate[${names.update}]()`);
-    L.push('\tif err != nil {');
-    L.push('\t\treturn udogen.Invalid(err)');
-    L.push('\t}');
+    if ((r.doc.exclusive ?? []).length > 0) {
+      L.push(`\tform := ${names.update}{stored: &row}`);
+      L.push('\tif err := r.ValidateInto(&form); err != nil {');
+      L.push('\t\treturn udogen.Invalid(err)');
+      L.push('\t}');
+    } else {
+      L.push(`\tform, err := r.Validate[${names.update}]()`);
+      L.push('\tif err != nil {');
+      L.push('\t\treturn udogen.Invalid(err)');
+      L.push('\t}');
+    }
     L.push('\tvalues, err := form.values(r)');
     L.push('\tif err != nil {');
     L.push('\t\treturn udogen.Fail(err)');

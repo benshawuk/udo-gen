@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import Ajv2020, { type ErrorObject } from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
 import type { UdoDocument, UdoField } from '../types.js';
-import { modelRelations } from '../utils/doc.js';
+import { issuedReferenceColumn, modelRelations, ownedByColumn } from '../utils/doc.js';
 import { pivotProblems } from '../utils/pivot.js';
 import { BUILDER_METHODS } from './builder-methods.js';
 
@@ -229,17 +229,31 @@ export function scopeProblems(doc: UdoDocument): string[] {
  * What the schema cannot say about `exclusive`: every column is a declared,
  * nullable field with no default other than null (a non-null column, or one
  * the database fills, always holds a value, so it could never be the one left
- * empty), and a column belongs to one group at most.
+ * empty), and a column belongs to one group at most. A column the client
+ * never writes (the ownedBy column, an issued reference, a binary column) or
+ * whose stored value an update could not read back as the request sends it
+ * (a hashed or encrypted column) cannot be in a group: every backend checks a
+ * group on update against the stored row (docs/WIRE.md section 8.7). The
+ * tenant key, which the project config decides, is refused when generating.
  */
 export function exclusiveProblems(doc: UdoDocument): string[] {
   const problems: string[] = [];
   const owner = new Map<string, number>();
+  const managed = new Set([ownedByColumn(doc), issuedReferenceColumn(doc)].filter((c): c is string => c !== null));
   (doc.exclusive ?? []).forEach((group, g) => {
     group.columns.forEach((column, i) => {
       const where = `/exclusive/${g}/columns/${i}`;
       const field = doc.fields[column];
       if (field === undefined) problems.push(`${where}: '${column}' is not a declared field`);
-      else if (field.nullable !== true) problems.push(`${where}: '${column}' must be nullable: true to be left empty`);
+      else if (managed.has(column)) {
+        problems.push(`${where}: '${column}' is set by the server (ownedBy or an issued reference), never by the client, so it cannot be in an exclusive group`);
+      } else if (field.type === 'binary') {
+        problems.push(`${where}: '${column}' is binary, which no backend accepts in a request body, so it cannot be in an exclusive group`);
+      } else if (field.cast === 'hashed' || field.cast?.startsWith('encrypted')) {
+        problems.push(
+          `${where}: '${column}' is ${field.cast === 'hashed' ? 'hashed' : 'encrypted'} (cast: ${field.cast}); an exclusive group is checked on update against the stored value, which such a column does not hold as sent`,
+        );
+      } else if (field.nullable !== true) problems.push(`${where}: '${column}' must be nullable: true to be left empty`);
       else if (field.default !== undefined && field.default !== null) {
         problems.push(
           `${where}: '${column}' may not declare a default: a row that fills another column of the group would hold two values`,

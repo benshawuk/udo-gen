@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Http\Requests;
 
-use Illuminate\Foundation\Http\FormRequest;
+<% if (it.usesExclusive) { %>use Illuminate\Contracts\Validation\ValidationRule;
+use Illuminate\Database\Eloquent\Model;
+<% } %>use Illuminate\Foundation\Http\FormRequest;
 <% if (it.usesUniqueRule) { %>use Illuminate\Validation\Rule;
 <% } %>
 /**
@@ -22,7 +24,7 @@ class <%= it.resource %>Request extends FormRequest
     }
 
     /**
-     * @return array<string, array<int, <%= [it.tenantScopedExists ? '\\Closure' : null, it.usesUniqueRule ? '\\Illuminate\\Validation\\Rules\\Unique' : null, 'string'].filter(Boolean).join('|') %>>>
+     * @return array<string, array<int, <%= [it.tenantScopedExists ? '\\Closure' : null, it.usesUniqueRule ? '\\Illuminate\\Validation\\Rules\\Unique' : null, it.usesExclusive ? 'ValidationRule' : null, 'string'].filter(Boolean).join('|') %>>>
      */
     public function rules(): array
     {
@@ -52,6 +54,55 @@ class <%= it.resource %>Request extends FormRequest
                 $fail('validation.exists')->translate([
                     'attribute' => str_replace('_', ' ', $attribute),
                 ]);
+            }
+        };
+    }
+<% } %><% if (it.usesExclusive) { %>
+    /**
+     * A column of an exclusive group on update (docs/WIRE.md section 8.7):
+     * Laravel's prohibits and, in a required group, required_without_all,
+     * with their messages, judged against the row as it would be stored. A
+     * column of the group the request leaves out keeps its stored value; a
+     * column the request leaves out is not checked, as it does not change.
+<% if (it.ownedBy) { %>     * Another user's row is not read: the update answers 404 for it.
+<% } %>     *
+     * @param  list<string>  $others
+     */
+    protected function exclusiveOnUpdate(array $others, bool $prohibits, bool $required): ValidationRule
+    {
+        $stored = $this->route('<%= it.routeParameter %>');
+<% if (it.ownedBy) { %>        if ($stored instanceof Model && $stored->getAttribute('<%= it.ownedBy %>') !== auth()->id()) {
+            $stored = null;
+        }
+<% } %>        $filled = function (string $column) use ($stored): bool {
+            $value = $this->has($column) ? $this->input($column) : ($stored instanceof Model ? $stored->getAttribute($column) : null);
+
+            return ! (is_null($value) || (is_string($value) && trim($value) === '') || (is_countable($value) && count($value) < 1));
+        };
+        $check = function (string $attribute, mixed $value, \Closure $fail) use ($others, $prohibits, $required, $filled): void {
+            if (! $this->has($attribute)) {
+                return;
+            }
+            $label = fn (string $column): string => str_replace('_', ' ', $column);
+            $named = implode(' / ', array_map($label, $others));
+            $another = array_filter($others, $filled) !== [];
+            if ($prohibits && $another && $filled($attribute)) {
+                $fail('validation.prohibits')->translate(['attribute' => $label($attribute), 'other' => $named]);
+            } elseif ($required && ! $another && ! $filled($attribute)) {
+                $fail('validation.required_without_all')->translate(['attribute' => $label($attribute), 'values' => $named]);
+            }
+        };
+
+        return new class($check) implements ValidationRule
+        {
+            /** Run on null and on a blank value too, as required_without_all does. */
+            public bool $implicit = true;
+
+            public function __construct(private \Closure $check) {}
+
+            public function validate(string $attribute, mixed $value, \Closure $fail): void
+            {
+                ($this->check)($attribute, $value, $fail);
             }
         };
     }

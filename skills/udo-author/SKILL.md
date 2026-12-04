@@ -153,7 +153,10 @@ when tenant-scoped). A client-chosen key instead: a `string` field with `require
 - `"scopes": ["visible"]`: each named scope narrows every index (only the index) through a
   function you write once in the model (table below); a new model extension gets a stub that
   keeps every row. A scope not written keeps every row too, logs a warning once, and `udo check`
-  warns about it (it still exits 0). camelCase, each listed once.
+  warns about it (it still exits 0). camelCase, each listed once. A body hiding drafts:
+  `$query->where('status', '!=', 'draft')` (PHP), `return query.WhereNe("status", "draft"), nil`
+  (Go), `query.filter(Order::status.ne(OrderStatus::Draft))` (Rust compares a column with a value
+  of its own type, so an enum column takes its enum).
 - `"paginate": false`: the index answers the whole collection as `{ "data": [...] }` (no links,
   no meta; never with `pageSize`). Only for collections bounded by the product (a team's tags,
   its labels), never ones that grow with time (orders, messages).

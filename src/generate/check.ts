@@ -133,7 +133,7 @@ export async function checkProject(paths: string[], options: CheckOptions): Prom
   const warnings: string[] = [];
   // What gen would say about the pivots, and resource-field hooks that are
   // missing (the build fails) or still the scaffold's stubs (the API answers 500).
-  const HOOK_ARTIFACTS = new Set(['transformer-extension', 'go-fields', 'rust-fields']);
+  const HOOK_ARTIFACTS = new Set(['transformer-extension', 'go-fields', 'rust-fields', 'model-extension']);
   for (const { artifact, actions } of planned) {
     if (!/pivot/.test(artifact.name) && !HOOK_ARTIFACTS.has(artifact.name)) continue;
     for (const action of actions) {

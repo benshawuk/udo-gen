@@ -368,6 +368,7 @@ line, stage, message, hint }] }` (`init` gives each file `what` instead of `reas
 | Rust: `src/models/mod.rs already declares mod user` | describe the app's `User` as `typeOnly`, or name the resource differently over the same table |
 | Go/Rust build: a missing method or hook after adding an append or resource field | add it to the scaffold-once file; `udo gen` printed the signature |
 | `fieldX() is not written yet, so every X endpoint fails (500)` | write that resource-field hook (file named in the warning) |
+| PHP: `has no accessor for the appended value x, so the API sends null` | add the accessor gen printed to `app/Models/{R}.php` |
 | `The generated API is public` | add auth (see "Auth") |
 | `SKIP-EXIST ...` | not an error: a scaffold-once file you own |
 

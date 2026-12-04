@@ -194,7 +194,7 @@ routes PATCH routes/api.php !
 # tests/fixtures/wire/Project.udo.json
 model-base WRITE app/Models/Generated/ProjectBase.php
 day-cast SKIP-UNCHANGED app/Casts/UdoDay.php
-model-extension WRITE app/Models/Project.php
+model-extension WRITE app/Models/Project.php !
 migration WRITE database/migrations/2026_01_02_030414_create_projects_table.php
 snapshot WRITE udo/.snapshots/Project.snapshot.json
 form-request WRITE app/Http/Requests/ProjectRequest.php

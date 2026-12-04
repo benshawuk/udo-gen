@@ -342,6 +342,24 @@ describe('resource-field hooks still as scaffolded', () => {
   }, 60_000);
 });
 
+describe('appended values with no accessor (laravel)', () => {
+  it('gen and check say the API sends null until the accessor is written', async () => {
+    const root = project();
+    const withAppend = doc('Order', {}, { appends: { is_late: { type: 'boolean' } } });
+    const warning = (actions: { warning?: string }[]) => actions.map((a) => a.warning ?? '').join('\n');
+    const first = await planAndGenerate(withAppend, { out: root, now: () => T0 });
+    expect(warning(first)).toContain('Order: app/Models/Order.php has no accessor for the appended value is_late, so the API sends null for it');
+    expect(warning(first)).toContain('protected function isLate(): \\Illuminate\\Database\\Eloquent\\Casts\\Attribute');
+    writeUdos(root, [withAppend]);
+    expect(JSON.parse(cli(['check', 'udo/', '--json'], root).stdout).warnings.map((w: { message: string }) => w.message).join('\n')).toContain(
+      'no accessor for the appended value is_late',
+    );
+    const model = join(root, 'app/Models/Order.php');
+    writeFileSync(model, readFileSync(model, 'utf8').replace('    //\n', '    protected function isLate(): Attribute\n    {\n        return Attribute::get(fn () => false);\n    }\n'));
+    expect(warning(await planAndGenerate(withAppend, { out: root, now: () => T0 }))).not.toContain('no accessor');
+  }, 60_000);
+});
+
 describe('shared files in a batch', () => {
   it('reports a scaffold-once file several resources share once', async () => {
     const root = project();

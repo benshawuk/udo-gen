@@ -20,7 +20,7 @@ import { renderControllerBase, renderControllerExtension } from '../controller-b
 import { renderLangStarter } from '../lang-starter.js';
 import { injectRoutes, loadRoutesFile } from '../routes.js';
 import { snapshotPath } from '../snapshot.js';
-import { defaultTable } from '../../utils/naming.js';
+import { defaultTable, snakeToPascal } from '../../utils/naming.js';
 import { usesDayCast } from '../../utils/doc.js';
 import { pivotDocument, pivotTypeName } from '../../utils/pivot.js';
 import { laravelMigrationDirs, planPivotMigrations } from '../pivot-migration.js';
@@ -66,6 +66,33 @@ const resourcePath = (ctx: ArtifactContext) => join(ctx.root, 'app/Http/Resource
 
 const controllerCustom = (ctx: ArtifactContext) =>
   (ctx.doc.controller ?? 'auto') === 'custom' ? 'controller: "custom" in UDO' : null;
+
+/**
+ * Appended values the developer's model has no accessor for: Eloquent then
+ * sends null for each, whatever type the UDO gives it. All of them when the
+ * model is about to be scaffolded.
+ */
+function missingAccessors(ctx: ArtifactContext): string | undefined {
+  const names = Object.keys(ctx.doc.appends ?? {});
+  if (names.length === 0) return undefined;
+  const path = join(ctx.root, 'app/Models', `${r(ctx)}.php`);
+  const source = existsSync(path) ? readFileSync(path, 'utf8') : '';
+  const missing = names.filter((name) => {
+    const studly = snakeToPascal(name);
+    const camel = studly.charAt(0).toLowerCase() + studly.slice(1);
+    return !new RegExp(`function\\s+(?:get${studly}Attribute|${camel})\\s*\\(`).test(source);
+  });
+  if (missing.length === 0) return undefined;
+  const stub = (name: string) => {
+    const studly = snakeToPascal(name);
+    return `    protected function ${studly.charAt(0).toLowerCase() + studly.slice(1)}(): \\Illuminate\\Database\\Eloquent\\Casts\\Attribute\n    {\n        return \\Illuminate\\Database\\Eloquent\\Casts\\Attribute::get(fn () => ...);\n    }`;
+  };
+  return (
+    `${r(ctx)}: app/Models/${r(ctx)}.php has no accessor for the appended ${missing.length === 1 ? 'value' : 'values'} ${missing.join(', ')}, ` +
+    `so the API sends null for ${missing.length === 1 ? 'it' : 'them'} until you add:\n` +
+    missing.map(stub).join('\n')
+  );
+}
 
 export const laravelAdapter: Adapter = {
   name: 'laravel',
@@ -124,6 +151,7 @@ export const laravelAdapter: Adapter = {
       mode: 'scaffold-once',
       path: (ctx) => join(ctx.root, 'app/Models', `${r(ctx)}.php`),
       render: (ctx) => renderModelExtension(ctx.doc),
+      warning: missingAccessors,
     },
     {
       // Create-once: only if no create migration exists for the table, or

@@ -995,7 +995,7 @@ export function renderHandlers(r: GoResource): string {
     L.push("// and a belongsToMany of an owned related model loads the user's rows only.");
     L.push(`func udoWith(r *web.Request, query *model.Builder[${M}]) *model.Builder[${M}] {`);
     if (tenantNeeded) L.push('\ttenant, hasTenant := hooks.CurrentTenant(r)');
-    if (userNeeded) L.push('\tuser := func() (int64, bool) { return hooks.CurrentUser(r) }');
+    if (userNeeded) L.push(userLine);
     if (!tenantNeeded && !userNeeded) L.push('\t_ = r');
     L.push('');
     L.push('\treturn query.');

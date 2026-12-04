@@ -304,6 +304,12 @@ eager-loads the `notes` each user files on it from `PUT
 Another user's link is as invisible to the caller as that user's row is to
 show (section 9.2): it is never answered, eager-loaded or removed.
 
+The authenticated user is read only for a relation to an owned model. A
+project without authentication (no `routes.middleware`, the default for a
+new project) writes, answers and eager-loads every other relation, and a
+relation to an owned model treats its caller as a guest (none of its rows is
+linked, answered or removed); neither answers 500.
+
 Validation (section 8, the 422 body of 8.5):
 
 | Key | Rules |

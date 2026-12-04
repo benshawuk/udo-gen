@@ -137,6 +137,8 @@ function buildApp(): void {
     udo('gen', join(harness, 'udo', `${name}.udo.json`), '--backend', 'laravel-go', '-o', app, '--no-react-page');
   }
 
+  // The hooks as udo gen scaffolds them, kept aside for the check without authentication.
+  cpSync(join(app, 'udogen/hooks/hooks.go'), join(app, 'udogen/hooks/hooks.go.scaffolded'));
   cpSync(join(harness, 'udogen/hooks/hooks.go'), join(app, 'udogen/hooks/hooks.go'));
   cpSync(join(harness, 'models/project.go'), join(app, 'models/project.go'));
   cpSync(join(harness, 'tests/feature/udo_wire_test.go'), join(app, 'tests/feature/udo_wire_test.go'));
@@ -290,11 +292,53 @@ describe.skipIf(!LIVE)('laravel-go live (UDO_LIVE_GO=1)', () => {
         expect(results.length).toBe(pivotExchanges().length);
         runPivotSql(database.driver, database.name, sql, sqlEnv(database.driver));
         expect(await concurrentAttach(database.port + 20), 'concurrent attaches of the same new id').toEqual([]);
+        runPivotSql(database.driver, database.name, sql, sqlEnv(database.driver));
+        expect(await forcedRetry(database.port + 20, database.driver, database.name, sqlEnv(database.driver)), 'an update retried on a deadlock').toEqual([]);
       } finally {
         stop(child);
       }
     }, 900_000);
   }
+
+  it('serves relation writes without auth middleware, reading the user only for an owned related model', async () => {
+    // The scaffolded hooks: no auth middleware, so no guard runs, and no tenant.
+    const hooks = join(app, 'udogen/hooks/hooks.go');
+    const harnessHooks = readFileSync(hooks, 'utf8');
+    writeFileSync(hooks, readFileSync(join(app, 'udogen/hooks/hooks.go.scaffolded'), 'utf8'));
+    const database = databases[0]!;
+    const port = database.port + 40;
+    try {
+      binary();
+      runPivotSql(database.driver, database.name, pivotSeedSql(database.driver), sqlEnv(database.driver));
+      const child = await serve(database.url(), port);
+      try {
+        const call = async (method: string, path: string, body?: unknown) => {
+          const res = await fetch(`http://127.0.0.1:${port}${path}`, {
+            method,
+            headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+          });
+          return { status: res.status, body: (await res.json()) as { data?: unknown; errors?: Record<string, string[]> } };
+        };
+        // Author is not owned, nor are the authors it follows: no user is read, so no 500.
+        const followed = await call('PUT', '/api/authors/aut-2026-0001/follows', { ids: [2, 3] });
+        expect(followed.status, JSON.stringify(followed.body)).toBe(200);
+        expect((followed.body.data as { id: number }[]).map((a) => a.id)).toEqual([2, 3]);
+        expect((await call('GET', '/api/authors/aut-2026-0001')).status).toBe(200);
+        // Note is owned: a guest links none of its rows (422), as with auth middleware.
+        const notes = await call('PUT', '/api/authors/aut-2026-0001/notes', { ids: [1] });
+        expect(notes.status, JSON.stringify(notes.body)).toBe(422);
+        expect(notes.body.errors).toEqual({ 'ids.0': ['The selected ids.0 is invalid.'] });
+        // And an empty sync of an owned related model removes none: still 200.
+        expect((await call('PUT', '/api/authors/aut-2026-0001/notes', { ids: [] })).status).toBe(200);
+      } finally {
+        stop(child);
+      }
+    } finally {
+      // The steps after this one build the binary again.
+      writeFileSync(hooks, harnessHooks);
+    }
+  }, 900_000);
 
   it('keeps building whatever order the examples and their related UDOs are generated in, warning where relations wait', () => {
     const examples = join(cache, 'work', `go-live-examples-${process.pid}`);

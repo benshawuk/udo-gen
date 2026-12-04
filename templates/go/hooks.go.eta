@@ -5,6 +5,7 @@
 package hooks
 
 import (
+	"go.laravel.com/auth"
 	"go.laravel.com/web"
 
 	"<%= it.module %>/models"
@@ -25,8 +26,13 @@ func User(r *web.Request) (*models.User, error) {
 // CurrentUser returns the signed-in user's key. A resource with an ownedBy
 // column shows, changes and deletes only that user's rows, and stamps new
 // rows with it (docs/WIRE.md section 9.2). It reports false for a guest,
-// which such a resource answers with 401.
+// which such a resource answers with 401, and so on a route no
+// authentication guard runs on (no auth middleware), where Laravel Go's
+// auth.User would panic.
 func CurrentUser(r *web.Request) (int64, bool) {
+	if auth.ID(r) == "" {
+		return 0, false
+	}
 	user := models.CurrentUser(r)
 	if user == nil {
 		return 0, false

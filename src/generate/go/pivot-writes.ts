@@ -68,16 +68,20 @@ export function relatedTenant(r: GoResource, w: GoPivotWrite): string | null {
  * The existence rule for one related id: in the current tenant (see relatedTenant), or on the
  * related table directly (soft-deleted rows included, as Laravel's exists rule reads it), and
  * either way only among the current user's rows when the related model is owned. It reads
- * `user` and `signedIn`, and in a tenant `tenant`: see `userLine`.
+ * `user`, and in a tenant `tenant`: see `userLine`.
  */
 export function existsRule(r: GoResource, w: GoPivotWrite): string {
-  const base = `udogen.ExistsRelated[models.${w.rel.model}](${goString(w.rel.table)}, user, signedIn)`;
+  const base = `udogen.ExistsRelated[models.${w.rel.model}](${goString(w.rel.table)}, user)`;
   const tenant = relatedTenant(r, w);
   return tenant !== null ? `${base}.InTenant(${goString(tenant)}, tenant)` : base;
 }
 
-/** The line that gives a Rules method the current user, for existsRule. */
-export const userLine = '\tuser, signedIn := hooks.CurrentUser(r)';
+/**
+ * The line that gives a handler or Rules method the current user, as a function the runtime
+ * calls only for an owned related model (udogen.ExistsRelated, Sync, OwnRowsOf): a relation to a
+ * model that is not owned never reads the user, so a project without authentication serves it.
+ */
+export const userLine = '\tuser := func() (int64, bool) { return hooks.CurrentUser(r) }';
 
 /** Laravel's rule order for a form's errors, as WIRE 8.5 and 5.4 order them: the fields, then each relation's keys. */
 export function ruleOrder(fieldNames: string[], writes: { key: string; w: GoPivotWrite }[]): string[] {
@@ -281,7 +285,7 @@ export function writeRelationsMethod(r: GoResource, type: string, imports: Set<s
     const links = w.write.items ? `${linksFunc(w)}(list)` : 'udogen.Links(list)';
     L.push(`\tif list, ok := f.${f.name}.Get(); ok {`);
     L.push(
-      `\t\tif err := udogen.Sync[models.${w.rel.model}](ctx, m, ${pivotVar(w)}, m.ID, ${goString(w.rel.table)}, ${links}, user, signedIn); err != nil {`,
+      `\t\tif err := udogen.Sync[models.${w.rel.model}](ctx, m, ${pivotVar(w)}, m.ID, ${goString(w.rel.table)}, ${links}, user); err != nil {`,
     );
     L.push('\t\t\treturn err');
     L.push('\t\t}');
@@ -357,7 +361,7 @@ export function relationActions(r: GoResource, imports: Set<string>, M: string):
       [
         ...locked,
         '',
-        `return udogen.Sync[models.${w.rel.model}](ctx, &row, ${pivotVar(w)}, row.ID, ${goString(w.rel.table)}, ${links ?? 'udogen.Links(form.IDs)'}, user, signedIn)`,
+        `return udogen.Sync[models.${w.rel.model}](ctx, &row, ${pivotVar(w)}, row.ID, ${goString(w.rel.table)}, ${links ?? 'udogen.Links(form.IDs)'}, user)`,
       ],
       true,
     );
@@ -380,13 +384,13 @@ export function relationActions(r: GoResource, imports: Set<string>, M: string):
     const B = `*model.Builder[models.${w.rel.model}]`;
     L.push(`// udo${w.name} answers {"data": [...]}: the ${w.write.relation} of row as they now are, in`);
     L.push('// related id order, each with its pivot (docs/WIRE.md sections 5.3 and 5.4), and of');
-    L.push("// an owned related model only the user's own (udogen.OwnRows).");
+    L.push("// an owned related model only the user's own (udogen.OwnRowsOf).");
     L.push(`func udo${w.name}(r *web.Request, row *${M}) *web.Response {`);
     imports.add(`${r.module}/udogen/hooks`);
     if (w.rel.tenantColumn !== null) L.push('\ttenant, hasTenant := hooks.CurrentTenant(r)');
     L.push(userLine);
     L.push(`\tfresh, err := model.Query[${M}]().WithQuery(${load}, func(q ${B}) ${B} {`);
-    L.push(`\t\tq = udogen.OwnRows(q, ${goString(w.rel.table)}, user, signedIn)`);
+    L.push(`\t\tq = udogen.OwnRowsOf(q, ${goString(w.rel.table)}, user)`);
     if (w.rel.filterDeleted) L.push(`\t\tq = q.WhereNull(${goString(`${w.rel.table}.deleted_at`)})`);
     if (w.rel.tenantColumn !== null) {
       L.push('\t\tif !hasTenant {');

@@ -662,12 +662,15 @@ describe('relation writes: laravel-go', () => {
     expect(forms).toContain('\tLabels    validation.Sometimes[[]LabelsItem] `json:"labels"`');
     expect(forms).toContain('\tAuthorIDs validation.Sometimes[[]int64]      `json:"author_ids"`');
     expect(forms).toContain(
-      '\t\trule.Field(&f.AuthorIDs, udogen.NotNull("array"), rule.Each(udogen.ExistsRelated[models.Author]("authors", user, signedIn).InTenant("organisation_id", tenant)).Invalid("The :attribute field must be an integer.")).Invalid("The :attribute field must be an array."),',
+      '\t\trule.Field(&f.AuthorIDs, udogen.NotNull("array"), rule.Each(udogen.ExistsRelated[models.Author]("authors", user).InTenant("organisation_id", tenant)).Invalid("The :attribute field must be an integer.")).Invalid("The :attribute field must be an array."),',
     );
-    expect(forms).toContain('\t\trule.Field(&f.ID, rule.Required, udogen.ExistsRelated[models.Label]("labels", user, signedIn).InTenant("organisation_id", tenant)),');
-    expect(forms).toContain('\tuser, signedIn := hooks.CurrentUser(r)');
+    expect(forms).toContain('\t\trule.Field(&f.ID, rule.Required, udogen.ExistsRelated[models.Label]("labels", user).InTenant("organisation_id", tenant)),');
+    // The user is a function the runtime calls only for an owned related model (gap: no auth middleware).
+    expect(forms).toContain('\tuser := func() (int64, bool) { return hooks.CurrentUser(r) }');
+    expect(forms).not.toContain('hooks.CurrentUser(r)\n\tif');
+    expect(forms).not.toContain('signedIn');
     expect(forms).toContain(
-      '\t\tif err := udogen.Sync[models.Label](ctx, m, udoLabelsPivot, m.ID, "labels", labelsLinks(list), user, signedIn); err != nil {',
+      '\t\tif err := udogen.Sync[models.Label](ctx, m, udoLabelsPivot, m.ID, "labels", labelsLinks(list), user); err != nil {',
     );
     expect(forms).toContain('\tif err := udogen.LockForRelations(ctx, "boards", m.ID); err != nil {');
     const handlers = readFileSync(join(root, 'handlers/boards/boards_udo.go'), 'utf8');
@@ -683,10 +686,13 @@ describe('relation writes: laravel-go', () => {
     expect(handlers).toContain('\t\treturn q.OrderBy("labels.id")');
     expect(handlers).toContain('\t\treturn udogen.Attach(ctx, &row, udoLabelsPivot, row.ID, labelsLinks(form.Items))');
     expect(handlers).toContain(
-      '\t\treturn udogen.Sync[models.Note](ctx, &row, udoNotesPivot, row.ID, "notes", udogen.Links(form.IDs), user, signedIn)',
+      '\t\treturn udogen.Sync[models.Note](ctx, &row, udoNotesPivot, row.ID, "notes", udogen.Links(form.IDs), user)',
     );
-    // The answer and the eager loads read an owned related model's rows through OwnRows.
-    expect(handlers).toContain('\t\tq = udogen.OwnRows(q, "notes", user, signedIn)\n\n\t\treturn q.OrderBy("notes.id")');
+    // The answer and the eager loads read an owned related model's rows through OwnRowsOf,
+    // which reads the user only for an owned model.
+    expect(handlers).toContain('\t\tq = udogen.OwnRowsOf(q, "notes", user)\n\n\t\treturn q.OrderBy("notes.id")');
+    expect(handlers).toContain('\t\tq = udogen.OwnRowsOf(q, "labels", user)\n');
+    expect(handlers).not.toContain('signedIn');
     expect(handlers).toContain('\t\tWithQuery("notes", func(q *model.Builder[models.Note]) *model.Builder[models.Note] {\n\t\t\tq = udogen.OwnRowsOf(q, "notes", user)');
     expect(readFileSync(join(root, 'routes/api.go'), 'utf8')).toContain('\tboards.Routes(route)\n');
   });
@@ -697,23 +703,27 @@ describe('relation writes: laravel-go', () => {
     expect(readFileSync(join(root, 'models/author_udo.go'), 'utf8')).not.toContain('UdoOwnedBy');
     const forms = readFileSync(join(root, 'handlers/authors/forms_udo.go'), 'utf8');
     // Outside tenancy the table is read directly: a soft-deleted row counts, as Laravel's exists rule counts it.
-    expect(forms).toContain('rule.Each(udogen.ExistsRelated[models.Note]("notes", user, signedIn)).Invalid(');
+    expect(forms).toContain('rule.Each(udogen.ExistsRelated[models.Note]("notes", user)).Invalid(');
     expect(forms).not.toContain('deleted_at');
     const runtime = readFileSync(join(root, 'udogen/udogen_udo.go'), 'utf8');
     expect(runtime).toContain('if owned, ok := any(&m).(interface{ UdoOwnedBy() string }); ok {');
+    // The rule asks for the user only for an owned model, so a project without auth checks any other.
+    const rule = runtime.slice(runtime.indexOf('func ExistsRelated['), runtime.indexOf('var uuidText'));
+    expect(rule).toContain('\tif e.owner != "" {\n\t\tid, signedIn := e.user()\n\t\tif !signedIn {\n\t\t\treturn &validation.Failure{Rule: "exists"}');
     const attach = runtime.slice(runtime.indexOf('func Attach['), runtime.indexOf('// Boolean is'));
     expect(attach).toContain('model.UpdateJoinRow(ctx, m, p.Relation, key, values)');
     expect(attach).toContain('model.AttachWith(ctx, m, p.Relation, fresh)');
     expect(attach).not.toContain('SyncWith');
     // A guest sees none of an owned model's rows; a sync of one replaces only the user's links.
-    const own = runtime.slice(runtime.indexOf('func OwnRows['), runtime.indexOf('func LockForRelations('));
-    expect(own).toContain('\tif !signedIn {\n\t\treturn q.WhereRaw("1 = 0")\n\t}');
+    const own = runtime.slice(runtime.indexOf('func OwnRowsOf['), runtime.indexOf('func LockForRelations('));
+    expect(own).toContain('\tif owner == "" {\n\t\treturn q\n\t}\n\tid, signedIn := user()\n\tif !signedIn {\n\t\treturn q.WhereRaw("1 = 0")\n\t}');
     const sync = runtime.slice(runtime.indexOf('func Sync['), runtime.indexOf('// Attach is'));
     // The user's linked rows in one query through the join table, not a list of every linked id.
     expect(sync).toContain(
       '\t\town, err = db.Table(p.Table).\n\t\t\tJoin(relatedTable, relatedTable+".id", "=", p.Table+"."+p.RelatedColumn).\n\t\t\tWhereEq(p.Table+"."+p.ParentColumn, parentID).\n\t\t\tWhereEq(relatedTable+"."+owner, user).',
     );
     expect(sync).not.toContain('WhereIn("id"');
+    expect(sync).toContain('\tif owner == "" {\n\t\t_, err := model.SyncWith(ctx, m, p.Relation, links)\n\n\t\treturn err\n\t}\n\tvar own []int64\n\tif user, signedIn := user(); signedIn {');
     expect(sync).toContain('return Attach(ctx, m, p, parentID, links)');
   });
 

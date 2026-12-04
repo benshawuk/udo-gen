@@ -11,6 +11,7 @@ import {
   MIGRATED_BOARD_LABEL_COLUMNS,
   boardLabelColumns,
   checkMigratedPivot,
+  concurrentAttach,
   migratedPivotSeedSql,
   pivotExchanges,
   pivotScenario,
@@ -370,14 +371,22 @@ describe.skipIf(!LIVE)('laravel (PHP) relation writes live (UDO_LIVE_PHP=1)', ()
       const env = appEnv(driver, database);
       const migrated = spawnSync('php', ['migrate.php'], { cwd: pvApp, env, encoding: 'utf8' });
       expect(migrated.status, `${migrated.stdout}${migrated.stderr}`).toBe(0);
-      const server = spawn('php', ['-S', `127.0.0.1:${port}`, '-t', 'public', 'public/index.php'], { cwd: pvApp, env, stdio: 'ignore' });
+      // Several workers, so the concurrent attaches below really run at once.
+      const server = spawn('php', ['-S', `127.0.0.1:${port}`, '-t', 'public', 'public/index.php'], {
+        cwd: pvApp,
+        env: { ...env, PHP_CLI_SERVER_WORKERS: '8' },
+        stdio: 'ignore',
+      });
       servers.push(server);
       await new Promise((done) => setTimeout(done, 1500));
       const sqlEnv = driver === 'mariadb' ? mariaEnv() : process.env;
       const results = await replayPivots(port, () => runPivotSql(driver, database, pivotSeedSql(driver), sqlEnv));
+      runPivotSql(driver, database, pivotSeedSql(driver), sqlEnv);
+      const concurrent = await concurrentAttach(port);
       server.kill();
       expect(results.filter((r) => !r.ok).map((r) => `${r.name}: ${r.problems.join('; ')}`)).toEqual([]);
       expect(results.length).toBe(pivotExchanges().length);
+      expect(concurrent, 'concurrent attaches of the same new id').toEqual([]);
     }, 180_000);
   }
 

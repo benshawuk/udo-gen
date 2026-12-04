@@ -4,12 +4,13 @@
   // through the store and update bodies and through their own endpoints, and
   // whose authors are a bare list of ids written through the bodies only,
   // and whose notes, each private to its user, are a bare list of ids written
-  // through both.
+  // through both. The board is shared by its tenant, so each user reads and
+  // writes only their own notes on it.
   "$schema": "../../../../schema/udo-v1.schema.json",
   "udoVersion": 1,
   "resource": "Board",
   "routeKey": "reference",
-  "controller": { "mode": "auto", "eagerLoad": ["labels", "authors"] },
+  "controller": { "mode": "auto", "eagerLoad": ["labels", "authors", "notes"] },
   "fields": {
     "organisation_id": { "type": "foreignId", "required": true, "references": "organisations.id", "belongsTo": false },
     "reference": { "type": "string", "format": "reference", "unique": true, "max": 40 },

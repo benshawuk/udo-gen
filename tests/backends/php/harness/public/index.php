@@ -13,9 +13,13 @@ if ($clock = getenv('UDO_CLOCK')) {
 
 $app = require __DIR__ . '/../bootstrap/app.php';
 
-// The scenario's signed-in user (its authUserId), whom an ownedBy model's
-// rows belong to: no guard authenticates anyone in this bare app.
-if ($user = getenv('UDO_AUTH_USER')) {
+// The signed-in user, whom an ownedBy model's rows belong to: no guard
+// authenticates anyone in this bare app. A request names its user in
+// X-Udo-User (an id, or `guest` for nobody); without the header it is the
+// scenario's authUserId.
+$header = $_SERVER['HTTP_X_UDO_USER'] ?? null;
+$user = $header === null ? getenv('UDO_AUTH_USER') : (ctype_digit($header) ? $header : false);
+if ($user) {
     $app->booted(function ($app) use ($user): void {
         $app['auth']->guard()->setUser(new GenericUser(['id' => (int) $user]));
     });

@@ -1,6 +1,6 @@
 [
   {
-    "name": "pivot: show loads each label's pivot values and each author's keys",
+    "name": "pivot: show loads each label's pivot values, each author's keys and only the user's own notes",
     "request": {
       "method": "GET",
       "path": "/api/boards/scc-2026-0001"
@@ -59,6 +59,21 @@
               "pivot": {
                 "board_id": 1,
                 "author_id": 1
+              }
+            }
+          ],
+          "notes": [
+            {
+              "id": 1,
+              "user_id": 7,
+              "reference": "nte-2026-0001",
+              "title": "Mine",
+              "created_at": "2026-04-01T09:00:00.000000Z",
+              "updated_at": "2026-04-01T09:00:00.000000Z",
+              "deleted_at": null,
+              "pivot": {
+                "board_id": 1,
+                "note_id": 1
               }
             }
           ]
@@ -176,7 +191,8 @@
                   "author_id": 3
                 }
               }
-            ]
+            ],
+            "notes": []
           }
         }
       },
@@ -254,6 +270,21 @@
                 "pivot": {
                   "board_id": 1,
                   "author_id": 1
+                }
+              }
+            ],
+            "notes": [
+              {
+                "id": 1,
+                "user_id": 7,
+                "reference": "nte-2026-0001",
+                "title": "Mine",
+                "created_at": "2026-04-01T09:00:00.000000Z",
+                "updated_at": "2026-04-01T09:00:00.000000Z",
+                "deleted_at": null,
+                "pivot": {
+                  "board_id": 1,
+                  "note_id": 1
                 }
               }
             ]
@@ -334,7 +365,22 @@
                 }
               }
             ],
-            "authors": []
+            "authors": [],
+            "notes": [
+              {
+                "id": 1,
+                "user_id": 7,
+                "reference": "nte-2026-0001",
+                "title": "Mine",
+                "created_at": "2026-04-01T09:00:00.000000Z",
+                "updated_at": "2026-04-01T09:00:00.000000Z",
+                "deleted_at": null,
+                "pivot": {
+                  "board_id": 1,
+                  "note_id": 1
+                }
+              }
+            ]
           }
         }
       },
@@ -992,7 +1038,7 @@
     }
   },
   {
-    "name": "pivot: sync with bare ids makes the notes exactly the ones sent",
+    "name": "pivot: sync with bare ids makes the user's notes exactly the ones sent, and keeps another user's",
     "request": {
       "method": "PUT",
       "path": "/api/boards/scc-2026-0001/notes",
@@ -1022,7 +1068,39 @@
           }
         ]
       }
-    }
+    },
+    "then": [
+      {
+        "as": 8,
+        "request": {
+          "method": "POST",
+          "path": "/api/boards/scc-2026-0001/notes",
+          "body": {
+            "ids": []
+          }
+        },
+        "response": {
+          "status": 200,
+          "body": {
+            "data": [
+              {
+                "id": 2,
+                "user_id": 8,
+                "reference": "nte-2026-0002",
+                "title": "Another user's",
+                "created_at": "2026-04-01T09:00:00.000000Z",
+                "updated_at": "2026-04-01T09:00:00.000000Z",
+                "deleted_at": null,
+                "pivot": {
+                  "board_id": 1,
+                  "note_id": 2
+                }
+              }
+            ]
+          }
+        }
+      }
+    ]
   },
   {
     "name": "pivot: another user's note is invalid, and is neither linked nor answered",
@@ -1130,7 +1208,7 @@
     }
   },
   {
-    "name": "pivot: an update body links the user's own notes",
+    "name": "pivot: an update body links the user's own notes, and keeps another user's",
     "request": {
       "method": "PATCH",
       "path": "/api/boards/scc-2026-0001",
@@ -1153,35 +1231,546 @@
         }
       }
     },
-    "then": {
-      "request": {
-        "method": "POST",
-        "path": "/api/boards/scc-2026-0001/notes",
-        "body": {
-          "ids": []
+    "then": [
+      {
+        "request": {
+          "method": "POST",
+          "path": "/api/boards/scc-2026-0001/notes",
+          "body": {
+            "ids": []
+          }
+        },
+        "response": {
+          "status": 200,
+          "body": {
+            "data": [
+              {
+                "id": 4,
+                "user_id": 7,
+                "reference": "nte-2026-0004",
+                "title": "Mine too",
+                "created_at": "2026-04-01T09:00:00.000000Z",
+                "updated_at": "2026-04-01T09:00:00.000000Z",
+                "deleted_at": null,
+                "pivot": {
+                  "board_id": 1,
+                  "note_id": 4
+                }
+              }
+            ]
+          }
         }
       },
-      "response": {
-        "status": 200,
-        "body": {
-          "data": [
+      {
+        "as": 8,
+        "request": {
+          "method": "POST",
+          "path": "/api/boards/scc-2026-0001/notes",
+          "body": {
+            "ids": []
+          }
+        },
+        "response": {
+          "status": 200,
+          "body": {
+            "data": [
+              {
+                "id": 2,
+                "user_id": 8,
+                "reference": "nte-2026-0002",
+                "title": "Another user's",
+                "created_at": "2026-04-01T09:00:00.000000Z",
+                "updated_at": "2026-04-01T09:00:00.000000Z",
+                "deleted_at": null,
+                "pivot": {
+                  "board_id": 1,
+                  "note_id": 2
+                }
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  {
+    "name": "pivot: index loads only the user's own notes",
+    "request": {
+      "method": "GET",
+      "path": "/api/boards"
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "data": [
+          {
+            "id": 1,
+            "organisation_id": 3,
+            "reference": "scc-2026-0001",
+            "name": "Roadmap",
+            "created_at": "2026-04-01T09:00:00.000000Z",
+            "updated_at": "2026-04-01T09:00:00.000000Z",
+            "labels": [
+              {
+                "id": 1,
+                "organisation_id": 3,
+                "name": "Urgent",
+                "created_at": "2026-04-01T09:00:00.000000Z",
+                "updated_at": "2026-04-01T09:00:00.000000Z",
+                "pivot": {
+                  "board_id": 1,
+                  "label_id": 1,
+                  "position": 1,
+                  "note": "first",
+                  "pinned_on": "2026-03-01",
+                  "created_at": "2026-04-02T09:00:00.000000Z",
+                  "updated_at": "2026-04-02T09:00:00.000000Z"
+                }
+              },
+              {
+                "id": 2,
+                "organisation_id": 3,
+                "name": "Backlog",
+                "created_at": "2026-04-01T09:00:00.000000Z",
+                "updated_at": "2026-04-01T09:00:00.000000Z",
+                "pivot": {
+                  "board_id": 1,
+                  "label_id": 2,
+                  "position": 2,
+                  "note": null,
+                  "pinned_on": null,
+                  "created_at": "2026-04-02T09:00:00.000000Z",
+                  "updated_at": "2026-04-02T09:00:00.000000Z"
+                }
+              }
+            ],
+            "authors": [
+              {
+                "id": 1,
+                "reference": "aut-2026-0001",
+                "name": "Ada",
+                "created_at": "2026-04-01T09:00:00.000000Z",
+                "updated_at": "2026-04-01T09:00:00.000000Z",
+                "pivot": {
+                  "board_id": 1,
+                  "author_id": 1
+                }
+              }
+            ],
+            "notes": [
+              {
+                "id": 1,
+                "user_id": 7,
+                "reference": "nte-2026-0001",
+                "title": "Mine",
+                "created_at": "2026-04-01T09:00:00.000000Z",
+                "updated_at": "2026-04-01T09:00:00.000000Z",
+                "deleted_at": null,
+                "pivot": {
+                  "board_id": 1,
+                  "note_id": 1
+                }
+              }
+            ]
+          }
+        ],
+        "links": {
+          "first": "http://localhost/api/boards?page=1",
+          "last": "http://localhost/api/boards?page=1",
+          "prev": null,
+          "next": null
+        },
+        "meta": {
+          "current_page": 1,
+          "from": 1,
+          "last_page": 1,
+          "links": [
             {
-              "id": 4,
-              "user_id": 7,
-              "reference": "nte-2026-0004",
-              "title": "Mine too",
+              "url": null,
+              "label": "&laquo; Previous",
+              "page": null,
+              "active": false
+            },
+            {
+              "url": "http://localhost/api/boards?page=1",
+              "label": "1",
+              "page": 1,
+              "active": true
+            },
+            {
+              "url": null,
+              "label": "Next &raquo;",
+              "page": null,
+              "active": false
+            }
+          ],
+          "path": "http://localhost/api/boards",
+          "per_page": 25,
+          "to": 1,
+          "total": 1
+        }
+      }
+    },
+    "relationOrder": "any"
+  },
+  {
+    "name": "pivot: another user sees only their own notes on the shared board",
+    "as": 8,
+    "request": {
+      "method": "GET",
+      "path": "/api/boards/scc-2026-0001"
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "data": {
+          "id": 1,
+          "organisation_id": 3,
+          "reference": "scc-2026-0001",
+          "name": "Roadmap",
+          "created_at": "2026-04-01T09:00:00.000000Z",
+          "updated_at": "2026-04-01T09:00:00.000000Z",
+          "labels": [
+            {
+              "id": 1,
+              "organisation_id": 3,
+              "name": "Urgent",
+              "created_at": "2026-04-01T09:00:00.000000Z",
+              "updated_at": "2026-04-01T09:00:00.000000Z",
+              "pivot": {
+                "board_id": 1,
+                "label_id": 1,
+                "position": 1,
+                "note": "first",
+                "pinned_on": "2026-03-01",
+                "created_at": "2026-04-02T09:00:00.000000Z",
+                "updated_at": "2026-04-02T09:00:00.000000Z"
+              }
+            },
+            {
+              "id": 2,
+              "organisation_id": 3,
+              "name": "Backlog",
+              "created_at": "2026-04-01T09:00:00.000000Z",
+              "updated_at": "2026-04-01T09:00:00.000000Z",
+              "pivot": {
+                "board_id": 1,
+                "label_id": 2,
+                "position": 2,
+                "note": null,
+                "pinned_on": null,
+                "created_at": "2026-04-02T09:00:00.000000Z",
+                "updated_at": "2026-04-02T09:00:00.000000Z"
+              }
+            }
+          ],
+          "authors": [
+            {
+              "id": 1,
+              "reference": "aut-2026-0001",
+              "name": "Ada",
+              "created_at": "2026-04-01T09:00:00.000000Z",
+              "updated_at": "2026-04-01T09:00:00.000000Z",
+              "pivot": {
+                "board_id": 1,
+                "author_id": 1
+              }
+            }
+          ],
+          "notes": [
+            {
+              "id": 2,
+              "user_id": 8,
+              "reference": "nte-2026-0002",
+              "title": "Another user's",
               "created_at": "2026-04-01T09:00:00.000000Z",
               "updated_at": "2026-04-01T09:00:00.000000Z",
               "deleted_at": null,
               "pivot": {
                 "board_id": 1,
-                "note_id": 4
+                "note_id": 2
               }
             }
           ]
         }
       }
-    }
+    },
+    "relationOrder": "any"
+  },
+  {
+    "name": "pivot: a guest sees none of the notes",
+    "as": null,
+    "request": {
+      "method": "GET",
+      "path": "/api/boards/scc-2026-0001"
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "data": {
+          "id": 1,
+          "organisation_id": 3,
+          "reference": "scc-2026-0001",
+          "name": "Roadmap",
+          "created_at": "2026-04-01T09:00:00.000000Z",
+          "updated_at": "2026-04-01T09:00:00.000000Z",
+          "labels": [
+            {
+              "id": 1,
+              "organisation_id": 3,
+              "name": "Urgent",
+              "created_at": "2026-04-01T09:00:00.000000Z",
+              "updated_at": "2026-04-01T09:00:00.000000Z",
+              "pivot": {
+                "board_id": 1,
+                "label_id": 1,
+                "position": 1,
+                "note": "first",
+                "pinned_on": "2026-03-01",
+                "created_at": "2026-04-02T09:00:00.000000Z",
+                "updated_at": "2026-04-02T09:00:00.000000Z"
+              }
+            },
+            {
+              "id": 2,
+              "organisation_id": 3,
+              "name": "Backlog",
+              "created_at": "2026-04-01T09:00:00.000000Z",
+              "updated_at": "2026-04-01T09:00:00.000000Z",
+              "pivot": {
+                "board_id": 1,
+                "label_id": 2,
+                "position": 2,
+                "note": null,
+                "pinned_on": null,
+                "created_at": "2026-04-02T09:00:00.000000Z",
+                "updated_at": "2026-04-02T09:00:00.000000Z"
+              }
+            }
+          ],
+          "authors": [
+            {
+              "id": 1,
+              "reference": "aut-2026-0001",
+              "name": "Ada",
+              "created_at": "2026-04-01T09:00:00.000000Z",
+              "updated_at": "2026-04-01T09:00:00.000000Z",
+              "pivot": {
+                "board_id": 1,
+                "author_id": 1
+              }
+            }
+          ],
+          "notes": []
+        }
+      }
+    },
+    "relationOrder": "any"
+  },
+  {
+    "name": "pivot: a guest links no note, and its empty sync removes none",
+    "as": null,
+    "request": {
+      "method": "POST",
+      "path": "/api/boards/scc-2026-0001/notes",
+      "body": {
+        "ids": [
+          1
+        ]
+      }
+    },
+    "response": {
+      "status": 422,
+      "body": {
+        "message": "The selected ids.0 is invalid.",
+        "errors": {
+          "ids.0": [
+            "The selected ids.0 is invalid."
+          ]
+        }
+      }
+    },
+    "then": [
+      {
+        "as": null,
+        "request": {
+          "method": "PUT",
+          "path": "/api/boards/scc-2026-0001/notes",
+          "body": {
+            "ids": []
+          }
+        },
+        "response": {
+          "status": 200,
+          "body": {
+            "data": []
+          }
+        }
+      },
+      {
+        "request": {
+          "method": "POST",
+          "path": "/api/boards/scc-2026-0001/notes",
+          "body": {
+            "ids": []
+          }
+        },
+        "response": {
+          "status": 200,
+          "body": {
+            "data": [
+              {
+                "id": 1,
+                "user_id": 7,
+                "reference": "nte-2026-0001",
+                "title": "Mine",
+                "created_at": "2026-04-01T09:00:00.000000Z",
+                "updated_at": "2026-04-01T09:00:00.000000Z",
+                "deleted_at": null,
+                "pivot": {
+                  "board_id": 1,
+                  "note_id": 1
+                }
+              }
+            ]
+          }
+        }
+      },
+      {
+        "as": 8,
+        "request": {
+          "method": "POST",
+          "path": "/api/boards/scc-2026-0001/notes",
+          "body": {
+            "ids": []
+          }
+        },
+        "response": {
+          "status": 200,
+          "body": {
+            "data": [
+              {
+                "id": 2,
+                "user_id": 8,
+                "reference": "nte-2026-0002",
+                "title": "Another user's",
+                "created_at": "2026-04-01T09:00:00.000000Z",
+                "updated_at": "2026-04-01T09:00:00.000000Z",
+                "deleted_at": null,
+                "pivot": {
+                  "board_id": 1,
+                  "note_id": 2
+                }
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  {
+    "name": "pivot: a detach cannot remove another user's note",
+    "request": {
+      "method": "DELETE",
+      "path": "/api/boards/scc-2026-0001/notes",
+      "body": {
+        "ids": [
+          1,
+          2
+        ]
+      }
+    },
+    "response": {
+      "status": 422,
+      "body": {
+        "message": "The selected ids.1 is invalid.",
+        "errors": {
+          "ids.1": [
+            "The selected ids.1 is invalid."
+          ]
+        }
+      }
+    },
+    "then": [
+      {
+        "as": 8,
+        "request": {
+          "method": "POST",
+          "path": "/api/boards/scc-2026-0001/notes",
+          "body": {
+            "ids": []
+          }
+        },
+        "response": {
+          "status": 200,
+          "body": {
+            "data": [
+              {
+                "id": 2,
+                "user_id": 8,
+                "reference": "nte-2026-0002",
+                "title": "Another user's",
+                "created_at": "2026-04-01T09:00:00.000000Z",
+                "updated_at": "2026-04-01T09:00:00.000000Z",
+                "deleted_at": null,
+                "pivot": {
+                  "board_id": 1,
+                  "note_id": 2
+                }
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  {
+    "name": "pivot: an empty sync removes only the user's own notes",
+    "request": {
+      "method": "PUT",
+      "path": "/api/boards/scc-2026-0001/notes",
+      "body": {
+        "ids": []
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "data": []
+      }
+    },
+    "then": [
+      {
+        "as": 8,
+        "request": {
+          "method": "POST",
+          "path": "/api/boards/scc-2026-0001/notes",
+          "body": {
+            "ids": []
+          }
+        },
+        "response": {
+          "status": 200,
+          "body": {
+            "data": [
+              {
+                "id": 2,
+                "user_id": 8,
+                "reference": "nte-2026-0002",
+                "title": "Another user's",
+                "created_at": "2026-04-01T09:00:00.000000Z",
+                "updated_at": "2026-04-01T09:00:00.000000Z",
+                "deleted_at": null,
+                "pivot": {
+                  "board_id": 1,
+                  "note_id": 2
+                }
+              }
+            ]
+          }
+        }
+      }
+    ]
   },
   {
     "name": "pivot: under tenancy a soft-deleted note is invalid",

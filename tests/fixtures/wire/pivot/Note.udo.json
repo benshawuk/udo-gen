@@ -1,7 +1,9 @@
 {
   // A private note: each user sees only their own (controller.ownedBy), so
   // another user's note does not exist for a board's or an author's note
-  // writes, and is never linked or answered by them. Soft-deleted.
+  // writes and reads: never linked, answered, eager-loaded or unlinked by
+  // them, even when its own user has linked it to a shared board.
+  // Soft-deleted.
   "$schema": "../../../../schema/udo-v1.schema.json",
   "udoVersion": 1,
   "resource": "Note",

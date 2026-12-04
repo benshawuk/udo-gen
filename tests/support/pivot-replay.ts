@@ -10,18 +10,25 @@ import { fileURLToPath } from 'node:url';
  * its own client before each exchange. The same code drives the PHP, Go and
  * Rust live suites, so all three are held to the one set of answers.
  *
- * An exchange may carry `then`, a second request sent without reseeding (to
- * read back what a write did), and `relationOrder: "any"`, which compares the
- * related rows of a loaded relation as a set (WIRE leaves their order open; a
- * relation endpoint's answer is in related id order and is compared as is).
- * Keys inside a related object are compared in any order (WIRE section 11);
- * everything else keeps its key order.
+ * An exchange may carry `then`, a request or a list of requests sent in turn
+ * without reseeding (to read back what a write did), and `relationOrder:
+ * "any"`, which compares the related rows of a loaded relation as a set (WIRE
+ * leaves their order open; a relation endpoint's answer is in related id order
+ * and is compared as is). Keys inside a related object are compared in any
+ * order (WIRE section 11); everything else keeps its key order.
+ *
+ * Every request names its user in `X-Udo-User`: the scenario's `authUserId`,
+ * or the step's `as`, another user's id or `null` for a guest (sent as
+ * `guest`). Each backend's harness signs that user in (the PHP front
+ * controller, the Go hooks, the Rust request guard).
  */
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const pivotDir = join(here, '..', 'fixtures', 'wire', 'pivot');
 
 interface Step {
+  /** The user the request is sent as: another user's id, or `null` for a guest. Default: the scenario's `authUserId`. */
+  as?: number | null;
   request: { method: string; path: string; body?: unknown };
   response: { status: number; body?: unknown; bodyShape?: 'message' };
   relationOrder?: 'any';
@@ -29,7 +36,7 @@ interface Step {
 
 export interface PivotExchange extends Step {
   name: string;
-  then?: Step;
+  then?: Step | Step[];
 }
 
 export interface PivotScenario {
@@ -210,9 +217,15 @@ export interface PivotResult {
   problems: string[];
 }
 
+/** The `X-Udo-User` header a step is sent with. */
+function userHeader(s: Step): Record<string, string> {
+  const user = s.as === undefined ? pivotScenario().authUserId : s.as;
+  return { 'X-Udo-User': user === null ? 'guest' : String(user) };
+}
+
 async function step(port: number, s: Step, clock: string, headers: Record<string, string>, label: string): Promise<string[]> {
   const requestedAt = Date.now();
-  const answer = await send(port, s.request.method, s.request.path, s.request.body, headers);
+  const answer = await send(port, s.request.method, s.request.path, s.request.body, { ...headers, ...userHeader(s) });
   const problems: string[] = [];
   if (answer.status !== s.response.status) {
     problems.push(`${label}status ${answer.status}, expected ${s.response.status}: ${answer.text.slice(0, 600)}`);
@@ -241,7 +254,11 @@ export async function replayPivots(
   for (const exchange of pivotExchanges()) {
     reseed();
     const problems = await step(port, exchange, clock, headers, '');
-    if (problems.length === 0 && exchange.then) problems.push(...(await step(port, exchange.then, clock, headers, 'then: ')));
+    const then = exchange.then === undefined ? [] : Array.isArray(exchange.then) ? exchange.then : [exchange.then];
+    for (const [i, next] of then.entries()) {
+      if (problems.length > 0) break;
+      problems.push(...(await step(port, next, clock, headers, then.length > 1 ? `then[${i}]: ` : 'then: ')));
+    }
     results.push({ name: exchange.name, ok: problems.length === 0, problems });
   }
   return results;
@@ -328,4 +345,33 @@ export async function checkMigratedPivot(port: number, headers: Record<string, s
     headers,
     '',
   );
+}
+
+/**
+ * Concurrent relation writes (docs/WIRE.md section 5.4): on a freshly seeded
+ * database, `count` attaches of the same new note and `count` of the same new
+ * label, all at once. Each must answer 200 (never a 500 from the pivot's
+ * unique index), and the board must then link each once. Returns the
+ * problems found.
+ */
+export async function concurrentAttach(port: number, count = 8, headers: Record<string, string> = {}): Promise<string[]> {
+  const as7 = { ...headers, 'X-Udo-User': String(pivotScenario().authUserId) };
+  const fire = (path: string, body: unknown) =>
+    Promise.all(Array.from({ length: count }, () => send(port, 'POST', path, body, as7)));
+  const [notes, labels] = await Promise.all([
+    fire('/api/boards/scc-2026-0001/notes', { ids: [4] }),
+    fire('/api/boards/scc-2026-0001/labels', { items: [{ id: 3, position: 7 }] }),
+  ]);
+  const problems: string[] = [];
+  for (const [what, answers] of [['note 4', notes], ['label 3', labels]] as const) {
+    const failed = answers.filter((a) => a.status !== 200);
+    if (failed.length > 0) problems.push(`${failed.length} of ${count} attaches of ${what} failed: ${failed.map((a) => `${a.status} ${a.text.slice(0, 200)}`).join(' | ')}`);
+  }
+  const read = await send(port, 'POST', '/api/boards/scc-2026-0001/notes', { ids: [] }, as7);
+  const noteIds = ((read.body as { data?: { id: number }[] } | undefined)?.data ?? []).map((n) => n.id);
+  if (JSON.stringify(noteIds) !== JSON.stringify([1, 4])) problems.push(`the board's notes are ${JSON.stringify(noteIds)}, expected [1, 4]`);
+  const shown = await send(port, 'GET', '/api/boards/scc-2026-0001', undefined, as7);
+  const labelIds = ((shown.body as { data?: { labels?: { id: number }[] } } | undefined)?.data?.labels ?? []).map((l) => l.id).sort();
+  if (JSON.stringify(labelIds) !== JSON.stringify([1, 2, 3])) problems.push(`the board's labels are ${JSON.stringify(labelIds)}, expected [1, 2, 3]`);
+  return problems;
 }

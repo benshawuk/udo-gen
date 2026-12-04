@@ -8,6 +8,7 @@ import {
   MIGRATED_BOARD_LABEL_COLUMNS,
   boardLabelColumns,
   checkMigratedPivot,
+  concurrentAttach,
   migratedPivotSeedSql,
   pivotExchanges,
   pivotSeedSql,
@@ -612,6 +613,9 @@ export async function runLive(options: { keep?: boolean; drivers?: Driver[] } = 
         ok: pivotFailed.length === 0 && pivots.length === pivotExchanges().length,
         detail: `${pivots.length - pivotFailed.length}/${pivots.length} passed${pivotFailed.map((f) => `\n${f.name}: ${f.problems.join('; ')}`).join('')}`,
       });
+      runPivotSql(driver, database, pivotSeedSql(driver), sqlEnv(driver));
+      const concurrent = await concurrentAttach(port);
+      steps.push({ name: `concurrent attaches of the same new id on ${driver}`, ok: concurrent.length === 0, detail: concurrent.join('; ') });
       runSql(driver, database, sql, sqlEnv(driver));
       for (const s of await probes(port)) steps.push({ ...s, name: `${s.name} on ${driver}` });
       runSql(driver, database, sql, sqlEnv(driver));

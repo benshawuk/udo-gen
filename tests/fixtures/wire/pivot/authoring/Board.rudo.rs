@@ -23,5 +23,5 @@ pub fn define() -> Resource {
             r.belongs_to_many("authors", "Author").pivot("board_author").sync_via(["payload"]);
             r.belongs_to_many("notes", "Note").pivot("board_note").sync_via(["payload", "endpoint"]);
         })
-        .controller(Controller::auto().eager_load(["labels", "authors"]))
+        .controller(Controller::auto().eager_load(["labels", "authors", "notes"]))
 }

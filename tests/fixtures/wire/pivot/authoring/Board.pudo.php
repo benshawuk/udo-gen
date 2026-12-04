@@ -39,6 +39,6 @@ class Board extends Resource
 
     public function controller(): Controller
     {
-        return Controller::auto()->eagerLoad('labels', 'authors');
+        return Controller::auto()->eagerLoad('labels', 'authors', 'notes');
     }
 }

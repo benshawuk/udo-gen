@@ -9,6 +9,7 @@ import {
   MIGRATED_BOARD_LABEL_COLUMNS,
   boardLabelColumns,
   checkMigratedPivot,
+  concurrentAttach,
   migratedPivotSeedSql,
   pivotExchanges,
   pivotSeedSql,
@@ -287,6 +288,8 @@ describe.skipIf(!LIVE)('laravel-go live (UDO_LIVE_GO=1)', () => {
         const results = await replayPivots(database.port + 20, () => runPivotSql(database.driver, database.name, sql, sqlEnv(database.driver)));
         expect(results.filter((r) => !r.ok).map((r) => `${r.name}: ${r.problems.join('; ')}`)).toEqual([]);
         expect(results.length).toBe(pivotExchanges().length);
+        runPivotSql(database.driver, database.name, sql, sqlEnv(database.driver));
+        expect(await concurrentAttach(database.port + 20), 'concurrent attaches of the same new id').toEqual([]);
       } finally {
         stop(child);
       }

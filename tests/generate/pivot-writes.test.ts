@@ -136,8 +136,20 @@ describe('relation writes: Laravel', () => {
     );
     expect(php).toContain('protected function existsRelatedItem(string $model, bool $scoped): \\Closure');
     expect(php).toContain("$fail('validation.exists')->translate(['attribute' => $attribute]);");
-    // A related model whose resource is ownedBy has only the current user's rows.
-    expect(php).toContain("if (method_exists($model, 'udoOwnedBy')) {\n                $query->where($model::udoOwnedBy(), auth()->id());");
+    // A related model whose resource is ownedBy has only the current user's rows, and a guest none,
+    // not even one whose owner is null.
+    expect(php).toContain(
+      [
+        "            if (method_exists($model, 'udoOwnedBy')) {",
+        '                $user = auth()->id();',
+        '                if ($user === null) {',
+        "                    $fail('validation.exists')->translate(['attribute' => $attribute]);",
+        '',
+        '                    return;',
+        '                }',
+        '                $query->where($model::udoOwnedBy(), $user);',
+      ].join('\n'),
+    );
     // Without tenancy the related id is read from the related model's table directly.
     const plain = await renderFormRequest(load('Board'));
     expect(plain).toContain("'author_ids.*' => ['bail', 'integer', $this->existsRelatedItem(\\App\\Models\\Author::class, false)],");
@@ -158,12 +170,54 @@ describe('relation writes: Laravel', () => {
       ].join('\n'),
     );
     expect(php).toContain("            $writes['labels'] = $this->pivotRecords($data['labels']);");
-    expect(php).toContain("            $writes['authors'] = $data['author_ids'];");
+    expect(php).toContain("            $writes['authors'] = array_fill_keys($data['author_ids'], []);");
     expect(php).toContain('            $board->update($data);\n            $this->writeRelations($board, $writes);');
+    // The row is locked, then each relation synced, an owned related model's links the user's own only.
+    expect(php).toContain(
+      [
+        '        $this->udoLockForRelations($board);',
+        '        foreach ($writes as $relation => $records) {',
+        '            $this->udoSyncRelation($board->{$relation}(), $records);',
+      ].join('\n'),
+    );
     expect(php).toContain('public function syncLabels(Request $request, Board $board): JsonResponse');
-    expect(php).toContain('->syncWithoutDetaching($this->pivotRecords($data[\'items\']))');
+    expect(php).toContain(
+      [
+        '        DB::transaction(function () use ($board, $data): void {',
+        '            $this->udoLockForRelations($board);',
+        "            $this->udoSyncRelation($board->labels(), $this->pivotRecords($data['items']));",
+        '        }, 5);',
+      ].join('\n'),
+    );
+    expect(php).toContain("            $board->labels()->syncWithoutDetaching($this->pivotRecords($data['items']));");
     expect(php).toContain("$board->labels()->detach($data['ids']);");
+    expect(php).toContain('$board->newQueryWithoutScopes()->whereKey($board->getKey())->lockForUpdate()->value($board->getKeyName());');
     expect(php).not.toContain('syncAuthors');
+  });
+
+  it('answers, eager-loads and syncs only the user\'s own rows of an owned related model', async () => {
+    const php = await renderControllerBase(load('Board'), CONFIG);
+    // Show and index load every written relation through udoOwnRelated.
+    const loads = [
+      "            'labels' => fn ($query) => $this->udoOwnRelated($query),",
+      "            'authors' => fn ($query) => $this->udoOwnRelated($query),",
+      "            'notes' => fn ($query) => $this->udoOwnRelated($query),",
+    ].join('\n');
+    expect(php).toContain(`        $query->with([\n${loads}\n        ]);`);
+    expect(php).toContain(`        $board->load([\n${loads}\n        ]);`);
+    // The answer reads through it too.
+    expect(php).toContain('        $relation = $this->udoOwnRelated($board->notes());');
+    // A guest sees none; a user their own.
+    expect(php).toContain("                $relation->whereRaw('1 = 0');");
+    expect(php).toContain('                $relation->where($related->qualifyColumn($related::udoOwnedBy()), $user);');
+    // A sync of an owned related model detaches only the user's linked rows it does not list.
+    expect(php).toContain('        $gone = array_values(array_diff($own, array_keys($records)));');
+    expect(php).toContain('        $relation->syncWithoutDetaching($records);');
+    // A UDO whose eager loads write nothing keeps the one-line list.
+    const author = await renderControllerBase(load('Author'), CONFIG);
+    expect(author).toContain("        $author->load([\n            'follows' => fn ($query) => $this->udoOwnRelated($query),\n        ]);");
+    const plain = await renderControllerBase({ ...load('Author'), relationships: {} }, CONFIG);
+    expect(plain).toContain("$author->load(['follows']);");
   });
 
   it('leaves a UDO without relation writes byte-identical', async () => {
@@ -317,6 +371,38 @@ describe('relation writes: Laravel', () => {
   });
 });
 
+describe('relation writes: an owned related model generated before its marker', () => {
+  for (const [backend, file, marker] of [
+    ['laravel', 'app/Models/Generated/NoteBase.php', /\n    \/\*\*\n     \* The column holding the id of the user who owns each row[\s\S]*?return 'user_id';\n    \}\n/],
+    ['laravel-go', 'models/note_udo.go', /\/\/ UdoOwnedBy names[\s\S]*?return "user_id"\n\}\n\n/],
+    ['laravel-rust', 'src/models/generated/note.rs', /    const OWNED: bool = true;\n/],
+  ] as const) {
+    it(`refuses to generate a UDO that writes it until it is regenerated (${backend})`, async () => {
+      const root = skeleton(backend);
+      for (const name of ['Note', 'Author', 'Label']) {
+        await planAndGenerate(load(name), { out: root, backend, now: NOW, reactPage: false });
+      }
+      // Note as an older udo-gen wrote it: no owner marker, though its snapshot says ownedBy.
+      const path = join(root, file);
+      const current = readFileSync(path, 'utf8');
+      const older = current.replace(marker, '');
+      expect(older).not.toBe(current);
+      writeFileSync(path, older);
+      const refused = planAndGenerate(load('Board'), { out: root, backend, now: NOW, reactPage: false });
+      await expect(refused).rejects.toThrow(
+        `Board.notes writes Note, whose resource is private to each user (controller.ownedBy: user_id), but ${file} has no `,
+      );
+      await expect(refused).rejects.toThrow("Run `udo gen` on Note's UDO first, then on Board's.");
+      // Nothing of Board's was written.
+      expect(existsSync(join(root, 'udo/.snapshots/Board.snapshot.json'))).toBe(false);
+      // Regenerating Note puts the marker back, and Board generates.
+      await planAndGenerate(load('Note'), { out: root, backend, now: NOW, reactPage: false });
+      expect(readFileSync(path, 'utf8')).toBe(current);
+      await expect(planAndGenerate(load('Board'), { out: root, backend, now: NOW, reactPage: false })).resolves.toBeDefined();
+    });
+  }
+});
+
 describe('relation writes: the frontend', () => {
   it('adds the payload keys to the write schemas and an item schema per relation written as items', async () => {
     const ts = await renderTsModule(load('Board'), CONFIG);
@@ -441,18 +527,28 @@ describe('relation writes: laravel-go', () => {
     );
     expect(forms).toContain('\t\trule.Field(&f.ID, rule.Required, udogen.ExistsRelated[models.Label]("labels", user, signedIn).InTenant("organisation_id", tenant)),');
     expect(forms).toContain('\tuser, signedIn := hooks.CurrentUser(r)');
-    expect(forms).toContain('\t\tif _, err := model.SyncWith(ctx, m, "labels", labelsLinks(list)); err != nil {');
+    expect(forms).toContain(
+      '\t\tif err := udogen.Sync[models.Label](ctx, m, udoLabelsPivot, m.ID, "labels", labelsLinks(list), user, signedIn); err != nil {',
+    );
+    expect(forms).toContain('\tif err := udogen.LockForRelations(ctx, "boards", m.ID); err != nil {');
     const handlers = readFileSync(join(root, 'handlers/boards/boards_udo.go'), 'utf8');
-    expect(handlers).toContain('\t\tif err := form.writeRelations(ctx, &attempt); err != nil {');
+    expect(handlers).toContain('\t\tif err := form.writeRelations(ctx, r, &attempt); err != nil {');
+    expect(handlers).toContain(
+      'var udoLabelsPivot = udogen.Pivot{Relation: "labels", Table: "board_label", ParentColumn: "board_id", RelatedColumn: "label_id"}',
+    );
     expect(handlers).toContain(
       '\t\treturn udogen.InvalidIn(err, "name", "labels", "labels.*.id", "labels.*.position", "labels.*.note", "labels.*.pinned_on", "author_ids", "author_ids.*", "note_ids", "note_ids.*")',
     );
     expect(handlers).toContain('func Routes(route *routing.Router) {');
     expect(handlers).toContain('\troute.Put("/boards/{board}/labels", udoAction(&Override.SyncLabels, udoSyncLabels))');
     expect(handlers).toContain('\t\treturn q.OrderBy("labels.id")');
+    expect(handlers).toContain('\t\treturn udogen.Attach(ctx, &row, udoLabelsPivot, row.ID, labelsLinks(form.Items))');
     expect(handlers).toContain(
-      '\t\treturn udogen.Attach(ctx, &row, "labels", "board_label", "board_id", "label_id", row.ID, labelsLinks(form.Items))',
+      '\t\treturn udogen.Sync[models.Note](ctx, &row, udoNotesPivot, row.ID, "notes", udogen.Links(form.IDs), user, signedIn)',
     );
+    // The answer and the eager loads read an owned related model's rows through OwnRows.
+    expect(handlers).toContain('\t\tq = udogen.OwnRows(q, "notes", user, signedIn)\n\n\t\treturn q.OrderBy("notes.id")');
+    expect(handlers).toContain('\t\tWithQuery("notes", func(q *model.Builder[models.Note]) *model.Builder[models.Note] {\n\t\t\tq = udogen.OwnRows(q, "notes", user, signedIn)');
     expect(readFileSync(join(root, 'routes/api.go'), 'utf8')).toContain('\tboards.Routes(route)\n');
   });
 
@@ -467,9 +563,15 @@ describe('relation writes: laravel-go', () => {
     const runtime = readFileSync(join(root, 'udogen/udogen_udo.go'), 'utf8');
     expect(runtime).toContain('if owned, ok := any(&m).(interface{ UdoOwnedBy() string }); ok {');
     const attach = runtime.slice(runtime.indexOf('func Attach['), runtime.indexOf('// Boolean is'));
-    expect(attach).toContain('model.UpdateJoinRow(ctx, m, relation, key, values)');
-    expect(attach).toContain('model.AttachWith(ctx, m, relation, fresh)');
+    expect(attach).toContain('model.UpdateJoinRow(ctx, m, p.Relation, key, values)');
+    expect(attach).toContain('model.AttachWith(ctx, m, p.Relation, fresh)');
     expect(attach).not.toContain('SyncWith');
+    // A guest sees none of an owned model's rows; a sync of one replaces only the user's links.
+    const own = runtime.slice(runtime.indexOf('func OwnRows['), runtime.indexOf('func LockForRelations('));
+    expect(own).toContain('\tif !signedIn {\n\t\treturn q.WhereRaw("1 = 0")\n\t}');
+    const sync = runtime.slice(runtime.indexOf('func Sync['), runtime.indexOf('// Attach is'));
+    expect(sync).toContain('db.Table(relatedTable).WhereIn("id", linked).WhereEq(owner, user).Pluck[int64](ctx, "id")');
+    expect(sync).toContain('return Attach(ctx, m, p, parentID, links)');
   });
 
   it('keeps the relation bodies generated under request: "custom"', async () => {
@@ -514,11 +616,13 @@ describe('relation writes: laravel-rust', () => {
     expect(input).toContain('#[laravel::input(fills = BoardLabelsPivot)]');
     expect(input).toContain('pub struct AuthorsIdExists;');
     expect(input).toContain('        runtime::exists_related(field, find, true).await');
-    expect(input).toContain('            record.labels().sync(labels_links(list)).await?;');
+    expect(input).toContain('            let links = labels_links(list);');
+    expect(input).toContain('            } else {\n                record.labels().sync(links).await?;\n            }');
+    expect(input).toContain('        runtime::lock_for_relations(Board::query().filter(Board::id.eq(record.id))).await?;');
     expect(input).toContain('runtime::rule_position(');
     const handlers = readFileSync(join(root, 'src/http/handlers/generated/boards.rs'), 'utf8');
     expect(handlers).toContain('    let relations = input.take_relations();');
-    expect(handlers).toContain('        relations.write(&created).await?;');
+    expect(handlers).toContain('        relations.write(&created, user).await?;');
     expect(handlers).toContain('pub async fn sync_labels(request: Request) -> laravel::Result<Json<Value>> {');
     expect(handlers).toContain('record.labels().update_join_row(id, values).await?;');
     const routes = readFileSync(join(root, 'src/routes/udo.rs'), 'utf8');
@@ -529,7 +633,18 @@ describe('relation writes: laravel-rust', () => {
   it('marks an owned model, checks every related id through it, and attaches a repeated id once', async () => {
     const { root } = await generateAll('laravel-rust');
     const note = readFileSync(join(root, 'src/models/generated/note.rs'), 'utf8');
-    expect(note).toContain('    const OWNED: bool = true;\n\n    fn owned_by(query: Builder<Self>, user: u64) -> Builder<Self> {\n        query.filter(Self::user_id.eq(user))\n    }');
+    expect(note).toContain(
+      [
+        '    const OWNED: bool = true;',
+        '',
+        '    fn owned_by(query: Builder<Self>, user: Option<u64>) -> Builder<Self> {',
+        '        match user {',
+        '            Some(user) => query.filter(Self::user_id.eq(user)),',
+        '            None => query.filter(Self::id.is_in(Vec::<u64>::new())),',
+        '        }',
+        '    }',
+      ].join('\n'),
+    );
     const input = readFileSync(join(root, 'src/http/handlers/generated/authors_input.rs'), 'utf8');
     expect(input).toContain('pub struct NotesIdExists;');
     expect(input).toContain('        runtime::exists_related(field, find, false).await');
@@ -537,6 +652,19 @@ describe('relation writes: laravel-rust', () => {
     expect(handlers).toContain('wire::validate_as(&request, Some(tenant), user).await?');
     expect(handlers).toContain('        let mut linked: Vec<u64> = rows.iter().map(|row| row.id).collect();');
     expect(handlers).toContain('            if !linked.contains(&link) {\n                record.notes().attach(link).await?;\n                linked.push(link);');
+    // An owned related model: only the user's linked rows not sent are detached, and the answer
+    // and eager loads read the user's rows only.
+    expect(handlers).toContain(
+      [
+        '        if Note::OWNED {',
+        '            let own = wire::own(record.notes().query(), user).get().await?;',
+        '            let gone: Vec<u64> = own.iter().map(|row| row.id).filter(|id| !links.contains(id)).collect();',
+        '            record.notes().detach(gone).await?;',
+      ].join('\n'),
+    );
+    expect(handlers).toContain('    let constraint = wire::related_own(Some(tenant), user);');
+    expect(handlers).toContain('    query = query.with(Board::notes.query(wire::related_own(Some(tenant), user)));');
+    expect(handlers).toContain('use crate::udo::runtime::TenantScope;');
     const runtime = readFileSync(join(root, 'src/udo/runtime.rs'), 'utf8');
     expect(runtime).toContain('pub async fn exists_related<M, F>(');
   });

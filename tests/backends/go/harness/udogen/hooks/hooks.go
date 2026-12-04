@@ -3,14 +3,23 @@
 package hooks
 
 import (
+	"strconv"
+
 	"go.laravel.com/web"
 
 	"app/models"
 )
 
-// CurrentUser is the scenario's authenticated user.
+// CurrentUser is the scenario's authenticated user: the one a request names
+// in X-Udo-User (an id, or `guest` for nobody), else user 7.
 func CurrentUser(r *web.Request) (int64, bool) {
-	_ = r
+	if r != nil && r.Request != nil {
+		if header, ok := r.Request.Header["X-Udo-User"]; ok && len(header) > 0 {
+			id, err := strconv.ParseInt(header[0], 10, 64)
+
+			return id, err == nil
+		}
+	}
 
 	return 7, true
 }

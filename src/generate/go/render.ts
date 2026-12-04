@@ -5,6 +5,16 @@ import { Eta } from 'eta';
 import type { UdoField } from '../../types.js';
 import { alignFields, alignKeyValues, goString, importBlock } from './names.js';
 import { localName, SOFT_DELETE_SCOPE, type GoField, type GoResource } from './resource.js';
+import {
+  goPayloadWrites,
+  payloadFields,
+  payloadRuleLines,
+  relationActions,
+  relationFormItems,
+  relationRoutes,
+  ruleOrder,
+  writeRelationsMethod,
+} from './pivot-writes.js';
 import { goLiteral, hasDefault, isNumeric, STRING_TYPES } from './types.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -609,16 +619,23 @@ export function renderForms(r: GoResource): string {
         ? '// field may be left out, and only the fields sent change (docs/WIRE.md 8.2).'
         : '// the required ones required (docs/WIRE.md section 8).',
     );
-    if (fields.length === 0) {
+    const relationFields = payloadFields(r);
+    if (fields.length === 0 && relationFields.length === 0) {
       body.push(`type ${type} struct{}`);
     } else {
       body.push(`type ${type} struct {`);
-      body.push(...alignFields(fields.map((f) => ({ name: f.go, type: formFieldType(f, update), tag: `json:"${f.name}"` })), '\t'));
+      body.push(
+        ...alignFields(
+          [...fields.map((f) => ({ name: f.go, type: formFieldType(f, update), tag: `json:"${f.name}"` })), ...relationFields],
+          '\t',
+        ),
+      );
       body.push('}');
     }
     body.push('');
 
-    const usesTenant = sets.some((s) => s.set.usesTenant);
+    const relationRules = payloadRuleLines(r, imports);
+    const usesTenant = sets.some((s) => s.set.usesTenant) || relationRules.usesTenant;
     const usesID = sets.some((s) => s.set.usesID);
     const withRules = sets.filter((s) => s.set.rules.length > 0 || s.set.notes.length > 0);
     body.push(`// Rules are the generated FormRequest's rules, in its order.`);
@@ -636,7 +653,7 @@ export function renderForms(r: GoResource): string {
     if (!usesTenant && !usesID) body.push('\t_ = r');
     body.push('');
     const ruleLines = withRules.filter((s) => s.set.rules.length > 0);
-    if (ruleLines.length === 0) {
+    if (ruleLines.length === 0 && relationRules.lines.length === 0) {
       for (const s of withRules) for (const n of s.set.notes) body.push(`\t// ${n}`);
       body.push('\treturn validation.For(f), nil');
     } else {
@@ -652,6 +669,8 @@ export function renderForms(r: GoResource): string {
         imports.add('go.laravel.com/validation/rule');
         body.push(`\t\trule.Field(&f.${f.go}, ${set.rules.join(', ')}),`);
       }
+      if (relationRules.lines.length > 0) imports.add('go.laravel.com/validation/rule');
+      body.push(...relationRules.lines);
       body.push('\t), nil');
     }
     body.push('}');
@@ -690,7 +709,16 @@ export function renderForms(r: GoResource): string {
       body.push('}');
       body.push('');
     }
+    body.push(...writeRelationsMethod(r, type, imports));
   }
+  body.push(
+    ...relationFormItems(
+      r,
+      imports,
+      (f, update) => fieldRules(f, r, update),
+      (f, update) => formFieldType(f, update),
+    ),
+  );
   return file(generated(r), r.pkg, imports, r.module, body.join('\n'));
 }
 
@@ -838,8 +866,14 @@ export function renderHandlers(r: GoResource): string {
   L.push('// A nil field keeps the generated action. Every action has a field and a');
   L.push("// generated udo function whatever the UDO's writes policy, so changing the");
   L.push('// policy never breaks the build; only the routes follow it.');
+  const relationRoute = relationRoutes(r);
   L.push('var Override struct {');
-  L.push('\tIndex, Show, Store, Update, Destroy web.Handler');
+  {
+    // gofmt aligns the type column of consecutive field lines.
+    const names = ['Index, Show, Store, Update, Destroy', ...(relationRoute.overrides.length > 0 ? [relationRoute.overrides.join(', ')] : [])];
+    const width = Math.max(...names.map((n) => n.length));
+    for (const n of names) L.push(`\t${n.padEnd(width)} web.Handler`);
+  }
   L.push('}');
   L.push('');
   L.push(`// Resource is the route.Resource routes/api.go registers for /api/${r.routePath}:`);
@@ -860,6 +894,16 @@ export function renderHandlers(r: GoResource): string {
   L.push('\t}');
   L.push('}');
   L.push('');
+  if (relationRoute.routes.length > 0) {
+    L.push(`// Routes registers /api/${r.routePath} on route: Resource, then the relation writes`);
+    L.push('// the UDO opts into (docs/WIRE.md section 5.4), each answering through its');
+    L.push('// Override when one is set. routes/api.go calls it in place of route.Resource.');
+    L.push('func Routes(route *routing.Router) {');
+    L.push(`\troute.Resource(${goString(r.routePath)}, Resource())`);
+    L.push(...relationRoute.routes);
+    L.push('}');
+    L.push('');
+  }
   L.push('// udoAction answers through the override, when set, else the generated action.');
   L.push('func udoAction(override *web.Handler, generated web.Handler) web.Handler {');
   L.push('\treturn func(r *web.Request) *web.Response {');
@@ -1037,9 +1081,17 @@ export function renderHandlers(r: GoResource): string {
       L.push('\t\treturn udogen.Unauthenticated()');
       L.push('\t}');
     }
+    const payload = goPayloadWrites(r);
+    const writable = r.fields.filter((f) => !f.serverManaged);
+    const invalid = (update: boolean) => {
+      if (payload.length === 0) return 'udogen.Invalid(err)';
+      const fieldNames = (update ? writable.filter((f) => f !== r.routeKey) : writable).map((f) => f.name);
+      const order = ruleOrder(fieldNames, payload.map((w) => ({ key: w.write.payloadKey, w })));
+      return `udogen.InvalidIn(err, ${order.map(goString).join(', ')})`;
+    };
     L.push(`\tform, err := r.Validate[${names.store}]()`);
     L.push('\tif err != nil {');
-    L.push('\t\treturn udogen.Invalid(err)');
+    L.push(`\t\treturn ${invalid(false)}`);
     L.push('\t}');
     L.push(`\tvar row ${M}`);
     L.push('\tif err := form.fill(r, &row); err != nil {');
@@ -1071,9 +1123,27 @@ export function renderHandlers(r: GoResource): string {
       L.push('\t\tif err := model.Create(ctx, &attempt); err != nil {');
       L.push('\t\t\treturn err');
       L.push('\t\t}');
+      if (payload.length > 0) {
+        L.push('\t\tif err := form.writeRelations(ctx, &attempt); err != nil {');
+        L.push('\t\t\treturn err');
+        L.push('\t\t}');
+      }
       L.push('\t\trow = attempt');
       L.push('');
       L.push('\t\treturn nil');
+      L.push('\t})');
+      L.push('\tif err != nil {');
+      L.push('\t\treturn udogen.Fail(err)');
+      L.push('\t}');
+    } else if (payload.length > 0) {
+      imports.add('context');
+      L.push('\t// The row and the relations its body names are written together (docs/WIRE.md 5.4).');
+      L.push('\terr = db.Transaction(r, func(ctx context.Context) error {');
+      L.push('\t\tif err := model.Create(ctx, &row); err != nil {');
+      L.push('\t\t\treturn err');
+      L.push('\t\t}');
+      L.push('');
+      L.push('\t\treturn form.writeRelations(ctx, &row)');
       L.push('\t})');
       L.push('\tif err != nil {');
       L.push('\t\treturn udogen.Fail(err)');
@@ -1096,15 +1166,29 @@ export function renderHandlers(r: GoResource): string {
     L.push('\t}');
     L.push(`\tform, err := r.Validate[${names.update}]()`);
     L.push('\tif err != nil {');
-    L.push('\t\treturn udogen.Invalid(err)');
+    L.push(`\t\treturn ${invalid(true)}`);
     L.push('\t}');
     L.push('\tvalues, err := form.values(r)');
     L.push('\tif err != nil {');
     L.push('\t\treturn udogen.Fail(err)');
     L.push('\t}');
-    L.push('\tif err := model.Update(r, &row, values); err != nil {');
-    L.push('\t\treturn udogen.Fail(err)');
-    L.push('\t}');
+    if (payload.length > 0) {
+      imports.add('context');
+      L.push('\terr = db.Transaction(r, func(ctx context.Context) error {');
+      L.push('\t\tif err := model.Update(ctx, &row, values); err != nil {');
+      L.push('\t\t\treturn err');
+      L.push('\t\t}');
+      L.push('');
+      L.push('\t\treturn form.writeRelations(ctx, &row)');
+      L.push('\t})');
+      L.push('\tif err != nil {');
+      L.push('\t\treturn udogen.Fail(err)');
+      L.push('\t}');
+    } else {
+      L.push('\tif err := model.Update(r, &row, values); err != nil {');
+      L.push('\t\treturn udogen.Fail(err)');
+      L.push('\t}');
+    }
     L.push('');
     L.push(...answer('http.StatusOK', '&row', false));
     L.push('}');
@@ -1119,7 +1203,7 @@ export function renderHandlers(r: GoResource): string {
       L.push('\tif err := model.Update(r, &row, db.Values{"deleted_at": udogen.Now(r)}); err != nil {');
     } else {
       L.push('\tif err := model.Delete(r, &row); err != nil {');
-      if (!r.issue) imports.delete('go.laravel.com/db');
+      if (!r.issue && goPayloadWrites(r).length === 0) imports.delete('go.laravel.com/db');
     }
     L.push('\t\treturn udogen.Fail(err)');
     L.push('\t}');
@@ -1129,6 +1213,12 @@ export function renderHandlers(r: GoResource): string {
   }
 
   if (r.issue) L.push(...issueReferenceFunc(r, imports));
+
+  const relationLines = relationActions(r, imports, M);
+  if (relationLines.length > 0) {
+    imports.add('go.laravel.com/db');
+    L.push('', ...relationLines);
+  }
 
   return file(generated(r), r.pkg, imports, r.module, L.join('\n'));
 }

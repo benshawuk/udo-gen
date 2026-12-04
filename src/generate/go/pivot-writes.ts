@@ -1,0 +1,358 @@
+import { offersWrites } from '../../utils/doc.js';
+import { pivotWrites, type PivotWrite } from '../pivot-writes.js';
+import { alignFields, goString } from './names.js';
+import type { GoField, GoRelation, GoResource } from './resource.js';
+
+/**
+ * The laravel-go side of relation writes (docs/WIRE.md section 5.4): the
+ * item and body structs with their rules (forms_udo.go), each relation's
+ * links, the store and update forms' relation fields, and the sync, attach
+ * and detach actions with the routes that reach them ({pkg}_udo.go).
+ */
+
+export interface GoPivotWrite {
+  write: PivotWrite;
+  rel: GoRelation;
+  /** `Labels`: the prefix of the relation's Go names in the handler package. */
+  name: string;
+}
+
+/** The relation writes this resource can generate: each needs its relation declared on the model. */
+export function goPivotWrites(r: GoResource): GoPivotWrite[] {
+  return pivotWrites(r.doc)
+    .map((write) => {
+      const rel = r.relations.find((candidate) => candidate.key === write.relation && candidate.pivot);
+      return rel ? { write, rel, name: write.pascal } : null;
+    })
+    .filter((w): w is GoPivotWrite => w !== null);
+}
+
+/** The relations written from the store and update bodies. */
+export function goPayloadWrites(r: GoResource): GoPivotWrite[] {
+  return offersWrites(r.doc) ? goPivotWrites(r).filter((w) => w.write.payload) : [];
+}
+
+/** The relations with their own sync, attach and detach endpoints. */
+export function goEndpointWrites(r: GoResource): GoPivotWrite[] {
+  return r.doc.controller === 'custom' ? [] : goPivotWrites(r).filter((w) => w.write.endpoint);
+}
+
+/** Relation writes the UDO asks for but the model cannot carry yet (its related model has no Go model). */
+export function goSkippedWrites(r: GoResource): string[] {
+  const done = new Set(goPivotWrites(r).map((w) => w.write.relation));
+  return pivotWrites(r.doc)
+    .filter((w) => !done.has(w.relation))
+    .map((w) => `${r.resource}.${w.relation}: no relation writes until its relation is declared (generate the ${w.spec.model} UDO, then run \`udo gen\` on ${r.resource} again)`);
+}
+
+export const itemType = (w: GoPivotWrite) => `${w.name}Item`;
+export const itemsBody = (w: GoPivotWrite) => `${w.name}Items`;
+export const idsBody = (w: GoPivotWrite) => `${w.name}IDs`;
+export const linksFunc = (w: GoPivotWrite) => `${w.name.charAt(0).toLowerCase()}${w.name.slice(1)}Links`;
+
+/** The existence rule for one related id: in the current tenant, or a plain exists on the related table. */
+export function existsRule(r: GoResource, w: GoPivotWrite): string {
+  const parent = [...r.models.values()].find((m) => m.table === w.rel.table);
+  if (r.scopeParents) return `udogen.ExistsInTenant(${goString(w.rel.table)}, "id", ${goString(r.tenant!)}, tenant)`;
+  const trashed = parent?.columns.has('deleted_at') ? '.Where("deleted_at", nil)' : '';
+  return `rule.Exists(${goString(w.rel.table)}, "id")${trashed}`;
+}
+
+/** Laravel's rule order for a form's errors, as WIRE 8.5 and 5.4 order them: the fields, then each relation's keys. */
+export function ruleOrder(fieldNames: string[], writes: { key: string; w: GoPivotWrite }[]): string[] {
+  const order = [...fieldNames];
+  for (const { key, w } of writes) {
+    order.push(key);
+    if (w.write.items) order.push(`${key}.*.id`, ...w.write.columns.map((c) => `${key}.*.${c.name}`));
+    else order.push(`${key}.*`);
+  }
+  return order;
+}
+
+/** The Go lines of one item column's value: set only when the item sends it. */
+function itemValue(c: GoField, required: boolean): string[] {
+  const key = goString(c.name);
+  if (required) return [`\t\tvalues[${key}] = ${c.type.toModel(`item.${c.go}`)}`];
+  const identity = c.type.toModel('x') === '*x';
+  return [
+    `\t\tif v, ok := item.${c.go}.Get(); ok {`,
+    ...(identity
+      ? [`\t\t\tvalues[${key}] = udogen.Deref(v)`]
+      : [`\t\t\tvalues[${key}] = nil`, '\t\t\tif v != nil {', `\t\t\t\tvalues[${key}] = ${c.type.toModel('v')}`, '\t\t\t}']),
+    '\t\t}',
+  ];
+}
+
+/**
+ * The forms_udo.go items of the relation writes: per relation written as
+ * items, the item struct with its rules and the links it makes; per endpoint
+ * relation, its two bodies. `fieldRules` gives an item column's rules (the
+ * column's lead and type rules, as a field's), `formType` its Go type.
+ */
+export function relationFormItems(
+  r: GoResource,
+  imports: Set<string>,
+  fieldRules: (f: GoField, update: boolean) => { rules: string[]; usesTenant: boolean },
+  formType: (f: GoField, update: boolean) => string,
+): string[] {
+  const writes = goPivotWrites(r).filter((w) => (w.write.payload && offersWrites(r.doc)) || (w.write.endpoint && r.doc.controller !== 'custom'));
+  const L: string[] = [];
+  const tenantLine = () => {
+    imports.add(`${r.module}/udogen/hooks`);
+    return '\ttenant, _ := hooks.CurrentTenant(r)';
+  };
+  for (const w of writes) {
+    const exists = existsRule(r, w);
+    const scoped = exists.startsWith('udogen.ExistsInTenant');
+    imports.add('go.laravel.com/validation/rule');
+    if (exists.includes('udogen.')) imports.add(`${r.module}/udogen`);
+    if (w.write.items) {
+      imports.add('go.laravel.com/db');
+      const columns = w.rel.pivot!.columns.filter((c) => w.write.columns.some((wc) => wc.name === c.name));
+      const required = (c: GoField) => c.field.required === true;
+      L.push(`// ${itemType(w)} is one item of a ${w.write.relation} write: a ${w.rel.model}'s id and the`);
+      L.push('// pivot values to store with it (docs/WIRE.md section 5.4).');
+      L.push(`type ${itemType(w)} struct {`);
+      L.push(
+        ...alignFields(
+          [
+            { name: 'ID', type: '*int64', tag: 'json:"id"' },
+            ...columns.map((c) => {
+              if (c.type.formImport) imports.add(c.type.formImport);
+              return { name: c.go, type: formType(c, !required(c)), tag: `json:"${c.name}"` };
+            }),
+          ],
+          '\t',
+        ),
+      );
+      L.push('}');
+      L.push('');
+      L.push('// Rules are the rules of an item: its id, then each pivot column as a field of its type.');
+      L.push(`func (f *${itemType(w)}) Rules(r *web.Request) (validation.Rules, error) {`);
+      const sets = columns.map((c) => ({ c, set: fieldRules(c, !required(c)) }));
+      if (scoped || sets.some((s) => s.set.usesTenant)) L.push(tenantLine());
+      else L.push('\t_ = r');
+      L.push('');
+      L.push('\treturn validation.For(f,');
+      L.push(`\t\trule.Field(&f.ID, rule.Required, ${exists}),`);
+      for (const { c, set } of sets) {
+        for (const rl of set.rules) if (rl.startsWith('udogen.')) imports.add(`${r.module}/udogen`);
+        if (set.rules.length > 0) L.push(`\t\trule.Field(&f.${c.go}, ${set.rules.join(', ')}),`);
+      }
+      L.push('\t), nil');
+      L.push('}');
+      L.push('');
+      L.push(`// ${linksFunc(w)} maps each item's id to the pivot values it sends; a repeated id`);
+      L.push('// keeps its last item.');
+      L.push(`func ${linksFunc(w)}(items []${itemType(w)}) map[int64]db.Values {`);
+      L.push('\tlinks := map[int64]db.Values{}');
+      L.push('\tfor _, item := range items {');
+      L.push('\t\tvalues := db.Values{}');
+      for (const c of columns) {
+        const lines = itemValue(c, required(c));
+        if (lines.some((l) => l.includes('udogen.'))) imports.add(`${r.module}/udogen`);
+        L.push(...lines);
+      }
+      L.push('\t\tlinks[*item.ID] = values');
+      L.push('\t}');
+      L.push('');
+      L.push('\treturn links');
+      L.push('}');
+      L.push('');
+    }
+    if (!w.write.endpoint || r.doc.controller === 'custom') continue;
+    const path = `/api/${r.routePath}/{${r.routeParam}}/${w.write.segment}`;
+    const lists: { type: string; field: string; json: string; elem: string; what: string }[] = [
+      ...(w.write.items ? [{ type: itemsBody(w), field: 'Items', json: 'items', elem: itemType(w), what: `PUT and POST ${path}` }] : []),
+      {
+        type: idsBody(w),
+        field: 'IDs',
+        json: 'ids',
+        elem: 'int64',
+        what: w.write.items ? `DELETE ${path}` : `PUT, POST and DELETE ${path}`,
+      },
+    ];
+    for (const list of lists) {
+      L.push(`// ${list.type} is the body of ${list.what} (docs/WIRE.md section 5.4).`);
+      L.push(`type ${list.type} struct {`);
+      L.push(`\t${list.field} []${list.elem} \`json:"${list.json}"\``);
+      L.push('}');
+      L.push('');
+      L.push(`// Rules: the list is present and a list${list.elem === 'int64' ? ', and each id an integer that exists' : ''}.`);
+      L.push(`func (f *${list.type}) Rules(r *web.Request) (validation.Rules, error) {`);
+      if (list.elem === 'int64' && scoped) L.push(tenantLine());
+      else L.push('\t_ = r');
+      L.push('');
+      L.push('\treturn validation.For(f,');
+      const each = list.elem === 'int64' ? `, rule.Each(${exists}).Invalid("The :attribute field must be an integer.")` : '';
+      L.push(`\t\trule.Field(&f.${list.field}, rule.Present${each}).Invalid("The :attribute field must be an array."),`);
+      L.push('\t), nil');
+      L.push('}');
+      L.push('');
+    }
+  }
+  return L;
+}
+
+/** A store or update form's relation fields (docs/WIRE.md 5.4), after its column fields. */
+export function payloadFields(r: GoResource): { name: string; type: string; tag: string }[] {
+  return goPayloadWrites(r).map((w) => ({
+    name: w.write.items ? w.name : `${w.name.replace(/s$/, '')}IDs`,
+    type: `validation.Sometimes[[]${w.write.items ? itemType(w) : 'int64'}]`,
+    tag: `json:"${w.write.payloadKey}"`,
+  }));
+}
+
+/** The rule.Field lines of a form's relation fields: a list when sent, each id checked. */
+export function payloadRuleLines(r: GoResource, imports: Set<string>): { lines: string[]; usesTenant: boolean } {
+  const fields = payloadFields(r);
+  let usesTenant = false;
+  const lines = goPayloadWrites(r).map((w, i) => {
+    imports.add(`${r.module}/udogen`);
+    const f = fields[i]!;
+    let each = '';
+    if (!w.write.items) {
+      const exists = existsRule(r, w);
+      if (exists.startsWith('udogen.ExistsInTenant')) usesTenant = true;
+      each = `, rule.Each(${exists}).Invalid("The :attribute field must be an integer.")`;
+    }
+    return `\t\trule.Field(&f.${f.name}, udogen.NotNull("array")${each}).Invalid("The :attribute field must be an array."),`;
+  });
+  return { lines, usesTenant };
+}
+
+/** A form's writeRelations method: syncs each relation the body names, inside the caller's transaction. */
+export function writeRelationsMethod(r: GoResource, type: string, imports: Set<string>): string[] {
+  const writes = goPayloadWrites(r);
+  if (writes.length === 0) return [];
+  imports.add('context');
+  imports.add('go.laravel.com/model');
+  const fields = payloadFields(r);
+  const L = [
+    '// writeRelations syncs each relation the body names (docs/WIRE.md section 5.4):',
+    '// absent, a relation is left alone; an empty list detaches every row.',
+    `func (f *${type}) writeRelations(ctx context.Context, m *models.${r.resource}) error {`,
+  ];
+  writes.forEach((w, i) => {
+    const f = fields[i]!;
+    const call = w.write.items
+      ? `model.SyncWith(ctx, m, ${goString(w.rel.loadName)}, ${linksFunc(w)}(list))`
+      : `model.Sync(ctx, m, ${goString(w.rel.loadName)}, list)`;
+    L.push(`\tif list, ok := f.${f.name}.Get(); ok {`);
+    L.push(`\t\tif _, err := ${call}; err != nil {`);
+    L.push('\t\t\treturn err');
+    L.push('\t\t}');
+    L.push('\t}');
+  });
+  L.push('');
+  L.push('\treturn nil');
+  L.push('}');
+  L.push('');
+  return L;
+}
+
+/** The handler actions of the endpoint relations and their routes, for {pkg}_udo.go. */
+export function relationActions(r: GoResource, imports: Set<string>, M: string): string[] {
+  const writes = goEndpointWrites(r);
+  if (writes.length === 0) return [];
+  imports.add('context');
+  const L: string[] = [];
+  for (const w of writes) {
+    const body = w.write.items ? itemsBody(w) : idsBody(w);
+    const links = w.write.items ? `${linksFunc(w)}(form.Items)` : null;
+    const load = goString(w.rel.loadName);
+    const path = `/api/${r.routePath}/{${r.routeParam}}/${w.write.segment}`;
+    const action = (fn: string, verb: string, what: string, form: string, write: string[]) => {
+      L.push(`// ${fn} answers ${verb} ${path}: ${what}`);
+      L.push("// Answers the relation's rows in related id order (docs/WIRE.md section 5.4).");
+      L.push(`func ${fn}(r *web.Request) *web.Response {`);
+      L.push('\trow, fail := udoFind(r)');
+      L.push('\tif fail != nil {');
+      L.push('\t\treturn fail');
+      L.push('\t}');
+      L.push(`\tform, err := r.Validate[${form}]()`);
+      L.push('\tif err != nil {');
+      L.push(`\t\treturn udogen.InvalidIn(err, ${goString(form === idsBody(w) ? 'ids' : 'items')}, ${goString(w.write.items && form !== idsBody(w) ? 'items.*.id' : 'ids.*')}${w.write.items && form !== idsBody(w) ? `, ${w.write.columns.map((c) => goString(`items.*.${c.name}`)).join(', ')}` : ''})`);
+      L.push('\t}');
+      L.push('\tif err := db.Transaction(r, func(ctx context.Context) error {');
+      L.push(...write.map((l) => (l === '' ? '' : `\t\t${l}`)));
+      L.push('\t}); err != nil {');
+      L.push('\t\treturn udogen.Fail(err)');
+      L.push('\t}');
+      L.push('');
+      L.push(`\treturn udo${w.name}(r, &row)`);
+      L.push('}');
+      L.push('');
+    };
+    action(`udoSync${w.name}`, 'PUT', `the ${w.write.relation} become exactly the ones sent.`, body, [
+      `_, err := ${links ? `model.SyncWith(ctx, &row, ${load}, ${links})` : `model.Sync(ctx, &row, ${load}, form.IDs)`}`,
+      '',
+      'return err',
+    ]);
+    action(
+      `udoAttach${w.name}`,
+      'POST',
+      `the ${w.write.relation} sent are added to the ones already there, whose pivot values are updated when sent.`,
+      body,
+      [
+        `return udogen.Attach(ctx, &row, ${load}, ${goString(pivotTable(w))}, ${goString(w.rel.pivot!.parentColumn)}, ${goString(w.rel.pivot!.relatedColumn)}, row.ID, ${links ?? 'udogen.Links(form.IDs)'})`,
+      ],
+    );
+    action(`udoDetach${w.name}`, 'DELETE', `the ${w.write.relation} whose ids are sent are removed.`, idsBody(w), [
+      `_, err := model.Detach(ctx, &row, ${load}, form.IDs...)`,
+      '',
+      'return err',
+    ]);
+    // The answer: the relation as it now is, in related id order, its rows
+    // filtered as the related model's scopes filter them in PHP.
+    const B = `*model.Builder[models.${w.rel.model}]`;
+    L.push(`// udo${w.name} answers {"data": [...]}: the ${w.write.relation} of row as they now are, in`);
+    L.push('// related id order, each with its pivot (docs/WIRE.md sections 5.3 and 5.4).');
+    L.push(`func udo${w.name}(r *web.Request, row *${M}) *web.Response {`);
+    if (w.rel.tenantColumn !== null) {
+      imports.add(`${r.module}/udogen/hooks`);
+      L.push('\ttenant, hasTenant := hooks.CurrentTenant(r)');
+    }
+    L.push(`\tfresh, err := model.Query[${M}]().WithQuery(${load}, func(q ${B}) ${B} {`);
+    if (w.rel.filterDeleted) L.push(`\t\tq = q.WhereNull(${goString(`${w.rel.table}.deleted_at`)})`);
+    if (w.rel.tenantColumn !== null) {
+      L.push('\t\tif !hasTenant {');
+      L.push('\t\t\treturn q.WhereRaw("1 = 0")');
+      L.push('\t\t}');
+      L.push(`\t\tq = q.WhereEq(${goString(`${w.rel.table}.${w.rel.tenantColumn}`)}, tenant)`);
+    }
+    L.push('');
+    L.push(`\t\treturn q.OrderBy(${goString(`${w.rel.table}.id`)})`);
+    L.push(`\t}).WhereEq("id", row.ID).First(r)`);
+    L.push('\tif err != nil {');
+    L.push('\t\treturn udogen.Fail(err)');
+    L.push('\t}');
+    L.push('');
+    L.push(`\treturn udogen.Item(http.StatusOK, udogen.Many(fresh.${w.rel.go}))`);
+    L.push('}');
+    L.push('');
+  }
+  return L;
+}
+
+/** The join table a relation writes, from its tag (or Laravel Go's default, both models' names in order). */
+function pivotTable(w: GoPivotWrite): string {
+  return w.write.spec.table;
+}
+
+/** The Override fields and route lines the endpoint relations add. */
+export function relationRoutes(r: GoResource): { overrides: string[]; routes: string[] } {
+  const writes = goEndpointWrites(r);
+  const overrides: string[] = [];
+  const routes: string[] = [];
+  for (const w of writes) {
+    overrides.push(`Sync${w.name}`, `Attach${w.name}`, `Detach${w.name}`);
+    const path = goString(`/${r.routePath}/{${r.routeParam}}/${w.write.segment}`);
+    routes.push(
+      `\troute.Put(${path}, udoAction(&Override.Sync${w.name}, udoSync${w.name}))`,
+      `\troute.Post(${path}, udoAction(&Override.Attach${w.name}, udoAttach${w.name}))`,
+      `\troute.Delete(${path}, udoAction(&Override.Detach${w.name}, udoDetach${w.name}))`,
+    );
+  }
+  return { overrides, routes };
+}

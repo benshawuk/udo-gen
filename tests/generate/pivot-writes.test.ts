@@ -300,3 +300,55 @@ describe('relation writes: the frontend', () => {
     expect(warnings).toMatch(/Board: its relation endpoints have no URPC methods, because lib\/urpc\/client.ts predates relationWrite/);
   });
 });
+
+describe('relation writes: laravel-go', () => {
+  it('declares the custom pivot keys on a self relation', async () => {
+    const { root } = await generateAll('laravel-go');
+    const model = readFileSync(join(root, 'models/author_udo.go'), 'utf8');
+    expect(model).toContain(
+      'model:"belongs_to_many,table=author_follows,parent_column=follower_id,related_column=followed_id"',
+    );
+    expect(model).toContain('FollowerID int64');
+    expect(model).toContain('FollowedID int64');
+  });
+
+  it('binds the payload, validates each item, and syncs in the store and update transactions', async () => {
+    const { root } = await generateAll('laravel-go');
+    const forms = readFileSync(join(root, 'handlers/boards/forms_udo.go'), 'utf8');
+    expect(forms).toContain('\tLabels    validation.Sometimes[[]LabelsItem] `json:"labels"`');
+    expect(forms).toContain('\tAuthorIDs validation.Sometimes[[]int64]      `json:"author_ids"`');
+    expect(forms).toContain(
+      '\t\trule.Field(&f.AuthorIDs, udogen.NotNull("array"), rule.Each(udogen.ExistsInTenant("authors", "id", "organisation_id", tenant)).Invalid("The :attribute field must be an integer.")).Invalid("The :attribute field must be an array."),',
+    );
+    expect(forms).toContain('\t\trule.Field(&f.ID, rule.Required, udogen.ExistsInTenant("labels", "id", "organisation_id", tenant)),');
+    expect(forms).toContain('\t\tif _, err := model.SyncWith(ctx, m, "labels", labelsLinks(list)); err != nil {');
+    const handlers = readFileSync(join(root, 'handlers/boards/boards_udo.go'), 'utf8');
+    expect(handlers).toContain('\t\tif err := form.writeRelations(ctx, &attempt); err != nil {');
+    expect(handlers).toContain(
+      '\t\treturn udogen.InvalidIn(err, "name", "labels", "labels.*.id", "labels.*.position", "labels.*.note", "labels.*.pinned_on", "author_ids", "author_ids.*")',
+    );
+    expect(handlers).toContain('func Routes(route *routing.Router) {');
+    expect(handlers).toContain('\troute.Put("/boards/{board}/labels", udoAction(&Override.SyncLabels, udoSyncLabels))');
+    expect(handlers).toContain('\t\treturn q.OrderBy("labels.id")');
+    expect(handlers).toContain(
+      '\t\treturn udogen.Attach(ctx, &row, "labels", "board_label", "board_id", "label_id", row.ID, labelsLinks(form.Items))',
+    );
+    expect(readFileSync(join(root, 'routes/api.go'), 'utf8')).toContain('\tboards.Routes(route)\n');
+  });
+
+  it('keeps a resource without relation writes on route.Resource', async () => {
+    const { root } = await generateAll('laravel-go');
+    const doc = load('Label');
+    const plan = await planAndGenerate({ ...doc, controller: 'auto' }, { out: root, backend: 'laravel-go', now: NOW, reactPage: false });
+    expect(plan.length).toBeGreaterThan(0);
+    expect(readFileSync(join(root, 'routes/api.go'), 'utf8')).toContain('\troute.Resource("labels", labels.Resource())\n');
+    expect(readFileSync(join(root, 'handlers/labels/labels_udo.go'), 'utf8')).not.toContain('Routes(');
+  });
+
+  const gofmt = spawnSync('gofmt', ['-h']).status !== null && spawnSync('which', ['gofmt']).status === 0;
+  (gofmt ? it : it.skip)('is gofmt clean', async () => {
+    const { root } = await generateAll('laravel-go');
+    const out = spawnSync('gofmt', ['-l', 'handlers', 'models', 'udogen', 'routes'], { cwd: root, encoding: 'utf8' });
+    expect(out.stdout.trim()).toBe('');
+  });
+});

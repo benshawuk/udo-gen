@@ -2,6 +2,7 @@ import type { ProjectConfig } from '../../config.js';
 import type { UdoDocument } from '../../types.js';
 import { alignKeyValues, goString, handlerPackage, routeParam, routePath } from './names.js';
 import { codeOnly, funcBody } from './source.js';
+import { endpointWrites } from '../pivot-writes.js';
 
 /**
  * The routes/api.go patch: one sentinel-delimited block at the end of
@@ -81,6 +82,9 @@ export function goMiddleware(entry: string, module = 'app'): Middleware {
  * this line never changes when the policy does.
  */
 function resourceCall(doc: UdoDocument, router: string, alias: string): string {
+  // A resource with relation endpoints registers them beside its actions
+  // through the handler package's Routes (docs/WIRE.md section 5.4).
+  if (doc.controller !== 'custom' && endpointWrites(doc).length > 0) return `${alias}.Routes(${router})`;
   return `${router}.Resource(${goString(routePath(doc))}, ${alias}.Resource())`;
 }
 

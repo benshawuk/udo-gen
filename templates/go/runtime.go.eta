@@ -25,6 +25,7 @@ import (
 	"net/http"
 	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -35,6 +36,7 @@ import (
 	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/hash"
+	"go.laravel.com/model"
 	"go.laravel.com/numeric"
 	"go.laravel.com/schema"
 	"go.laravel.com/validation"
@@ -1054,6 +1056,91 @@ func Invalid(err error) *web.Response {
 	}
 
 	return Respond(http.StatusUnprocessableEntity, NewObject().Raw("message", String(invalid.Error())).Raw("errors", fields.Bytes()).Bytes())
+}
+
+// InvalidIn answers a validation failure as Invalid does, its fields in
+// Laravel's rule order (docs/WIRE.md sections 5.4 and 8.5): order lists the
+// rule keys as the FormRequest declares them ("items.*.id", ...), and each
+// failing path takes the place of the key it matches, list indexes standing
+// for *, so every item's id comes before every item's first pivot column.
+// Paths that match no key keep their order, after the rest.
+func InvalidIn(err error, order ...string) *web.Response {
+	invalid, ok := errors.AsType[*web.InputError](err)
+	if !ok {
+		return web.Fail(err)
+	}
+	type failure struct {
+		path     string
+		messages []string
+		rank     int
+	}
+	var failures []failure
+	for path, messages := range invalid.Fields.All() {
+		segments := strings.Split(path, ".")
+		for i, segment := range segments {
+			if _, err := strconv.ParseUint(segment, 10, 64); err == nil {
+				segments[i] = "*"
+			}
+		}
+		rank := len(order)
+		if i := slices.Index(order, strings.Join(segments, ".")); i >= 0 {
+			rank = i
+		}
+		failures = append(failures, failure{path: path, messages: messages, rank: rank})
+	}
+	slices.SortStableFunc(failures, func(a, b failure) int { return cmp.Compare(a.rank, b.rank) })
+
+	fields := NewObject()
+	total := 0
+	first := ""
+	for _, f := range failures {
+		fields.Value(f.path, f.messages)
+		if first == "" && len(f.messages) > 0 {
+			first = f.messages[0]
+		}
+		total += len(f.messages)
+	}
+	message := first
+	if more := total - 1; more == 1 {
+		message += " (and 1 more error)"
+	} else if more > 1 {
+		message += fmt.Sprintf(" (and %d more errors)", more)
+	}
+
+	return Respond(http.StatusUnprocessableEntity, NewObject().Raw("message", String(message)).Raw("errors", fields.Bytes()).Bytes())
+}
+
+// Links is a list of related ids as the links of a relation write with no
+// pivot values (docs/WIRE.md section 5.4).
+func Links(ids []int64) map[int64]db.Values {
+	links := make(map[int64]db.Values, len(ids))
+	for _, id := range ids {
+		links[id] = db.Values{}
+	}
+
+	return links
+}
+
+// Attach is a relation write's attach (docs/WIRE.md section 5.4, Laravel's
+// syncWithoutDetaching): every key in links that m does not link yet is
+// linked with its values, and a key it already links keeps its row, whose
+// pivot columns are set to the values sent; nothing is detached. table,
+// parentColumn and parentID name m's rows of the join table.
+func Attach[T any](ctx context.Context, m *T, relation, table, parentColumn, relatedColumn string, parentID int64, links map[int64]db.Values) error {
+	linked, err := db.Table(table).WhereEq(parentColumn, parentID).Pluck[int64](ctx, relatedColumn)
+	if err != nil {
+		return err
+	}
+	all := make(map[int64]db.Values, len(linked)+len(links))
+	for _, key := range linked {
+		all[key] = db.Values{}
+	}
+	for key, values := range links {
+		all[key] = values
+	}
+	_, err = model.SyncWith(ctx, m, relation, all)
+
+	return err
 }
 
 // Boolean is Laravel's boolean rule: true, false, 0, 1, "0" and "1" pass,

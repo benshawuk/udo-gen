@@ -478,9 +478,26 @@ describe.skipIf(!LIVE)('laravel (PHP) relation writes live (UDO_LIVE_PHP=1)', ()
   const pvPg = `udo_php_pivot_pg_${process.pid}`;
   const pvMy = `udo_php_pivot_my_${process.pid}`;
   const servers: ReturnType<typeof spawn>[] = [];
+  /**
+   * `php -S` in its own process group, so stopping it stops its workers too
+   * (PHP_CLI_SERVER_WORKERS forks them, and they outlive a parent killed alone,
+   * holding the port).
+   */
+  const serve = (port: number, env: NodeJS.ProcessEnv) => {
+    const server = spawn('php', ['-S', `127.0.0.1:${port}`, '-t', 'public', 'public/index.php'], { cwd: pvApp, env, stdio: 'ignore', detached: true });
+    servers.push(server);
+    return server;
+  };
+  const stop = (server: ReturnType<typeof spawn>) => {
+    try {
+      if (server.pid !== undefined) process.kill(-server.pid, 'SIGTERM');
+    } catch {
+      // Already gone.
+    }
+  };
 
   afterAll(() => {
-    for (const server of servers) server.kill();
+    for (const server of servers) stop(server);
     spawnSync('dropdb', ['-h', '127.0.0.1', '--if-exists', pvPg]);
     spawnSync('mariadb', ['-h127.0.0.1', '-uudo_verify', '-e', `drop database if exists ${pvMy}`], { env: mariaEnv() });
     rmSync(pvApp, { recursive: true, force: true });
@@ -536,12 +553,7 @@ describe.skipIf(!LIVE)('laravel (PHP) relation writes live (UDO_LIVE_PHP=1)', ()
       const migrated = spawnSync('php', ['migrate.php'], { cwd: pvApp, env, encoding: 'utf8' });
       expect(migrated.status, `${migrated.stdout}${migrated.stderr}`).toBe(0);
       // Several workers, so the concurrent attaches below really run at once.
-      const server = spawn('php', ['-S', `127.0.0.1:${port}`, '-t', 'public', 'public/index.php'], {
-        cwd: pvApp,
-        env: { ...env, PHP_CLI_SERVER_WORKERS: '8' },
-        stdio: 'ignore',
-      });
-      servers.push(server);
+      const server = serve(port, { ...env, PHP_CLI_SERVER_WORKERS: '8' });
       await new Promise((done) => setTimeout(done, 1500));
       const sqlEnv = driver === 'mariadb' ? mariaEnv() : process.env;
       const results = await replayPivots(port, () => runPivotSql(driver, database, pivotSeedSql(driver), sqlEnv));
@@ -549,7 +561,7 @@ describe.skipIf(!LIVE)('laravel (PHP) relation writes live (UDO_LIVE_PHP=1)', ()
       const concurrent = await concurrentAttach(port);
       runPivotSql(driver, database, pivotSeedSql(driver), sqlEnv);
       const retried = await forcedRetry(port, driver, database, sqlEnv);
-      server.kill();
+      stop(server);
       expect(results.filter((r) => !r.ok).map((r) => `${r.name}: ${r.problems.join('; ')}`)).toEqual([]);
       expect(results.length).toBe(pivotExchanges().length);
       expect(concurrent, 'concurrent attaches of the same new id').toEqual([]);
@@ -571,8 +583,7 @@ describe.skipIf(!LIVE)('laravel (PHP) relation writes live (UDO_LIVE_PHP=1)', ()
         ['postgres', pvPg, 18751 + (process.pid % 500) * 2],
         ['mariadb', pvMy, 18752 + (process.pid % 500) * 2],
       ] as const) {
-        const server = spawn('php', ['-S', `127.0.0.1:${port}`, '-t', 'public', 'public/index.php'], { cwd: pvApp, env: appEnv(driver, database), stdio: 'ignore' });
-        servers.push(server);
+        const server = serve(port, appEnv(driver, database));
         await new Promise((done) => setTimeout(done, 1500));
         runPivotSql(driver, database, pivotSeedSql(driver), driver === 'mariadb' ? mariaEnv() : process.env);
         const call = async (as: string, method: string, path: string, body?: unknown) => {
@@ -593,7 +604,7 @@ describe.skipIf(!LIVE)('laravel (PHP) relation writes live (UDO_LIVE_PHP=1)', ()
         expect(await seen('7'), `${driver}: user 7`).toEqual([[1, [1]]]);
         expect(await seen('8'), `${driver}: user 8`).toEqual([[2, [1]]]);
         expect(await seen('guest'), `${driver}: a guest`).toEqual([]);
-        server.kill();
+        stop(server);
       }
     } finally {
       writeFileSync(udoFile, readFileSync(join(pivotDir, 'Shelf.udo.json'), 'utf8'));
@@ -615,12 +626,11 @@ describe.skipIf(!LIVE)('laravel (PHP) relation writes live (UDO_LIVE_PHP=1)', ()
       expect(migrated.status, `${migrated.stdout}${migrated.stderr}`).toBe(0);
       const sqlEnv = driver === 'mariadb' ? mariaEnv() : process.env;
       expect(boardLabelColumns(driver, database, sqlEnv), driver).toEqual(MIGRATED_BOARD_LABEL_COLUMNS);
-      const server = spawn('php', ['-S', `127.0.0.1:${port}`, '-t', 'public', 'public/index.php'], { cwd: pvApp, env, stdio: 'ignore' });
-      servers.push(server);
+      const server = serve(port, env);
       await new Promise((done) => setTimeout(done, 1500));
       runPivotSql(driver, database, migratedPivotSeedSql(driver), sqlEnv);
       const problems = await checkMigratedPivot(port);
-      server.kill();
+      stop(server);
       expect(problems, driver).toEqual([]);
     }
   }, 240_000);

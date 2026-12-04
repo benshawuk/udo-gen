@@ -35,12 +35,29 @@ import {
 } from './diagnostics.js';
 import { runInit, INIT_BACKENDS, type InitDatabase } from './init.js';
 import { relative, join, resolve } from 'node:path';
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, statSync, writeSync } from 'node:fs';
 
 const program = new Command();
 
 const BACKEND_HELP = () =>
   `Backend adapter: ${backendNames().join(', ')} (default: udo/config.json "backend", else laravel)`;
+
+/**
+ * Write all of `text` to stdout before returning. The JSON report is followed
+ * by process.exit, and a write to a pipe is asynchronous on macOS, so a large
+ * report could otherwise be cut short.
+ */
+function writeStdoutSync(text: string): void {
+  const buffer = Buffer.from(text, 'utf8');
+  let offset = 0;
+  while (offset < buffer.length) {
+    try {
+      offset += writeSync(1, buffer, offset);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EAGAIN') throw e;
+    }
+  }
+}
 
 /** The version of the `--json` report shape. Bumped only on a breaking change. */
 const REPORT_VERSION = 1;
@@ -123,7 +140,7 @@ class Output {
       const { udo, command, ok, exitCode, files, warnings, errors, ...rest } = this.report;
       const head = { udo, command, ok, exitCode };
       const ordered = { ...head, ...rest, files, warnings, errors };
-      process.stdout.write(`${JSON.stringify(ordered, null, 2)}\n`);
+      writeStdoutSync(`${JSON.stringify(ordered, null, 2)}\n`);
     }
     process.exit(code);
   }
@@ -776,7 +793,7 @@ program.parseAsync(process.argv).catch((err) => {
       warnings: [],
       errors: [plainDiagnostic('internal', message)],
     };
-    process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+    writeStdoutSync(`${JSON.stringify(report, null, 2)}\n`);
   } else {
     console.error(kleur.red(`udo: ${message}`));
   }

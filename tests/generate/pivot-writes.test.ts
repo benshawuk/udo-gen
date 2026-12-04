@@ -1,0 +1,302 @@
+import { beforeAll, describe, expect, it } from 'vitest';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, relative, resolve } from 'node:path';
+import { planAndGenerate, type PlannedAction } from '../../src/generate/index.js';
+import { renderControllerBase } from '../../src/generate/controller-base.js';
+import { renderFormRequest } from '../../src/generate/form-request.js';
+import { injectRoutes, parseEntries } from '../../src/generate/routes.js';
+import { renderTsModule } from '../../src/generate/ts-module.js';
+import { parseUdoFile, validateDocument } from '../../src/parse.js';
+import type { ProjectConfig } from '../../src/config.js';
+import type { UdoDocument } from '../../src/types.js';
+import { formatDiagnostic, projectRoot, typecheckFiles, strictOptions } from '../support/typecheck.js';
+import { pivotDir } from '../support/pivot-replay.js';
+
+/**
+ * Relation writes (docs/specs/01-pivot-tables.md, "Writing the relation";
+ * docs/WIRE.md section 5.4): what each backend generates for `sync:
+ * ["payload"]` and `sync: ["endpoint"]`, custom pivot keys, the frontend
+ * schemas and URPC methods (byte-identical whichever backend), and the
+ * routes block. The live suites replay tests/fixtures/wire/pivot on every
+ * backend and database.
+ */
+
+const NOW = () => new Date(2026, 0, 2, 3, 4, 5);
+const CONFIG: ProjectConfig = { tenant: { key: 'organisation_id' } };
+
+function load(name: string): UdoDocument {
+  const result = parseUdoFile(join(pivotDir, `${name}.udo.json`));
+  if (!result.ok) throw new Error(result.errors.join('\n'));
+  return result.document;
+}
+
+function problems(doc: unknown): string[] {
+  const result = validateDocument('/x/Widget.udo.json', doc);
+  return result.ok ? [] : result.errors;
+}
+
+function skeleton(backend: string): string {
+  const root = mkdtempSync(join(tmpdir(), `udo-pivot-writes-${backend}-`));
+  const write = (rel: string, contents: string) => {
+    mkdirSync(join(root, rel, '..'), { recursive: true });
+    writeFileSync(join(root, rel), contents);
+  };
+  write('udo/config.json', JSON.stringify(CONFIG));
+  if (backend === 'laravel') write('routes/api.php', '<?php\n');
+  if (backend === 'laravel-go') {
+    write('go.mod', 'module app\n\ngo 1.27\n');
+    write(
+      'routes/api.go',
+      'package routes\n\nimport (\n\t"go.laravel.com/config"\n\t"go.laravel.com/routing"\n)\n\nfunc API(route *routing.Router, cfg *config.Config) {\n}\n',
+    );
+    write('database/migrations/migrations.go', 'package migrations\n\nimport "go.laravel.com/db"\n\nvar All = []db.Migration{\n}\n');
+  }
+  if (backend === 'laravel-rust') {
+    write('Cargo.toml', '[package]\nname = "app"\nversion = "0.1.0"\nedition = "2021"\n');
+    write('src/routes/api.rs', 'use laravel::prelude::*;\n\npub fn routes(route: &mut Router) {\n    route.fallback(async || laravel::abort(404));\n}\n');
+    write('src/models/mod.rs', '');
+    write('src/http/handlers/mod.rs', '');
+  }
+  return root;
+}
+
+async function generateAll(backend: string, root = skeleton(backend)): Promise<{ root: string; plans: PlannedAction[][] }> {
+  const plans: PlannedAction[][] = [];
+  for (const name of ['Member', 'Label', 'Board']) {
+    plans.push(await planAndGenerate(load(name), { out: root, backend, now: NOW, reactPage: false }));
+  }
+  return { root, plans };
+}
+
+function files(dir: string): string[] {
+  return readdirSync(dir).flatMap((entry) => {
+    const path = join(dir, entry);
+    return statSync(path).isDirectory() ? files(path) : [path];
+  });
+}
+
+describe('relation writes: the semantic checks', () => {
+  const widget = (pivot: object, extra: object = {}) => ({
+    udoVersion: 1,
+    resource: 'Widget',
+    fields: { name: { type: 'string', required: true } },
+    relationships: { tags: { type: 'belongsToMany', model: 'Tag', pivot } },
+    ...extra,
+  });
+
+  it('accepts payload and endpoint, and refuses payload where store and update are not generated', () => {
+    expect(problems(widget({ sync: ['payload', 'endpoint'] }))).toEqual([]);
+    expect(problems(widget({ sync: ['endpoint'] }, { writes: 'readonly' }))).toEqual([]);
+    expect(problems(widget({ sync: ['payload'] }, { writes: 'readonly' }))[0]).toMatch(/payload writes the relation through store and update/);
+    expect(problems(widget({ sync: ['payload'] }, { request: 'custom' }))[0]).toMatch(/payload needs the generated request/);
+    expect(problems(widget({ sync: ['endpoint'] }, { controller: 'custom' }))[0]).toMatch(/endpoint routes go through the generated controller/);
+    expect(problems(widget({ sync: ['payload', 'payload'] })).join('\n')).toMatch(/sync/);
+  });
+
+  it('refuses a payload key that is already a field', () => {
+    const doc = widget({ sync: ['payload'] });
+    (doc.fields as Record<string, object>).tag_ids = { type: 'json' };
+    expect(problems(doc)).toEqual(["/relationships/tags/pivot/sync: the payload key 'tag_ids' is already a field"]);
+  });
+});
+
+describe('relation writes: Laravel', () => {
+  it('adds the payload rules after the fields: a list when sent, each id checked through the related model under tenancy', async () => {
+    const php = await renderFormRequest(load('Board'), CONFIG);
+    expect(php).toContain(
+      [
+        "            'name' => [$isUpdate ? 'sometimes' : 'required', 'string', 'max:100'],",
+        "            'labels' => ['sometimes', 'array'],",
+        "            'labels.*.id' => ['bail', 'required', 'integer', $this->existsInTenantItem(\\App\\Models\\Label::class)],",
+        "            'labels.*.position' => ['required', 'integer', 'max:99'],",
+        "            'labels.*.note' => ['nullable', 'string', 'max:20'],",
+        "            'labels.*.pinned_on' => ['nullable', 'date'],",
+        "            'member_ids' => ['sometimes', 'array'],",
+        "            'member_ids.*' => ['bail', 'integer', $this->existsInTenantItem(\\App\\Models\\Member::class)],",
+      ].join('\n'),
+    );
+    expect(php).toContain('protected function existsInTenantItem(string $model): \\Closure');
+    expect(php).toContain("$fail('validation.exists')->translate(['attribute' => $attribute]);");
+    // Without tenancy the related id is a plain exists on the related model's table.
+    const plain = await renderFormRequest(load('Board'));
+    expect(plain).toContain("'member_ids.*' => ['bail', 'integer', 'exists:' . \\App\\Models\\Member::class . ',id'],");
+    expect(plain).not.toContain('existsInTenantItem');
+  });
+
+  it('syncs the body\'s relations in the transaction that stores or updates the row', async () => {
+    const php = await renderControllerBase(load('Board'), CONFIG);
+    expect(php).toContain('use Illuminate\\Support\\Facades\\DB;');
+    expect(php).toContain(
+      [
+        '        $data = $request->validated();',
+        '        $writes = $this->pullRelationWrites($data);',
+        '',
+        '        $record = DB::transaction(function () use ($data, $writes): Board {',
+        '            $record = Board::create($data);',
+        '            $this->writeRelations($record, $writes);',
+      ].join('\n'),
+    );
+    expect(php).toContain("            $writes['labels'] = $this->pivotRecords($data['labels']);");
+    expect(php).toContain("            $writes['members'] = $data['member_ids'];");
+    expect(php).toContain('            $board->update($data);\n            $this->writeRelations($board, $writes);');
+    expect(php).toContain('public function syncLabels(Request $request, Board $board): JsonResponse');
+    expect(php).toContain('->syncWithoutDetaching($this->pivotRecords($data[\'items\']))');
+    expect(php).toContain("$board->labels()->detach($data['ids']);");
+    expect(php).not.toContain('syncMembers');
+  });
+
+  it('leaves a UDO without relation writes byte-identical', async () => {
+    const doc = load('Label');
+    const php = await renderControllerBase({ ...doc, controller: 'auto' }, CONFIG);
+    expect(php).not.toContain('DB::');
+    expect(php).not.toContain('(Request $request,');
+  });
+
+  it('writes a resource\'s relation routes under its apiResource line, and reads old one-line entries the same', () => {
+    const doc = load('Board');
+    const once = injectRoutes('<?php\n', doc, { ...CONFIG, routes: { middleware: ['auth:sanctum'] } });
+    expect(once.contents).toContain(
+      [
+        '    // >>> udo-gen:Board',
+        "    Route::apiResource('boards', BoardController::class);",
+        "    Route::put('boards/{board}/labels', [BoardController::class, 'syncLabels']);",
+        "    Route::post('boards/{board}/labels', [BoardController::class, 'attachLabels']);",
+        "    Route::delete('boards/{board}/labels', [BoardController::class, 'detachLabels']);",
+        '});',
+      ].join('\n'),
+    );
+    const twice = injectRoutes(once.contents, doc, { ...CONFIG, routes: { middleware: ['auth:sanctum'] } });
+    expect(twice.changed).toBe(false);
+    expect(parseEntries(once.contents).map((e) => e.lines.length)).toEqual([4]);
+    const old = '// >>> udo-gen:routes\n// >>> udo-gen:Tag\nRoute::apiResource(\'tags\', TagController::class);\n\n// >>> udo-gen:Note\nRoute::apiResource(\'notes\', NoteController::class);\n// <<< udo-gen:routes\n';
+    expect(parseEntries(old)).toEqual([
+      { resource: 'Tag', lines: ["Route::apiResource('tags', TagController::class);"] },
+      { resource: 'Note', lines: ["Route::apiResource('notes', NoteController::class);"] },
+    ]);
+  });
+
+  it('passes the pivot keys a self relation names to belongsToMany', async () => {
+    const { root } = await generateAll('laravel');
+    const base = readFileSync(join(root, 'app/Models/Generated/MemberBase.php'), 'utf8');
+    expect(base).toContain("return $this->belongsToMany(\\App\\Models\\Member::class, 'member_follows', 'follower_id', 'followed_id')");
+    const migration = readdirSync(join(root, 'database/migrations')).find((f) => f.endsWith('_create_member_follows_table.php'))!;
+    const contents = readFileSync(join(root, 'database/migrations', migration), 'utf8');
+    expect(contents).toContain("$table->foreignId('follower_id')->constrained('members')->onDelete('cascade');");
+    expect(contents).toContain("$table->foreignId('followed_id')->constrained('members')->onDelete('cascade');");
+    expect(contents).toContain("$table->unique(['follower_id', 'followed_id'], 'member_follows_follower_id_followed_id_unique');");
+  });
+
+  const php = spawnSync('php', ['-v']).status === 0;
+  (php ? it : it.skip)('writes PHP that parses', async () => {
+    const { root } = await generateAll('laravel');
+    for (const file of files(join(root, 'app')).filter((f) => f.endsWith('.php'))) {
+      const lint = spawnSync('php', ['-l', file], { encoding: 'utf8' });
+      expect(lint.status, `${file}: ${lint.stdout}${lint.stderr}`).toBe(0);
+    }
+    const lint = spawnSync('php', ['-l', join(root, 'routes/api.php')], { encoding: 'utf8' });
+    expect(lint.status).toBe(0);
+  });
+});
+
+describe('relation writes: the frontend', () => {
+  it('adds the payload keys to the write schemas and an item schema per relation written as items', async () => {
+    const ts = await renderTsModule(load('Board'), CONFIG);
+    expect(ts).toContain(
+      [
+        "/** One item of a labels write: a Label's id and the pivot values to store with it. */",
+        'export const labelsItemSchema = z.object({',
+        '  id: z.number().int(),',
+        '  position: z.number().int().nonnegative().max(99),',
+        '  note: z.string().max(20).nullable().optional(),',
+        '  pinned_on: z.string().date().nullable().optional(),',
+        '});',
+        '',
+        '/** Type derived from labelsItemSchema. */',
+        'export type LabelsItem = z.infer<typeof labelsItemSchema>;',
+      ].join('\n'),
+    );
+    expect(ts).toContain('  labels: z.array(labelsItemSchema).optional(),\n  member_ids: z.array(z.number().int()).optional(),\n});');
+    const member = await renderTsModule(load('Member'), CONFIG);
+    expect(member).toContain('export const followsItemSchema = z.object({\n  id: z.number().int(),\n  muted: z.boolean().optional(),\n});');
+    expect(member).not.toContain('follows: z.array');
+    expect(member).toContain('follows: (Related & { pivot: { follower_id: number; followed_id: number; muted: boolean } })[];');
+  });
+
+  const backends = ['laravel', 'laravel-go', 'laravel-rust'] as const;
+  const frontends = new Map<string, Map<string, string>>();
+  beforeAll(async () => {
+    for (const backend of backends) {
+      const { root } = await generateAll(backend);
+      const fe = join(root, 'resources/js');
+      frontends.set(backend, new Map(files(fe).map((f) => [relative(fe, f), readFileSync(f, 'utf8')])));
+    }
+  }, 120_000);
+
+  it('is byte-identical whichever backend generates it', () => {
+    const php = frontends.get('laravel')!;
+    expect([...php.keys()].sort()).toContain('udo/Board.urpc.ts');
+    for (const backend of ['laravel-go', 'laravel-rust']) {
+      const other = frontends.get(backend)!;
+      expect([...other.keys()].sort()).toEqual([...php.keys()].sort());
+      for (const [file, contents] of php) expect(other.get(file), `${backend}: ${file}`).toBe(contents);
+    }
+  });
+
+  it('gives the client sync, attach and detach per endpoint relation, by route key, and compiles', () => {
+    const fe = frontends.get('laravel')!;
+    const urpc = fe.get('udo/Board.urpc.ts')!;
+    expect(urpc).toContain("import { defineResource, relationWrite, type UrpcResource } from '@/lib/urpc/client';");
+    expect(urpc).toContain(
+      "  syncLabels: (key: Shape['reference'], items: LabelsItem[]): Promise<Relations['labels']> =>\n" +
+        "    relationWrite<Relations['labels']>('PUT', `${endpoint}/${encodeURIComponent(key)}/labels`, { items: labelsItemSchema.array().parse(items) }),",
+    );
+    expect(urpc).toContain(
+      "  detachLabels: (key: Shape['reference'], ids: number[]): Promise<Relations['labels']> =>\n" +
+        "    relationWrite<Relations['labels']>('DELETE', `${endpoint}/${encodeURIComponent(key)}/labels`, { ids }),",
+    );
+    expect(urpc).not.toContain('Members');
+    expect(fe.get('lib/urpc/client.ts')).toContain('export function relationWrite<T>(');
+
+    const root = resolve(projectRoot, '__vfe_pivot__');
+    const virtual = new Map([...fe].map(([file, contents]) => [join(root, file), contents]));
+    virtual.set(
+      join(root, 'use.ts'),
+      [
+        "import { board } from './udo/Board.urpc';",
+        "import { member } from './udo/Member.urpc';",
+        "import type { Create } from './udo/Board';",
+        "const create: Create = { name: 'x', labels: [{ id: 1, position: 2, note: null }], member_ids: [1] };",
+        "export async function use(): Promise<number> {",
+        "  const labels = await board.syncLabels('scc-2026-0001', [{ id: 1, position: 1 }]);",
+        "  const kept = await board.detachLabels('scc-2026-0001', [1]);",
+        "  const follows = await member.attachFollows('mem-2026-0001', [{ id: 2, muted: true }]);",
+        "  await board.create(create);",
+        '  return labels[0]!.pivot.position + kept.length + (follows[0]!.pivot.muted ? 1 : 0) + follows[0]!.pivot.follower_id;',
+        '}',
+        '// @ts-expect-error position is required on a labels item',
+        "board.syncLabels('scc-2026-0001', [{ id: 1 }]);",
+        '// @ts-expect-error a member is addressed by its reference',
+        'member.syncFollows(1, []);',
+      ].join('\n'),
+    );
+    const diagnostics = typecheckFiles([join(root, 'use.ts')], virtual, {
+      ...strictOptions,
+      paths: { ...strictOptions.paths, '@/*': [`${relative(projectRoot, root)}/*`] },
+    });
+    expect(diagnostics.map(formatDiagnostic)).toEqual([]);
+  });
+
+  it('leaves the methods out, and says so, when the project\'s URPC runtime predates relation writes', async () => {
+    const root = skeleton('laravel');
+    mkdirSync(join(root, 'resources/js/lib/urpc'), { recursive: true });
+    writeFileSync(join(root, 'resources/js/lib/urpc/client.ts'), '// an older runtime\nexport function defineResource() {}\n');
+    const { plans } = await generateAll('laravel', root);
+    const urpc = readFileSync(join(root, 'resources/js/udo/Board.urpc.ts'), 'utf8');
+    expect(urpc).not.toContain('relationWrite');
+    expect(urpc).toContain('export const board');
+    const warnings = plans.flat().map((a) => a.warning).filter(Boolean).join('\n');
+    expect(warnings).toMatch(/Board: its relation endpoints have no URPC methods, because lib\/urpc\/client.ts predates relationWrite/);
+  });
+});

@@ -1,9 +1,16 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { modelTypesPath } from '../../config.js';
 import type { Adapter, ArtifactContext, CustomArtifact, EmitHelpers, FrontendAdapter } from '../adapter.js';
 import { missingTargetWarnings, renderTsModule, renderWireTypes } from '../ts-module.js';
-import { renderUrpcRuntime, renderUrpcResource, buildUrpcManifest, isGeneratedUrpcClient } from '../urpc.js';
+import {
+  buildUrpcManifest,
+  isGeneratedUrpcClient,
+  relationRuntimeWarning,
+  renderUrpcResource,
+  renderUrpcRuntime,
+  urpcRuntimeHasRelations,
+} from '../urpc.js';
 import {
   autoformRouteKeyWarning,
   renderAutoformGenerated,
@@ -16,6 +23,12 @@ import { renderScaffoldPage, renderResourcePageRuntime, scaffoldPagePath } from 
 const udoDir = (ctx: ArtifactContext) => join(ctx.frontendDir, 'udo');
 
 const view = (helpers: EmitHelpers): DirectoryView => ({ list: helpers.list, read: helpers.read });
+
+/** The project's URPC runtime as it is on disk, or null when it has none yet. */
+function urpcRuntime(ctx: ArtifactContext): string | null {
+  const path = join(ctx.frontendDir, 'lib/urpc/client.ts');
+  return existsSync(path) ? readFileSync(path, 'utf8') : null;
+}
 
 /**
  * A regenerated file whose contents come from a whole directory, not one UDO.
@@ -80,7 +93,10 @@ export const typescriptCore: Adapter = {
       name: 'urpc-resource',
       mode: 'regenerate',
       path: (ctx) => join(udoDir(ctx), `${ctx.doc.resource}.urpc.ts`),
-      render: (ctx) => renderUrpcResource(ctx.doc),
+      render: (ctx) => renderUrpcResource(ctx.doc, ctx.config, urpcRuntimeHasRelations(urpcRuntime(ctx))),
+      // The relation methods need the runtime's relationWrite, which a project
+      // scaffolded before them lacks; the client then omits them and says so.
+      warning: (ctx) => (urpcRuntimeHasRelations(urpcRuntime(ctx)) ? undefined : relationRuntimeWarning(ctx.doc, ctx.config)),
     },
     {
       // A type-only module exports no endpoint, so a URPC client left from

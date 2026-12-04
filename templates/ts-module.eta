@@ -10,9 +10,10 @@ export const fields = {
 <% it.fieldsMetadata.forEach(function (f) { %>  <%= f.name %>: <%= f.meta %>,
 <% }) %>} as const;
 
-<% if (it.emitWriteSchemas !== false) { %>/** Zod schema for create (POST). */
+<%~ it.relationItems || '' %><% if (it.emitWriteSchemas !== false) { %>/** Zod schema for create (POST). */
 export const createSchema = z.object({
 <% it.fields.forEach(function (f) { %>  <%= f.name %>: <%= f.zod %>,
+<% }); %><% (it.relationFields || []).forEach(function (f) { %>  <%= f.name %>: <%= f.zod %>,
 <% }) %>});
 
 <% if (it.routeKeyInCreate) { %>/** Zod schema for update (PATCH/PUT). All fields optional; the route key is fixed once created. */

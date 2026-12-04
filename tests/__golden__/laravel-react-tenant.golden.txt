@@ -5816,6 +5816,12 @@ export interface UrpcTransport {
   post<T>(url: string, body: unknown): Promise<T>;
   patch<T>(url: string, body: unknown): Promise<T>;
   del<T>(url: string): Promise<T>;
+  /**
+   * A request with a JSON body on any verb, for the relation writes (PUT, POST
+   * and DELETE on `{endpoint}/{key}/{relation}`, udo-gen docs/WIRE.md 5.4).
+   * Optional, so a transport written before them still compiles.
+   */
+  send?<T>(method: 'PUT' | 'POST' | 'DELETE', url: string, body: unknown): Promise<T>;
 }
 
 function toQuery(params?: Record<string, unknown>): string {
@@ -5859,11 +5865,33 @@ let transport: UrpcTransport = {
     const res = await fetch(url, { method: 'DELETE', headers: JSON_HEADERS, credentials: 'include' });
     return (res.status === 204 ? undefined : await res.json()) as T;
   },
+  async send<T>(method: 'PUT' | 'POST' | 'DELETE', url: string, body: unknown): Promise<T> {
+    const res = await fetch(url, {
+      method,
+      headers: JSON_HEADERS,
+      credentials: 'include',
+      body: JSON.stringify(body),
+    });
+    return (await res.json()) as T;
+  },
 };
 
 /** Point URPC at your app's HTTP client (auth, CSRF, base URL, envelope unwrap). */
 export function configureUrpc(next: UrpcTransport): void {
   transport = next;
+}
+
+/**
+ * A relation write (udo-gen docs/WIRE.md section 5.4): PUT (sync), POST
+ * (attach) or DELETE (detach) with a JSON body on a member's relation path,
+ * answering the relation's rows. Generated clients call it; it needs the
+ * transport's `send`.
+ */
+export function relationWrite<T>(method: 'PUT' | 'POST' | 'DELETE', url: string, body: unknown): Promise<T> {
+  if (!transport.send) {
+    return Promise.reject(new Error('URPC: relation writes need UrpcTransport.send; add it where configureUrpc() is called.'));
+  }
+  return transport.send<T>(method, url, body);
 }
 
 export interface UrpcResourceConfig<Create, Update> {

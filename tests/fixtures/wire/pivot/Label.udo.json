@@ -7,7 +7,7 @@
   "controller": "custom",
   "factory": false,
   "fields": {
-    "organisation_id": { "type": "foreignId", "required": true, "references": "organisations.id" },
+    "organisation_id": { "type": "foreignId", "required": true, "references": "organisations.id", "belongsTo": false },
     "name": { "type": "string", "required": true, "max": 40 }
   }
 }

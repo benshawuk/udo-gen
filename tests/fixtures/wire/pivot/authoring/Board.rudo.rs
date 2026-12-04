@@ -6,7 +6,7 @@ pub fn define() -> Resource {
     Resource::new()
         .route_key("reference")
         .fields(|t| {
-            t.foreign_id("organisation_id").required().references("organisations.id");
+            t.foreign_id("organisation_id").required().references("organisations.id").no_belongs_to();
             t.string("reference").format("reference").unique().max(40);
             t.string("name").required().max(100);
         })

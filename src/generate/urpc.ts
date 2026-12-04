@@ -1,10 +1,13 @@
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Eta } from 'eta';
+import type { ProjectConfig } from '../config.js';
 import type { UdoDocument } from '../types.js';
 import { pascalToCamel } from '../utils/naming.js';
 import { routeKeyColumn, writesPolicy } from '../utils/doc.js';
 import { diskView, isTypeOnlyModule, type DirectoryView } from './manifest.js';
+import { endpointWrites, PIVOT_ACTIONS } from './pivot-writes.js';
+import { itemSchemaName, itemTypeName } from './ts-module.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const templateDir = resolve(here, '..', '..', 'templates');
@@ -27,7 +30,11 @@ export async function renderUrpcRuntime(): Promise<string> {
  * A per-resource URPC client: `export const <camel> = defineResource<...>(...)`,
  * built purely from the resource's already-generated TS UDO module exports.
  */
-export async function renderUrpcResource(doc: UdoDocument): Promise<string> {
+export async function renderUrpcResource(
+  doc: UdoDocument,
+  config?: ProjectConfig,
+  relationRuntime = true,
+): Promise<string> {
   const writes = writesPolicy(doc);
   const rendered = await eta.renderAsync('urpc-resource', {
     resource: doc.resource,
@@ -41,7 +48,83 @@ export async function renderUrpcResource(doc: UdoDocument): Promise<string> {
   if (typeof rendered !== 'string') {
     throw new Error('Eta returned non-string output for urpc-resource template.');
   }
-  return rendered.replace(/\n*$/, '\n');
+  const client = rendered.replace(/\n*$/, '\n');
+  return relationRuntime ? withRelationWrites(doc, config, client) : client;
+}
+
+/**
+ * The relation endpoints' methods (docs/WIRE.md section 5.4) on a resource's
+ * client: `sync{R}`, `attach{R}` and `detach{R}` per relation with
+ * `sync: ["endpoint"]`, each answering the relation's rows. Items are parsed
+ * by the item schema before they are sent. Without such a relation the
+ * client is returned as it is.
+ */
+function withRelationWrites(doc: UdoDocument, config: ProjectConfig | undefined, client: string): string {
+  const writes = doc.controller === 'custom' ? [] : endpointWrites(doc, config);
+  if (writes.length === 0) return client;
+  const camel = pascalToCamel(doc.resource);
+  const routeKey = routeKeyColumn(doc);
+  const keyType = routeKey ? `Shape['${routeKey}']` : 'number';
+  const member = routeKey ? '${encodeURIComponent(key)}' : '${key}';
+  const moduleImports = [
+    ...writes.filter((w) => w.items).flatMap((w) => [itemSchemaName(w), `type ${itemTypeName(w)}`]),
+    'type Relations',
+  ];
+  const lines = [
+    '',
+    '/**',
+    ` * The ${doc.resource} client with its relation writes (docs/WIRE.md section 5.4):`,
+    ' * each sends the related ids, or items of an id and its pivot values, and',
+    " * answers the relation's rows in related id order.",
+    routeKey ? ` * A ${doc.resource} is addressed by its \`${routeKey}\`, never its numeric id.` : null,
+    ' */',
+    `export const ${camel} = {`,
+    `  ...${camel}Client,`,
+  ].filter((l): l is string => l !== null);
+  for (const w of writes) {
+    const url = `\`\${endpoint}/${member}/${w.segment}\``;
+    const ret = `Relations['${w.relation}']`;
+    const what: Record<string, string> = {
+      sync: `the ${w.relation} become exactly these.`,
+      attach: `these ${w.relation} are added; the pivot values of ones already there are updated.`,
+      detach: `the ${w.relation} with these ids are removed.`,
+    };
+    for (const { action, verb } of PIVOT_ACTIONS) {
+      const detach = action === 'detach';
+      const items = w.items && !detach;
+      const param = items ? `items: ${itemTypeName(w)}[]` : 'ids: number[]';
+      const body = items ? `{ items: ${itemSchemaName(w)}.array().parse(items) }` : '{ ids }';
+      lines.push(
+        `  /** ${verb} ${w.segment}: ${what[action]} */`,
+        `  ${action}${w.pascal}: (key: ${keyType}, ${param}): Promise<${ret}> =>`,
+        `    relationWrite<${ret}>('${verb}', ${url}, ${body}),`,
+      );
+    }
+  }
+  lines.push('};');
+  const renamed = client.replace(`export const ${camel}`, `const ${camel}Client`);
+  const withImports = renamed
+    .replace(/^import \{ defineResource(.*) \} from '@\/lib\/urpc\/client';$/m, "import { defineResource, relationWrite$1 } from '@/lib/urpc/client';")
+    .replace(`\n} from './${doc.resource}';`, `\n${moduleImports.map((m) => `  ${m},\n`).join('')}} from './${doc.resource}';`)
+    .replace(
+      `import { endpoint, queryKey, type Shape } from './${doc.resource}';`,
+      `import { endpoint, queryKey, type Shape, ${moduleImports.join(', ')} } from './${doc.resource}';`,
+    );
+  return `${withImports}${lines.join('\n')}\n`;
+}
+
+/** Whether a project's URPC runtime (`lib/urpc/client.ts`, scaffold-once) has relation writes: absent, it will be written with them. */
+export function urpcRuntimeHasRelations(runtime: string | null): boolean {
+  return runtime === null || runtime.includes('export function relationWrite');
+}
+
+/** The notice for a resource whose relation endpoints get no client methods because the project's URPC runtime predates them. */
+export function relationRuntimeWarning(doc: UdoDocument, config?: ProjectConfig): string | undefined {
+  if (doc.controller === 'custom' || endpointWrites(doc, config).length === 0) return undefined;
+  return (
+    `${doc.resource}: its relation endpoints have no URPC methods, because lib/urpc/client.ts predates relationWrite. ` +
+    'Copy relationWrite and the transport send() from a fresh scaffold (udo gen --force-scaffold writes one over yours) to get them.'
+  );
 }
 
 /** Whether a file is a URPC client udo-gen wrote (its first line says so). */

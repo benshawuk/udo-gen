@@ -10,7 +10,7 @@ func Board(r *gudo.Resource) {
 	r.RouteKey("reference")
 
 	t := r.Fields()
-	t.ForeignID("organisation_id").Required().References("organisations.id")
+	t.ForeignID("organisation_id").Required().References("organisations.id").NoBelongsTo()
 	t.String("reference").Format("reference").Unique().Max(40)
 	t.String("name").Required().Max(100)
 

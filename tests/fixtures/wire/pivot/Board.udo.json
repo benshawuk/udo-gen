@@ -9,7 +9,7 @@
   "routeKey": "reference",
   "controller": { "mode": "auto", "eagerLoad": ["labels", "members"] },
   "fields": {
-    "organisation_id": { "type": "foreignId", "required": true, "references": "organisations.id" },
+    "organisation_id": { "type": "foreignId", "required": true, "references": "organisations.id", "belongsTo": false },
     "reference": { "type": "string", "format": "reference", "unique": true, "max": 40 },
     "name": { "type": "string", "required": true, "max": 100 }
   },

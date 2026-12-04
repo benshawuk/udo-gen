@@ -6,6 +6,7 @@ import type { UdoDocument, UdoField, PrimitiveType } from '../types.js';
 import { defaultTable } from '../utils/naming.js';
 import { issuedReferenceColumn, isTypeOnly, routeKeyColumn, serverManagedColumns, writesPolicy } from '../utils/doc.js';
 import { buildModelTypes, readTs, relatedName, typeBody, zodBody, type ModelTypes } from './model-types.js';
+import { pivotWrites, type PivotWrite } from './pivot-writes.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const templateDir = resolve(here, '..', '..', 'templates');
@@ -164,6 +165,10 @@ export interface TsModuleContext {
   routeKeyInCreate: boolean;
   /** True when the server issues the routeKey as a reference. */
   issued: boolean;
+  /** The item schemas of relation writes (docs/WIRE.md 5.4), each ending in a blank line, or ''. */
+  relationItems: string;
+  /** The createSchema lines of the relations a store or update body carries. */
+  relationFields: { name: string; zod: string }[];
 }
 
 function fieldMetadataExpr(field: UdoField): string {
@@ -227,7 +232,59 @@ export function buildTsModuleContext(
     routeKey: routeKeyColumn(doc),
     routeKeyInCreate: fields.some((f) => f.name === doc.routeKey),
     issued: issuedReferenceColumn(doc) !== null,
+    ...relationWriteParts(doc, config),
   };
+}
+
+/** `labelsItemSchema`: the Zod schema of one item of a relation write. */
+export function itemSchemaName(write: PivotWrite): string {
+  return `${write.relation}ItemSchema`;
+}
+
+/** `LabelsItem`: the type of one item of a relation write. */
+export function itemTypeName(write: PivotWrite): string {
+  return `${write.pascal}Item`;
+}
+
+/**
+ * The frontend side of relation writes (docs/WIRE.md section 5.4): for each
+ * relation written as `{id, ...pivot columns}` items, the item's schema and
+ * type, each pivot column typed as a field of its type is; and the keys the
+ * create and update schemas gain for the relations their bodies carry.
+ */
+function relationWriteParts(doc: UdoDocument, config?: ProjectConfig): Pick<TsModuleContext, 'relationItems' | 'relationFields'> {
+  if (writesPolicy(doc) === 'readonly' && !pivotWrites(doc, config).some((w) => w.endpoint)) {
+    return { relationItems: '', relationFields: [] };
+  }
+  const writes = pivotWrites(doc, config);
+  const items = writes
+    .filter((w) => w.items)
+    .map((w) => {
+      const lines = [
+        `/** One item of a ${w.relation} write: a ${w.spec.model}'s id and the pivot values to store with it. */`,
+        `export const ${itemSchemaName(w)} = z.object({`,
+        '  id: z.number().int(),',
+        ...w.columns.map((c) => `  ${c.name}: ${withModifiers(baseZodExpression(c.field), c.field)},`),
+        '});',
+        '',
+        `/** Type derived from ${itemSchemaName(w)}. */`,
+        `export type ${itemTypeName(w)} = z.infer<typeof ${itemSchemaName(w)}>;`,
+        '',
+        '',
+      ];
+      return lines.join('\n');
+    })
+    .join('');
+  const relationFields =
+    writesPolicy(doc) === 'open'
+      ? writes
+          .filter((w) => w.payload)
+          .map((w) => ({
+            name: w.payloadKey,
+            zod: `z.array(${w.items ? itemSchemaName(w) : 'z.number().int()'}).optional()`,
+          }))
+      : [];
+  return { relationItems: items, relationFields };
 }
 
 /** The `import type` lines of a module: the wire aliases it uses, then each relation target's Related. */

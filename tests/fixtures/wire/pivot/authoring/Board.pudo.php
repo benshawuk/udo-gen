@@ -13,7 +13,7 @@ class Board extends Resource
 
     public function fields(Blueprint $table): void
     {
-        $table->foreignId('organisation_id')->required()->references('organisations.id');
+        $table->foreignId('organisation_id')->required()->references('organisations.id')->belongsTo(false);
         $table->string('reference')->format('reference')->unique()->max(40);
         $table->string('name')->required()->max(100);
     }

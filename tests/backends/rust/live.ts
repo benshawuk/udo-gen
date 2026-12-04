@@ -4,14 +4,26 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseJsonc } from 'jsonc-parser';
+import {
+  MIGRATED_BOARD_LABEL_COLUMNS,
+  boardLabelColumns,
+  checkMigratedPivot,
+  migratedPivotSeedSql,
+  pivotExchanges,
+  pivotSeedSql,
+  replayPivots,
+  runPivotSql,
+  writeMigratedBoard,
+} from '../../support/pivot-replay.js';
 import { defaultHeaders, replay, runSql, seedSql, send, type Driver, type ReplayResult } from './wire-replay.js';
 
 /**
  * The live laravel-rust check: generate the corpus and the wire fixture into a copy of the
  * laravel/rust skeleton through the CLI, hold the result to `cargo fmt --check`, `cargo clippy`
- * and `cargo build`, then migrate and replay the wire exchanges on PostgreSQL and MariaDB, prove
- * the generated URPC client against the server, and run `udo migrate` for an added and a renamed
- * column on both databases. Needs the private toolchain and databases described in
+ * and `cargo build`, then migrate and replay the wire exchanges and the relation writes (WIRE 5.4)
+ * on PostgreSQL and MariaDB, prove the generated URPC client against the server, and run
+ * `udo migrate` for an added and a renamed column, and for a changed pivot table, on both
+ * databases. Needs the private toolchain and databases described in
  * docs/backends/laravel-rust.md; tests/backends/rust/live.test.ts runs it when UDO_LIVE_RUST=1.
  */
 
@@ -35,6 +47,10 @@ export const toolchainEnv = (): NodeJS.ProcessEnv => {
 export const UDOS = [
   'tests/backends/rust/fixtures/Organisation.udo.json',
   'tests/backends/rust/fixtures/Client.udo.json',
+  // The relation-write fixtures (docs/WIRE.md section 5.4), each pivot's tables first.
+  'tests/fixtures/wire/pivot/Author.udo.json',
+  'tests/fixtures/wire/pivot/Label.udo.json',
+  'tests/fixtures/wire/pivot/Board.udo.json',
   'tests/fixtures/wire/Project.udo.json',
   'tests/fixtures/wire/route-key/Matter.udo.json',
   'tests/fixtures/wire/route-key/Invoice.udo.json',
@@ -588,6 +604,13 @@ export async function runLive(options: { keep?: boolean; drivers?: Driver[] } = 
         ok: failed.length === 0,
         detail: `${replays[driver]!.length - failed.length}/${replays[driver]!.length} passed${failed.map((f) => `\n${f.name}: ${f.problems.join('; ')}`).join('')}`,
       });
+      const pivots = await replayPivots(port, () => runPivotSql(driver, database, pivotSeedSql(driver), sqlEnv(driver)), USER_HEADER);
+      const pivotFailed = pivots.filter((r) => !r.ok);
+      steps.push({
+        name: `relation write exchanges on ${driver}`,
+        ok: pivotFailed.length === 0 && pivots.length === pivotExchanges().length,
+        detail: `${pivots.length - pivotFailed.length}/${pivots.length} passed${pivotFailed.map((f) => `\n${f.name}: ${f.problems.join('; ')}`).join('')}`,
+      });
       runSql(driver, database, sql, sqlEnv(driver));
       for (const s of await probes(port)) steps.push({ ...s, name: `${s.name} on ${driver}` });
       runSql(driver, database, sql, sqlEnv(driver));
@@ -695,6 +718,30 @@ export async function runLive(options: { keep?: boolean; drivers?: Driver[] } = 
         ok: show.status === 200 && data.effort_hours === 7.5 && data.priority === null && !('hours' in data),
         detail: show.text.slice(0, 200),
       });
+      server.kill();
+      port += 1;
+    }
+
+    // `udo migrate` for a pivot table: a column dropped, one renamed, one added, timestamps off.
+    const board = writeMigratedBoard(work);
+    const pivotPlan = udo(['migrate', board, '--backend', 'laravel-rust', '-o', app]);
+    record('udo migrate (the board_label pivot)', { ok: pivotPlan.ok && /Board\.labels \(pivot board_label\)/.test(pivotPlan.out), out: pivotPlan.out });
+    record('udo gen Board after the pivot change', udo(['gen', board, '--backend', 'laravel-rust', '-o', app]));
+    record('cargo fmt --check after the pivot change', run('cargo', ['fmt', '--check'], app, env));
+    record('cargo build after the pivot change', run('cargo', ['build'], app, env));
+    for (const driver of drivers) {
+      record(`migrate the pivot change on ${driver}`, run(binary(app), ['migrate'], app, appEnv(driver, database)));
+      const columns = boardLabelColumns(driver, database, sqlEnv(driver));
+      steps.push({
+        name: `board_label has remark and colour, not note, pinned_on or timestamps, on ${driver}`,
+        ok: JSON.stringify(columns) === JSON.stringify(MIGRATED_BOARD_LABEL_COLUMNS),
+        detail: columns.join(', '),
+      });
+      const server = await serve(app, driver, database, port);
+      servers.push(server);
+      runPivotSql(driver, database, migratedPivotSeedSql(driver), sqlEnv(driver));
+      const problems = await checkMigratedPivot(port, USER_HEADER);
+      steps.push({ name: `a sync writes the migrated pivot's columns on ${driver}`, ok: problems.length === 0, detail: problems.join('; ') });
       server.kill();
       port += 1;
     }

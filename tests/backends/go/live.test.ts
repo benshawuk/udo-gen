@@ -5,6 +5,19 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { patchRegistry } from '../../../src/generate/go/migration.js';
+import {
+  MIGRATED_BOARD_LABEL_COLUMNS,
+  boardLabelColumns,
+  checkMigratedPivot,
+  migratedPivotSeedSql,
+  pivotExchanges,
+  pivotSeedSql,
+  pivotUdos,
+  replayPivots,
+  runPivotSql,
+  writeMigratedBoard,
+  type Driver,
+} from '../../support/pivot-replay.js';
 
 /**
  * Live end-to-end check of the laravel-go backend (UDO_LIVE_GO=1; CI skips
@@ -12,8 +25,10 @@ import { patchRegistry } from '../../../src/generate/go/migration.js';
  * and the wire fixture through the CLI, and checks gofmt, go vet and go
  * build. Then, on PostgreSQL and on MariaDB in turn, it migrates, replays
  * tests/fixtures/wire/exchanges.json (tests/backends/go/harness), runs the
- * generated URPC client against the served app (WIRE-27), and finally runs
- * `udo migrate` for an added and a renamed field and migrates again.
+ * generated URPC client against the served app (WIRE-27), replays the
+ * relation writes (tests/fixtures/wire/pivot, WIRE 5.4), and finally runs
+ * `udo migrate` for an added and a renamed field, and for a changed pivot
+ * table, and migrates again.
  *
  * Needs: Go (GOTOOLCHAIN=auto), the skeleton at ~/.cache/udo-gen-dev/laravel-go,
  * PostgreSQL on 127.0.0.1 as the current user, and MariaDB on 127.0.0.1:3306
@@ -113,6 +128,8 @@ function buildApp(): void {
   for (const udoFile of [join(wireDir, 'Project.udo.json'), ...routeKeyed, ...corpus()]) {
     udo('gen', udoFile, '--backend', 'laravel-go', '-o', app, '--no-react-page');
   }
+  // The relation-write fixtures (docs/WIRE.md section 5.4).
+  for (const udoFile of pivotUdos()) udo('gen', udoFile, '--backend', 'laravel-go', '-o', app, '--no-react-page');
   // The review-fix fixtures, Squad before the Member and Badge it relates to,
   // then again so its relations (and Member's belongsTo) are declared.
   for (const name of ['Squad', 'Member', 'Badge', 'Squad', 'Member']) {
@@ -208,10 +225,13 @@ function binary(): string {
   return path;
 }
 
-const databases = [
-  { label: 'PostgreSQL', url: () => `postgres://${process.env.USER ?? 'postgres'}@127.0.0.1/${pgName}`, port: 18761 },
-  { label: 'MariaDB', url: mariadbURL, port: 18762 },
+const databases: { label: string; driver: Driver; name: string; url: () => string; port: number }[] = [
+  { label: 'PostgreSQL', driver: 'postgres', name: pgName, url: () => `postgres://${process.env.USER ?? 'postgres'}@127.0.0.1/${pgName}`, port: 18761 },
+  { label: 'MariaDB', driver: 'mariadb', name: myName, url: mariadbURL, port: 18762 },
 ];
+
+const sqlEnv = (driver: Driver): NodeJS.ProcessEnv =>
+  driver === 'mariadb' ? { ...process.env, MYSQL_PWD: readFileSync(join(cache, 'mariadb-udo-verify.pw'), 'utf8').trim() } : process.env;
 
 describe.skipIf(!LIVE)('laravel-go live (UDO_LIVE_GO=1)', () => {
   beforeAll(() => {
@@ -258,6 +278,18 @@ describe.skipIf(!LIVE)('laravel-go live (UDO_LIVE_GO=1)', () => {
       const issued = await concurrentIssue(database.url(), database.port, 8);
       expect(issued.matters, database.label).toEqual(sequence('scc', 13, 8));
       expect(issued.invoices, database.label).toEqual(sequence('inv', 3, 8));
+    }, 900_000);
+
+    it(`answers every relation write exchange as the fixture says on ${database.label}`, async () => {
+      const child = await serve(database.url(), database.port + 20);
+      try {
+        const sql = pivotSeedSql(database.driver);
+        const results = await replayPivots(database.port + 20, () => runPivotSql(database.driver, database.name, sql, sqlEnv(database.driver)));
+        expect(results.filter((r) => !r.ok).map((r) => `${r.name}: ${r.problems.join('; ')}`)).toEqual([]);
+        expect(results.length).toBe(pivotExchanges().length);
+      } finally {
+        stop(child);
+      }
     }, 900_000);
   }
 
@@ -344,6 +376,28 @@ describe.skipIf(!LIVE)('laravel-go live (UDO_LIVE_GO=1)', () => {
         expect(Object.keys(body.data), database.label).toContain('risk_level');
         expect(Object.keys(body.data), database.label).not.toContain('hours');
         expect(body.data.effort_hours, database.label).toBe(7.5);
+      } finally {
+        stop(child);
+      }
+    }
+  }, 900_000);
+
+  it('runs `udo migrate` for a changed pivot table, migrates both databases again and writes the new columns', async () => {
+    const udoFile = writeMigratedBoard(join(app, 'udo'));
+    const plan = udo('migrate', udoFile, '-o', app, '--backend', 'laravel-go');
+    expect(plan).toMatch(/Board\.labels \(pivot board_label\)/);
+    udo('gen', udoFile, '--backend', 'laravel-go', '-o', app, '--no-react-page');
+    expect(run('gofmt', ['-l', '.']).trim()).toBe('');
+    run('go', ['vet', './...']);
+    const bin = binary();
+
+    for (const database of databases) {
+      run(bin, ['migrate'], { env: appEnv(database.url()) });
+      expect(boardLabelColumns(database.driver, database.name, sqlEnv(database.driver)), database.label).toEqual(MIGRATED_BOARD_LABEL_COLUMNS);
+      const child = await serve(database.url(), database.port + 30);
+      try {
+        runPivotSql(database.driver, database.name, migratedPivotSeedSql(database.driver), sqlEnv(database.driver));
+        expect(await checkMigratedPivot(database.port + 30), database.label).toEqual([]);
       } finally {
         stop(child);
       }

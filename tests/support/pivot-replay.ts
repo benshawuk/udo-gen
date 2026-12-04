@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -61,8 +61,12 @@ function sqlValue(value: unknown, driver: Driver): string {
 }
 
 /** The SQL that empties the scenario's tables and seeds them, ids restarted after the seeded ones. */
-export function pivotSeedSql(driver: Driver, extra: [string, Record<string, unknown>[]][] = []): string {
-  const tables = [...pivotScenario().tables, ...extra];
+export function pivotSeedSql(
+  driver: Driver,
+  extra: [string, Record<string, unknown>[]][] = [],
+  base: [string, Record<string, unknown>[]][] = pivotScenario().tables,
+): string {
+  const tables = [...base, ...extra];
   const names = tables.map(([t]) => t);
   const reset =
     driver === 'postgres'
@@ -229,4 +233,87 @@ export async function replayPivots(
     results.push({ name: exchange.name, ok: problems.length === 0, problems });
   }
   return results;
+}
+
+/**
+ * `udo migrate` for a pivot table, live: the Board fixture with its board_label
+ * pivot changed (pinned_on dropped, note renamed to remark, colour added, the
+ * timestamps turned off), the columns the table should then have, and a sync
+ * through the relation endpoint that writes the new columns.
+ */
+export function migratedBoard(): Record<string, unknown> {
+  const text = readFileSync(join(pivotDir, 'Board.udo.json'), 'utf8').replace(/^\s*\/\/.*$/gm, '');
+  const doc = JSON.parse(text) as Record<string, unknown>;
+  delete doc.$schema;
+  const labels = (doc.relationships as Record<string, { pivot: Record<string, unknown> }>).labels!.pivot;
+  const columns = labels.columns as Record<string, Record<string, unknown>>;
+  labels.columns = {
+    position: columns.position,
+    remark: { ...columns.note, renamedFrom: 'note' },
+    colour: { type: 'string', nullable: true, max: 10 },
+  };
+  labels.timestamps = false;
+  return doc;
+}
+
+/** Writes the migrated Board UDO into `dir` and returns its path. */
+export function writeMigratedBoard(dir: string): string {
+  const path = join(dir, 'Board.udo.json');
+  writeFileSync(path, `${JSON.stringify(migratedBoard(), null, 2)}\n`);
+  return path;
+}
+
+export const MIGRATED_BOARD_LABEL_COLUMNS = ['board_id', 'colour', 'label_id', 'position', 'remark'];
+
+/** The columns of board_label, sorted, read through the database's own client. */
+export function boardLabelColumns(driver: Driver, database: string, env: NodeJS.ProcessEnv = process.env): string[] {
+  const out =
+    driver === 'postgres'
+      ? execFileSync('psql', ['-h', '127.0.0.1', '-d', database, '-Atc', "SELECT column_name FROM information_schema.columns WHERE table_name = 'board_label' AND table_schema = 'public'"], { env, encoding: 'utf8' })
+      : execFileSync('mariadb', ['-h', '127.0.0.1', '-P', '3306', '-u', 'udo_verify', database, '-N', '-e', "SELECT column_name FROM information_schema.columns WHERE table_name = 'board_label' AND table_schema = DATABASE()"], { env, encoding: 'utf8' });
+  return out.split('\n').map((l) => l.trim()).filter(Boolean).sort();
+}
+
+/** The scenario's seed with board_label as the migrated table holds it. */
+export function migratedPivotSeedSql(driver: Driver): string {
+  const tables = pivotScenario().tables.map(([table, rows]): [string, Record<string, unknown>[]] =>
+    table === 'board_label'
+      ? [table, rows.map((r) => ({ board_id: r.board_id, label_id: r.label_id, position: r.position, remark: r.note, colour: null }))]
+      : [table, rows],
+  );
+  return pivotSeedSql(driver, [], tables);
+}
+
+/**
+ * On a database seeded with `migratedPivotSeedSql`: sync the board's labels
+ * through the endpoint with the renamed and added columns, and compare the
+ * answer. Returns the differences (none when the write and its read agree).
+ */
+export async function checkMigratedPivot(port: number, headers: Record<string, string> = {}): Promise<string[]> {
+  const clock = pivotScenario().clock.replace(/Z$/, '.000000Z');
+  const label = (id: number, name: string) => ({
+    id,
+    organisation_id: 3,
+    name,
+    created_at: '2026-04-01T09:00:00.000000Z',
+    updated_at: '2026-04-01T09:00:00.000000Z',
+  });
+  return step(
+    port,
+    {
+      request: { method: 'PUT', path: '/api/boards/scc-2026-0001/labels', body: { items: [{ id: 1, position: 4, remark: 'kept', colour: 'red' }, { id: 3, position: 5 }] } },
+      response: {
+        status: 200,
+        body: {
+          data: [
+            { ...label(1, 'Urgent'), pivot: { board_id: 1, label_id: 1, position: 4, remark: 'kept', colour: 'red' } },
+            { ...label(3, 'Review'), pivot: { board_id: 1, label_id: 3, position: 5, remark: null, colour: null } },
+          ],
+        },
+      },
+    },
+    clock,
+    headers,
+    '',
+  );
 }

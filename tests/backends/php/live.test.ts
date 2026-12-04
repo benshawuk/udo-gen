@@ -7,7 +7,19 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { parseUdoFile } from '../../../src/parse.js';
 import type { UdoDocument } from '../../../src/types.js';
 import { checkBodies, type ContractBody } from '../../support/model-contract.js';
-import { pivotExchanges, pivotSeedSql, pivotUdos, replayPivots, runPivotSql, type Driver } from '../../support/pivot-replay.js';
+import {
+  MIGRATED_BOARD_LABEL_COLUMNS,
+  boardLabelColumns,
+  checkMigratedPivot,
+  migratedPivotSeedSql,
+  pivotExchanges,
+  pivotSeedSql,
+  pivotUdos,
+  replayPivots,
+  runPivotSql,
+  writeMigratedBoard,
+  type Driver,
+} from '../../support/pivot-replay.js';
 
 /**
  * Live check of the laravel (PHP) backend's route keys, issued references and bare-day dates
@@ -236,7 +248,7 @@ describe.skipIf(!LIVE)('laravel (PHP) model-types contract live (UDO_LIVE_PHP=1)
       const instant = expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.000000Z$/);
       expect((show.tags as { pivot: unknown }[]).map((t) => t.pivot)).toEqual([
         { project_id: 1, tag_id: 1, role: 'lead', added_on: '2026-03-01', pinned: true, created_at: instant, updated_at: instant },
-        { project_id: 1, tag_id: 2, role: 'author', added_on: '2026-03-02', pinned: false, created_at: instant, updated_at: instant },
+        { project_id: 1, tag_id: 2, role: 'member', added_on: '2026-03-02', pinned: false, created_at: instant, updated_at: instant },
       ]);
       const pivotMigrations = readdirSync(join(mtApp, 'database/migrations')).filter((f) => f.endsWith('_create_project_tag_table.php'));
       expect(pivotMigrations).toHaveLength(1);
@@ -364,4 +376,28 @@ describe.skipIf(!LIVE)('laravel (PHP) relation writes live (UDO_LIVE_PHP=1)', ()
       expect(results.length).toBe(pivotExchanges().length);
     }, 180_000);
   }
+
+  it('runs `udo migrate` for a changed pivot table, migrates both databases again and writes the new columns', async () => {
+    const udoFile = writeMigratedBoard(join(pvApp, 'udo'));
+    const plan = run('npx', ['tsx', 'src/cli.ts', 'migrate', udoFile, '-o', pvApp]);
+    expect(plan).toMatch(/Board\.labels \(pivot board_label\)/);
+    run('npx', ['tsx', 'src/cli.ts', 'gen', udoFile, '-o', pvApp, '--no-react-page']);
+    for (const [driver, database, port] of [
+      ['postgres', pvPg, 18741 + (process.pid % 500) * 2],
+      ['mariadb', pvMy, 18742 + (process.pid % 500) * 2],
+    ] as const) {
+      const env = appEnv(driver, database);
+      const migrated = spawnSync('php', ['migrate.php'], { cwd: pvApp, env, encoding: 'utf8' });
+      expect(migrated.status, `${migrated.stdout}${migrated.stderr}`).toBe(0);
+      const sqlEnv = driver === 'mariadb' ? mariaEnv() : process.env;
+      expect(boardLabelColumns(driver, database, sqlEnv), driver).toEqual(MIGRATED_BOARD_LABEL_COLUMNS);
+      const server = spawn('php', ['-S', `127.0.0.1:${port}`, '-t', 'public', 'public/index.php'], { cwd: pvApp, env, stdio: 'ignore' });
+      servers.push(server);
+      await new Promise((done) => setTimeout(done, 1500));
+      runPivotSql(driver, database, migratedPivotSeedSql(driver), sqlEnv);
+      const problems = await checkMigratedPivot(port);
+      server.kill();
+      expect(problems, driver).toEqual([]);
+    }
+  }, 240_000);
 });

@@ -785,15 +785,7 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
     ...(r.search.length > 0 ? ['    let term = wire::search_term(&request);'] : []),
     `    let mut query = visible(${visibleArgs});`,
     ...(r.ownedBy ? assignCall('    ', 'query', 'query', `filter(${col(r.ownedBy)}.eq(user))`) : []),
-    ...(r.search.length > 0
-      ? [
-          '    if let Some(term) = &term {',
-          '        query = query.filter(laravel::db::any([',
-          ...r.search.map((column) => `            wire::search_match(laravel::db::raw!("lower(${column})"), term),`),
-          '        ]));',
-          '    }',
-        ]
-      : []),
+    ...(r.search.length > 0 ? ['    if let Some(term) = &term {', ...searchFilter(r.search), '    }'] : []),
     ...(r.paginate ? ['    let total = query.count().await?;'] : []),
     ...(r.sort ? assignCall('    ', 'query', 'query', `order_by(${R}::${r.sort.column}${r.sort.descending ? '.desc()' : ''})`) : []),
     ...eagerLines,
@@ -1110,4 +1102,30 @@ export function routeLines(doc: RustResource['doc'], config: ProjectConfig | und
     );
   }
   return lines;
+}
+
+/**
+ * The index's search condition, laid out as rustfmt lays it out (100 columns):
+ * one column is a plain filter, several are ORed with `laravel::db::any`, and
+ * a call too wide for its line opens onto one argument per line.
+ */
+function searchFilter(columns: string[]): string[] {
+  const call = (indent: string, column: string, end: string): string[] => {
+    const line = `${indent}wire::search_match(laravel::db::raw!("lower(${column})"), term)${end}`;
+    return line.length <= 100
+      ? [line]
+      : [`${indent}wire::search_match(`, `${indent}    laravel::db::raw!("lower(${column})"),`, `${indent}    term,`, `${indent})${end}`];
+  };
+  if (columns.length === 1) {
+    const line = `        query = query.filter(wire::search_match(laravel::db::raw!("lower(${columns[0]})"), term));`;
+    return line.length <= 100
+      ? [line]
+      : [
+          '        query = query.filter(wire::search_match(',
+          `            laravel::db::raw!("lower(${columns[0]})"),`,
+          '            term,',
+          '        ));',
+        ];
+  }
+  return ['        query = query.filter(laravel::db::any([', ...columns.flatMap((c) => call('            ', c, ',')), '        ]));'];
 }

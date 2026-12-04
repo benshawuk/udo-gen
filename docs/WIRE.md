@@ -276,7 +276,9 @@ and MariaDB), so the relation writes of one member run one at a time:
 concurrent attaches of the same new id each answer 200 and link it once. A
 transaction the database aborts for a deadlock (two writes of one pivot from
 its two sides) or a lock timeout is retried, up to five attempts in all, as
-Laravel's `DB::transaction(..., 5)` does. The three routes exist whatever the resource's `writes`
+Laravel's `DB::transaction(..., 5)` does; each attempt applies the whole body
+afresh, the row's own fields as well as its relations, so a retried update
+answers and stores what was sent. The three routes exist whatever the resource's `writes`
 says: `readonly` and `custom` withhold the row's own store, update and
 destroy, but `sync: ["endpoint"]` opts the relation into its own writes.
 
@@ -1065,6 +1067,15 @@ corpus, checked by each live suite's model-types contract step)
   and only they see it there`, `pivot: index loads only the user's own notes
   through a relation the resource does not write`, `pivot: outside tenancy
   another tenant's shelf is invalid, and is not linked`).
+- [ ] WIRE-49 A relation write retried after a deadlock stores what was sent:
+  an update whose first attempt rolls back writes the row's own fields and
+  its relations on the retry, and answers them (`forcedRetry` in
+  `tests/support/pivot-replay.ts`, run by every live suite).
+- [ ] WIRE-50 From a resource outside tenancy, a relation write's answer and
+  the eager load of a tenant-scoped related model carry only the current
+  tenant's rows, while a link to another tenant's row stays (`pivot: outside
+  tenancy a relation write's answer and the eager load hold only the current
+  tenant's shelves`).
 
 **Frontends**
 

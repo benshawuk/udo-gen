@@ -9,6 +9,7 @@ import {
   boardLabelColumns,
   checkMigratedPivot,
   concurrentAttach,
+  forcedRetry,
   migratedPivotSeedSql,
   pivotExchanges,
   pivotSeedSql,
@@ -635,6 +636,9 @@ export async function runLive(options: { keep?: boolean; drivers?: Driver[] } = 
       runPivotSql(driver, database, pivotSeedSql(driver), sqlEnv(driver));
       const concurrent = await concurrentAttach(port);
       steps.push({ name: `concurrent attaches of the same new id on ${driver}`, ok: concurrent.length === 0, detail: concurrent.join('; ') });
+      runPivotSql(driver, database, pivotSeedSql(driver), sqlEnv(driver));
+      const retried = await forcedRetry(port, driver, database, sqlEnv(driver));
+      steps.push({ name: `an update retried on a deadlock writes its row and relations on ${driver}`, ok: retried.length === 0, detail: retried.join('; ') });
       runSql(driver, database, sql, sqlEnv(driver));
       for (const s of await probes(port)) steps.push({ ...s, name: `${s.name} on ${driver}` });
       runSql(driver, database, sql, sqlEnv(driver));

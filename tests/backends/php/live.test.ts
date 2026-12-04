@@ -12,6 +12,7 @@ import {
   boardLabelColumns,
   checkMigratedPivot,
   concurrentAttach,
+  forcedRetry,
   migratedPivotSeedSql,
   pivotDir,
   pivotExchanges,
@@ -384,10 +385,13 @@ describe.skipIf(!LIVE)('laravel (PHP) relation writes live (UDO_LIVE_PHP=1)', ()
       const results = await replayPivots(port, () => runPivotSql(driver, database, pivotSeedSql(driver), sqlEnv));
       runPivotSql(driver, database, pivotSeedSql(driver), sqlEnv);
       const concurrent = await concurrentAttach(port);
+      runPivotSql(driver, database, pivotSeedSql(driver), sqlEnv);
+      const retried = await forcedRetry(port, driver, database, sqlEnv);
       server.kill();
       expect(results.filter((r) => !r.ok).map((r) => `${r.name}: ${r.problems.join('; ')}`)).toEqual([]);
       expect(results.length).toBe(pivotExchanges().length);
       expect(concurrent, 'concurrent attaches of the same new id').toEqual([]);
+      expect(retried, 'an update retried on a deadlock writes its row and relations').toEqual([]);
     }, 180_000);
   }
 

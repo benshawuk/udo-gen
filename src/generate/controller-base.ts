@@ -208,13 +208,18 @@ function pivotParts(
       '',
       '',
     ].join('\n');
+    // Named apart from the route-bound model's variable, whatever the resource is called.
+    const copy = v === 'fresh' ? 'freshCopy' : 'fresh';
     payloadUpdate = [
       '        $data = $request->validated();',
       '        $writes = $this->pullRelationWrites($data);',
       '',
       `        DB::transaction(function () use ($${v}, $data, $writes): void {`,
-      `            $${v}->update($data);`,
-      `            $this->writeRelations($${v}, $writes);`,
+      '            // A fresh copy each attempt: after a deadlock rolls an attempt back, the model',
+      '            // itself would already hold the values sent, so its retry would save nothing.',
+      `            $${copy} = clone $${v};`,
+      `            $${copy}->update($data);`,
+      `            $this->writeRelations($${copy}, $writes);`,
       '        }, 5);',
       '',
     ].join('\n');

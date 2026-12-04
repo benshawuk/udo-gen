@@ -172,7 +172,14 @@ describe('relation writes: Laravel', () => {
     );
     expect(php).toContain("            $writes['labels'] = $this->pivotRecords($data['labels']);");
     expect(php).toContain("            $writes['authors'] = array_fill_keys($data['author_ids'], []);");
-    expect(php).toContain('            $board->update($data);\n            $this->writeRelations($board, $writes);');
+    // Each attempt of the retried transaction updates a fresh copy: a retry of the model itself would save nothing.
+    expect(php).toContain(
+      '        DB::transaction(function () use ($board, $data, $writes): void {\n' +
+        '            // A fresh copy each attempt: after a deadlock rolls an attempt back, the model\n' +
+        '            // itself would already hold the values sent, so its retry would save nothing.\n' +
+        '            $fresh = clone $board;\n            $fresh->update($data);\n            $this->writeRelations($fresh, $writes);\n        }, 5);',
+    );
+    expect(php).not.toContain('$board->update($data)');
     // The row is locked, then each relation synced, an owned related model's links the user's own only.
     expect(php).toContain(
       [

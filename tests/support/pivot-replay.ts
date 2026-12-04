@@ -375,3 +375,81 @@ export async function concurrentAttach(port: number, count = 8, headers: Record<
   if (JSON.stringify(labelIds) !== JSON.stringify([1, 2, 3])) problems.push(`the board's labels are ${JSON.stringify(labelIds)}, expected [1, 2, 3]`);
   return problems;
 }
+
+/** Runs a script through the database's own client, read from stdin so a MariaDB trigger body can carry its own delimiter. */
+function runScript(driver: Driver, database: string, sql: string, env: NodeJS.ProcessEnv): string {
+  return driver === 'postgres'
+    ? execFileSync('psql', ['-q', '-At', '-v', 'ON_ERROR_STOP=1', '-h', '127.0.0.1', '-d', database], { env, input: sql, encoding: 'utf8' })
+    : execFileSync('mariadb', ['-h', '127.0.0.1', '-P', '3306', '-u', 'udo_verify', '-N', database], { env, input: sql, encoding: 'utf8' });
+}
+
+/**
+ * A relation write retried on a deadlock (docs/WIRE.md section 5.4), on a
+ * freshly seeded database: a trigger fails the first insert into board_author
+ * as a deadlock does (SQLSTATE 40P01 on PostgreSQL, error 1213 on MariaDB),
+ * counting its firings in a sequence, which a rollback does not undo. An update
+ * that renames the board and makes its author 2 then rolls back once and runs
+ * again, and the retry must write the row's own fields as well as the relation
+ * (a model that already holds the values sent saves nothing). Returns the
+ * problems found; the trigger is dropped afterwards.
+ */
+export async function forcedRetry(
+  port: number,
+  driver: Driver,
+  database: string,
+  env: NodeJS.ProcessEnv = process.env,
+  headers: Record<string, string> = {},
+): Promise<string[]> {
+  const install =
+    driver === 'postgres'
+      ? [
+          'DROP SEQUENCE IF EXISTS udo_retry_attempts;',
+          'CREATE SEQUENCE udo_retry_attempts;',
+          'CREATE OR REPLACE FUNCTION udo_retry_once() RETURNS trigger AS $$',
+          'BEGIN',
+          "  IF nextval('udo_retry_attempts') = 1 THEN",
+          "    RAISE EXCEPTION 'deadlock detected' USING ERRCODE = '40P01';",
+          '  END IF;',
+          '  RETURN NEW;',
+          'END $$ LANGUAGE plpgsql;',
+          'DROP TRIGGER IF EXISTS udo_retry_once ON board_author;',
+          'CREATE TRIGGER udo_retry_once BEFORE INSERT ON board_author FOR EACH ROW EXECUTE FUNCTION udo_retry_once();',
+        ]
+      : [
+          'DROP SEQUENCE IF EXISTS udo_retry_attempts;',
+          'CREATE SEQUENCE udo_retry_attempts NOCACHE;',
+          'DROP TRIGGER IF EXISTS udo_retry_once;',
+          'DELIMITER //',
+          'CREATE TRIGGER udo_retry_once BEFORE INSERT ON board_author FOR EACH ROW',
+          'BEGIN',
+          '  IF NEXTVAL(udo_retry_attempts) = 1 THEN',
+          "    SIGNAL SQLSTATE '40001' SET MYSQL_ERRNO = 1213, MESSAGE_TEXT = 'Deadlock found when trying to get lock; try restarting transaction';",
+          '  END IF;',
+          'END//',
+          'DELIMITER ;',
+        ];
+  const attempts = driver === 'postgres' ? 'SELECT last_value FROM udo_retry_attempts;' : 'SELECT next_not_cached_value - 1 FROM udo_retry_attempts;';
+  const remove =
+    driver === 'postgres'
+      ? 'DROP TRIGGER IF EXISTS udo_retry_once ON board_author; DROP FUNCTION IF EXISTS udo_retry_once(); DROP SEQUENCE IF EXISTS udo_retry_attempts;'
+      : 'DROP TRIGGER IF EXISTS udo_retry_once; DROP SEQUENCE IF EXISTS udo_retry_attempts;';
+  runScript(driver, database, `${install.join('\n')}\n`, env);
+  const problems: string[] = [];
+  try {
+    const as7 = { ...headers, 'X-Udo-User': String(pivotScenario().authUserId) };
+    const written = await send(port, 'PATCH', '/api/boards/scc-2026-0001', { name: 'Renamed', author_ids: [2] }, as7);
+    const name = (written.body as { data?: { name?: string } } | undefined)?.data?.name;
+    if (written.status !== 200) problems.push(`the update answered ${written.status}: ${written.text.slice(0, 300)}`);
+    else if (name !== 'Renamed') problems.push(`the update answered the name ${JSON.stringify(name)}, expected "Renamed"`);
+    const fired = runScript(driver, database, attempts, env).trim();
+    if (fired !== '2') problems.push(`the trigger fired ${fired} times, expected 2 (one failed attempt, then its retry)`);
+    const shown = await send(port, 'GET', '/api/boards/scc-2026-0001', undefined, as7);
+    const data = (shown.body as { data?: { name?: string; authors?: { id: number }[] } } | undefined)?.data;
+    if (data?.name !== 'Renamed') problems.push(`the board reads back named ${JSON.stringify(data?.name)}, expected "Renamed"`);
+    const authors = (data?.authors ?? []).map((a) => a.id);
+    if (JSON.stringify(authors) !== '[2]') problems.push(`the board's authors read back as ${JSON.stringify(authors)}, expected [2]`);
+  } finally {
+    runScript(driver, database, remove, env);
+  }
+  return problems;
+}

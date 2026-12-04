@@ -46,6 +46,8 @@ export function goSkippedWrites(r: GoResource): string[] {
 }
 
 export const itemType = (w: GoPivotWrite) => `${w.name}Item`;
+/** The relation's join table, a `udogen.Pivot` declared in {pkg}_udo.go. */
+export const pivotVar = (w: GoPivotWrite) => `udo${w.name}Pivot`;
 export const itemsBody = (w: GoPivotWrite) => `${w.name}Items`;
 export const idsBody = (w: GoPivotWrite) => `${w.name}IDs`;
 export const linksFunc = (w: GoPivotWrite) => `${w.name.charAt(0).toLowerCase()}${w.name.slice(1)}Links`;
@@ -237,25 +239,37 @@ export function payloadRuleLines(r: GoResource, imports: Set<string>): { lines: 
   return { lines, usesTenant, usesUser };
 }
 
-/** A form's writeRelations method: syncs each relation the body names, inside the caller's transaction. */
+/**
+ * A form's writeRelations method: syncs each relation the body names, inside the caller's
+ * transaction, the row locked first; an owned related model's links are the user's own only.
+ */
 export function writeRelationsMethod(r: GoResource, type: string, imports: Set<string>): string[] {
   const writes = goPayloadWrites(r);
   if (writes.length === 0) return [];
   imports.add('context');
-  imports.add('go.laravel.com/model');
+  imports.add(`${r.module}/udogen`);
+  imports.add(`${r.module}/udogen/hooks`);
   const fields = payloadFields(r);
   const L = [
     '// writeRelations syncs each relation the body names (docs/WIRE.md section 5.4):',
-    '// absent, a relation is left alone; an empty list detaches every row.',
-    `func (f *${type}) writeRelations(ctx context.Context, m *models.${r.resource}) error {`,
+    "// absent, a relation is left alone; an empty list detaches every row (every one",
+    "// of the user's own, when the related model is owned). It locks the row first.",
+    `func (f *${type}) writeRelations(ctx context.Context, r *web.Request, m *models.${r.resource}) error {`,
+    `\tif ${writes.map((_, i) => `!f.${fields[i]!.name}.Present`).join(' && ')} {`,
+    '\t\treturn nil',
+    '\t}',
+    userLine,
+    `\tif err := udogen.LockForRelations(ctx, ${goString(r.table)}, m.ID); err != nil {`,
+    '\t\treturn err',
+    '\t}',
   ];
   writes.forEach((w, i) => {
     const f = fields[i]!;
-    const call = w.write.items
-      ? `model.SyncWith(ctx, m, ${goString(w.rel.loadName)}, ${linksFunc(w)}(list))`
-      : `model.Sync(ctx, m, ${goString(w.rel.loadName)}, list)`;
+    const links = w.write.items ? `${linksFunc(w)}(list)` : 'udogen.Links(list)';
     L.push(`\tif list, ok := f.${f.name}.Get(); ok {`);
-    L.push(`\t\tif _, err := ${call}; err != nil {`);
+    L.push(
+      `\t\tif err := udogen.Sync[models.${w.rel.model}](ctx, m, ${pivotVar(w)}, m.ID, ${goString(w.rel.table)}, ${links}, user, signedIn); err != nil {`,
+    );
     L.push('\t\t\treturn err');
     L.push('\t\t}');
     L.push('\t}');
@@ -265,6 +279,26 @@ export function writeRelationsMethod(r: GoResource, type: string, imports: Set<s
   L.push('}');
   L.push('');
   return L;
+}
+
+/** The relations the resource writes, from its bodies or its endpoints, by key. */
+export function writtenRelations(r: GoResource): string[] {
+  return [...new Set([...goPayloadWrites(r), ...goEndpointWrites(r)].map((w) => w.write.relation))];
+}
+
+/** The `udogen.Pivot` of each relation the resource writes (from its bodies or endpoints), for {pkg}_udo.go. */
+export function pivotVars(r: GoResource): string[] {
+  const written = new Set(writtenRelations(r));
+  return goPivotWrites(r)
+    .filter((w) => written.has(w.write.relation))
+    .flatMap((w) => {
+      const p = w.rel.pivot!;
+      return [
+        `// ${pivotVar(w)} is the ${w.write.relation} relation's join table (docs/WIRE.md section 5.4).`,
+        `var ${pivotVar(w)} = udogen.Pivot{Relation: ${goString(w.rel.loadName)}, Table: ${goString(pivotTable(w))}, ParentColumn: ${goString(p.parentColumn)}, RelatedColumn: ${goString(p.relatedColumn)}}`,
+        '',
+      ];
+    });
 }
 
 /** The handler actions of the endpoint relations and their routes, for {pkg}_udo.go. */
@@ -278,7 +312,7 @@ export function relationActions(r: GoResource, imports: Set<string>, M: string):
     const links = w.write.items ? `${linksFunc(w)}(form.Items)` : null;
     const load = goString(w.rel.loadName);
     const path = `/api/${r.routePath}/{${r.routeParam}}/${w.write.segment}`;
-    const action = (fn: string, verb: string, what: string, form: string, write: string[]) => {
+    const action = (fn: string, verb: string, what: string, form: string, write: string[], user = false) => {
       L.push(`// ${fn} answers ${verb} ${path}: ${what}`);
       L.push("// Answers the relation's rows in related id order (docs/WIRE.md section 5.4).");
       L.push(`func ${fn}(r *web.Request) *web.Response {`);
@@ -286,6 +320,7 @@ export function relationActions(r: GoResource, imports: Set<string>, M: string):
       L.push('\tif fail != nil {');
       L.push('\t\treturn fail');
       L.push('\t}');
+      if (user) L.push(userLine);
       L.push(`\tform, err := r.Validate[${form}]()`);
       L.push('\tif err != nil {');
       L.push(`\t\treturn udogen.InvalidIn(err, ${goString(form === idsBody(w) ? 'ids' : 'items')}, ${goString(w.write.items && form !== idsBody(w) ? 'items.*.id' : 'ids.*')}${w.write.items && form !== idsBody(w) ? `, ${w.write.columns.map((c) => goString(`items.*.${c.name}`)).join(', ')}` : ''})`);
@@ -300,19 +335,25 @@ export function relationActions(r: GoResource, imports: Set<string>, M: string):
       L.push('}');
       L.push('');
     };
-    action(`udoSync${w.name}`, 'PUT', `the ${w.write.relation} become exactly the ones sent.`, body, [
-      `_, err := ${links ? `model.SyncWith(ctx, &row, ${load}, ${links})` : `model.Sync(ctx, &row, ${load}, form.IDs)`}`,
-      '',
-      'return err',
-    ]);
+    const locked = [`if err := udogen.LockForRelations(ctx, ${goString(r.table)}, row.ID); err != nil {`, '\treturn err', '}'];
+    action(
+      `udoSync${w.name}`,
+      'PUT',
+      `the ${w.write.relation} become exactly the ones sent (the user's own, when the related model is owned).`,
+      body,
+      [
+        ...locked,
+        '',
+        `return udogen.Sync[models.${w.rel.model}](ctx, &row, ${pivotVar(w)}, row.ID, ${goString(w.rel.table)}, ${links ?? 'udogen.Links(form.IDs)'}, user, signedIn)`,
+      ],
+      true,
+    );
     action(
       `udoAttach${w.name}`,
       'POST',
       `the ${w.write.relation} sent are added to the ones already there, whose pivot values are updated when sent.`,
       body,
-      [
-        `return udogen.Attach(ctx, &row, ${load}, ${goString(pivotTable(w))}, ${goString(w.rel.pivot!.parentColumn)}, ${goString(w.rel.pivot!.relatedColumn)}, row.ID, ${links ?? 'udogen.Links(form.IDs)'})`,
-      ],
+      [...locked, '', `return udogen.Attach(ctx, &row, ${pivotVar(w)}, row.ID, ${links ?? 'udogen.Links(form.IDs)'})`],
     );
     action(`udoDetach${w.name}`, 'DELETE', `the ${w.write.relation} whose ids are sent are removed.`, idsBody(w), [
       `_, err := model.Detach(ctx, &row, ${load}, form.IDs...)`,
@@ -323,13 +364,14 @@ export function relationActions(r: GoResource, imports: Set<string>, M: string):
     // filtered as the related model's scopes filter them in PHP.
     const B = `*model.Builder[models.${w.rel.model}]`;
     L.push(`// udo${w.name} answers {"data": [...]}: the ${w.write.relation} of row as they now are, in`);
-    L.push('// related id order, each with its pivot (docs/WIRE.md sections 5.3 and 5.4).');
+    L.push('// related id order, each with its pivot (docs/WIRE.md sections 5.3 and 5.4), and of');
+    L.push("// an owned related model only the user's own (udogen.OwnRows).");
     L.push(`func udo${w.name}(r *web.Request, row *${M}) *web.Response {`);
-    if (w.rel.tenantColumn !== null) {
-      imports.add(`${r.module}/udogen/hooks`);
-      L.push('\ttenant, hasTenant := hooks.CurrentTenant(r)');
-    }
+    imports.add(`${r.module}/udogen/hooks`);
+    if (w.rel.tenantColumn !== null) L.push('\ttenant, hasTenant := hooks.CurrentTenant(r)');
+    L.push(userLine);
     L.push(`\tfresh, err := model.Query[${M}]().WithQuery(${load}, func(q ${B}) ${B} {`);
+    L.push(`\t\tq = udogen.OwnRows(q, ${goString(w.rel.table)}, user, signedIn)`);
     if (w.rel.filterDeleted) L.push(`\t\tq = q.WhereNull(${goString(`${w.rel.table}.deleted_at`)})`);
     if (w.rel.tenantColumn !== null) {
       L.push('\t\tif !hasTenant {');

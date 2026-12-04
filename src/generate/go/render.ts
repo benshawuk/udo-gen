@@ -8,6 +8,8 @@ import { localName, SOFT_DELETE_SCOPE, type GoField, type GoResource } from './r
 import {
   goPayloadWrites,
   payloadFields,
+  pivotVars,
+  writtenRelations,
   payloadRuleLines,
   userLine,
   relationActions,
@@ -981,24 +983,31 @@ export function renderHandlers(r: GoResource): string {
 
   if (eager.length > 0) {
     const tenantNeeded = eager.some((rel) => rel.tenantColumn !== null);
-    if (tenantNeeded) imports.add(`${r.module}/udogen/hooks`);
+    // A written relation's rows of an owned related model are the user's own (udogen.OwnRows).
+    const written = new Set(writtenRelations(r));
+    const userNeeded = eager.some((rel) => written.has(rel.key));
+    if (tenantNeeded || userNeeded) imports.add(`${r.module}/udogen/hooks`);
     L.push("// udoWith eager-loads the UDO's eagerLoad relations for index and show. A");
     L.push("// related model's soft-deleted rows and other tenants' rows are left out, as");
     L.push("// its global scopes leave them out in PHP (a soft-deleting udo-gen model");
-    L.push(`// does it through its ${SOFT_DELETE_SCOPE} scope, named in the relation's tag).`);
+    L.push(`// does it through its ${SOFT_DELETE_SCOPE} scope, named in the relation's tag),`);
+    L.push("// and a written relation of an owned related model loads the user's rows only.");
     L.push(`func udoWith(r *web.Request, query *model.Builder[${M}]) *model.Builder[${M}] {`);
     if (tenantNeeded) L.push('\ttenant, hasTenant := hooks.CurrentTenant(r)');
-    else L.push('\t_ = r');
+    if (userNeeded) L.push(userLine);
+    if (!tenantNeeded && !userNeeded) L.push('\t_ = r');
     L.push('');
     L.push('\treturn query.');
     eager.forEach((rel, i) => {
       const end = i === eager.length - 1 ? '' : '.';
-      if (!rel.filterDeleted && rel.tenantColumn === null) {
+      const own = written.has(rel.key);
+      if (!rel.filterDeleted && rel.tenantColumn === null && !own) {
         L.push(`\t\tWith(${goString(rel.loadName)})${end}`);
         return;
       }
       const B = `*model.Builder[models.${rel.model}]`;
       L.push(`\t\tWithQuery(${goString(rel.loadName)}, func(q ${B}) ${B} {`);
+      if (own) L.push(`\t\t\tq = udogen.OwnRows(q, ${goString(rel.table)}, user, signedIn)`);
       if (rel.filterDeleted) L.push(`\t\t\tq = q.WhereNull(${goString(`${rel.table}.deleted_at`)})`);
       if (rel.tenantColumn !== null) {
         L.push('\t\t\tif !hasTenant {');
@@ -1141,7 +1150,7 @@ export function renderHandlers(r: GoResource): string {
       L.push('\t\t\treturn err');
       L.push('\t\t}');
       if (payload.length > 0) {
-        L.push('\t\tif err := form.writeRelations(ctx, &attempt); err != nil {');
+        L.push('\t\tif err := form.writeRelations(ctx, r, &attempt); err != nil {');
         L.push('\t\t\treturn err');
         L.push('\t\t}');
       }
@@ -1160,7 +1169,7 @@ export function renderHandlers(r: GoResource): string {
       L.push('\t\t\treturn err');
       L.push('\t\t}');
       L.push('');
-      L.push('\t\treturn form.writeRelations(ctx, &row)');
+      L.push('\t\treturn form.writeRelations(ctx, r, &row)');
       L.push('\t})');
       L.push('\tif err != nil {');
       L.push('\t\treturn udogen.Fail(err)');
@@ -1196,7 +1205,7 @@ export function renderHandlers(r: GoResource): string {
       L.push('\t\t\treturn err');
       L.push('\t\t}');
       L.push('');
-      L.push('\t\treturn form.writeRelations(ctx, &row)');
+      L.push('\t\treturn form.writeRelations(ctx, r, &row)');
       L.push('\t})');
       L.push('\tif err != nil {');
       L.push('\t\treturn udogen.Fail(err)');
@@ -1231,6 +1240,8 @@ export function renderHandlers(r: GoResource): string {
 
   if (r.issue) L.push(...issueReferenceFunc(r, imports));
 
+  const pivots = pivotVars(r);
+  if (pivots.length > 0) L.push('', ...pivots.slice(0, -1));
   const relationLines = relationActions(r, imports, M);
   if (relationLines.length > 0) {
     imports.add('go.laravel.com/db');

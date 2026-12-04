@@ -1190,14 +1190,106 @@ func Links(ids []int64) map[int64]db.Values {
 	return links
 }
 
+// Pivot names a relation's join table, for the relation write helpers
+// (docs/WIRE.md section 5.4).
+type Pivot struct {
+	// Relation is the relation's name on the parent model, as Laravel Go
+	// loads it ("labels").
+	Relation string
+	// Table is the join table; ParentColumn and RelatedColumn are its keys.
+	Table, ParentColumn, RelatedColumn string
+}
+
+// ownerOf is the column that M's UdoOwnedBy names (controller.ownedBy), or
+// "" when M's resource is not owned.
+func ownerOf[M any]() string {
+	var m M
+	if owned, ok := any(&m).(interface{ UdoOwnedBy() string }); ok {
+		return owned.UdoOwnedBy()
+	}
+
+	return ""
+}
+
+// OwnRows narrows q, a query of the related model M whose table is table, to
+// the rows the current user may see through a written relation (docs/WIRE.md
+// section 5.4): when M's resource is owned (controller.ownedBy, which its
+// UdoOwnedBy names), only the user's rows, and none for a guest; any other
+// model's rows as they are. A relation write's answer and the eager loads of
+// a written relation read through it, so a row another user owns and has
+// linked to a shared parent is never answered.
+func OwnRows[M any](q *model.Builder[M], table string, user int64, signedIn bool) *model.Builder[M] {
+	owner := ownerOf[M]()
+	if owner == "" {
+		return q
+	}
+	if !signedIn {
+		return q.WhereRaw("1 = 0")
+	}
+
+	return q.WhereEq(table+"."+owner, user)
+}
+
+// LockForRelations locks the row of table whose id is id until the
+// transaction ctx belongs to ends, so two relation writes of one row run one
+// after the other: two attaches of the same new id never both insert it
+// (docs/WIRE.md section 5.4).
+func LockForRelations(ctx context.Context, table string, id int64) error {
+	_, err := db.Table(table).WhereEq("id", id).LockForUpdate().Pluck[int64](ctx, "id")
+
+	return err
+}
+
+// Sync is a relation write's sync (docs/WIRE.md section 5.4): m comes to link
+// exactly the keys in links, each kept or attached row's pivot columns set to
+// its values. When M, the related model whose table is relatedTable, is
+// owned, only the current user's links are replaced: a link another user
+// made to a row of theirs is neither seen nor removed, and a guest removes
+// none. Every key in links is already one of the user's rows (ExistsRelated).
+func Sync[M, T any](ctx context.Context, m *T, p Pivot, parentID int64, relatedTable string, links map[int64]db.Values, user int64, signedIn bool) error {
+	owner := ownerOf[M]()
+	if owner == "" {
+		_, err := model.SyncWith(ctx, m, p.Relation, links)
+
+		return err
+	}
+	var own []int64
+	if signedIn {
+		linked, err := db.Table(p.Table).WhereEq(p.ParentColumn, parentID).Pluck[int64](ctx, p.RelatedColumn)
+		if err != nil {
+			return err
+		}
+		if len(linked) > 0 {
+			own, err = db.Table(relatedTable).WhereIn("id", linked).WhereEq(owner, user).Pluck[int64](ctx, "id")
+			if err != nil {
+				return err
+			}
+		}
+	}
+	var gone []int64
+	for _, key := range own {
+		if _, kept := links[key]; !kept {
+			gone = append(gone, key)
+		}
+	}
+	if len(gone) > 0 {
+		if _, err := db.Table(p.Table).WhereEq(p.ParentColumn, parentID).WhereIn(p.RelatedColumn, gone).Delete(ctx); err != nil {
+			return err
+		}
+	}
+
+	return Attach(ctx, m, p, parentID, links)
+}
+
 // Attach is a relation write's attach (docs/WIRE.md section 5.4, Laravel's
 // syncWithoutDetaching): every key in links that m does not link yet is
 // linked with its values, and a key it already links keeps its row, whose
 // pivot columns are set to the values sent; nothing is detached, so a link
-// another request makes meanwhile is never undone. table, parentColumn and
-// parentID name m's rows of the join table.
-func Attach[T any](ctx context.Context, m *T, relation, table, parentColumn, relatedColumn string, parentID int64, links map[int64]db.Values) error {
-	linked, err := db.Table(table).WhereEq(parentColumn, parentID).Pluck[int64](ctx, relatedColumn)
+// another request makes meanwhile is never undone. p and parentID name m's
+// rows of the join table. Run it after LockForRelations, so the links read
+// are the ones a concurrent write leaves.
+func Attach[T any](ctx context.Context, m *T, p Pivot, parentID int64, links map[int64]db.Values) error {
+	linked, err := db.Table(p.Table).WhereEq(p.ParentColumn, parentID).Pluck[int64](ctx, p.RelatedColumn)
 	if err != nil {
 		return err
 	}
@@ -1208,7 +1300,7 @@ func Attach[T any](ctx context.Context, m *T, relation, table, parentColumn, rel
 
 			continue
 		}
-		if err := model.UpdateJoinRow(ctx, m, relation, key, values); err != nil {
+		if err := model.UpdateJoinRow(ctx, m, p.Relation, key, values); err != nil {
 			return err
 		}
 	}
@@ -1216,7 +1308,7 @@ func Attach[T any](ctx context.Context, m *T, relation, table, parentColumn, rel
 		return nil
 	}
 
-	return model.AttachWith(ctx, m, relation, fresh)
+	return model.AttachWith(ctx, m, p.Relation, fresh)
 }
 
 // Boolean is Laravel's boolean rule: true, false, 0, 1, "0" and "1" pass,

@@ -139,11 +139,14 @@ export function buildControllerBaseContext(doc: UdoDocument, config?: ProjectCon
  * udoOwnRelated (docs/WIRE.md 5.4): every belongsToMany, written or not, so an owned related
  * model's rows are the current user's only, however the pivot was written. A dotted entry
  * (`notes.labels`) loads every relation on its path, so each one is listed before it: the first
- * through udoOwnRelated when the UDO declares it a belongsToMany, and each deeper one always,
- * since only the related model knows its kind (udoOwnRelated leaves any other kind alone).
+ * through udoOwnRelated unless the UDO declares it as another kind, and each deeper one always,
+ * since only the related model knows its kind (udoOwnRelated leaves any other kind alone). A
+ * relation the UDO does not declare (the model extension declares it by hand) may be a
+ * belongsToMany to an owned model, so it goes through udoOwnRelated too.
  */
 export function eagerLoads(doc: UdoDocument, entries: string[]): { name: string; own: boolean }[] {
-  const manyToMany = new Set(modelRelations(doc).filter((rel) => rel.kind === 'belongsToMany').map((rel) => rel.key));
+  const relations = modelRelations(doc);
+  const otherKind = new Set(relations.filter((rel) => rel.kind !== 'belongsToMany').map((rel) => rel.key));
   const out: { name: string; own: boolean }[] = [];
   const add = (name: string, own: boolean) => {
     const found = out.find((l) => l.name === name);
@@ -154,7 +157,7 @@ export function eagerLoads(doc: UdoDocument, entries: string[]): { name: string;
     const path = entry.split('.');
     path.forEach((_, depth) => {
       const name = path.slice(0, depth + 1).join('.');
-      const own = depth === 0 ? manyToMany.has(name) : true;
+      const own = depth === 0 ? !otherKind.has(name) : true;
       // A plain prefix is loaded by the entry itself; one through udoOwnRelated is listed.
       if (name === entry || own) add(name, own);
     });

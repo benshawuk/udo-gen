@@ -253,7 +253,11 @@ describe('relation writes: Laravel', () => {
     // A UDO whose eager loads write nothing keeps the one-line list.
     const author = await renderControllerBase(load('Author'), CONFIG);
     expect(author).toContain("        $author->load([\n            'follows' => fn ($query) => $this->udoOwnRelated($query),\n        ]);");
-    const plain = await renderControllerBase({ ...load('Author'), relationships: {} }, CONFIG);
+    // Undeclared in the UDO, 'follows' is the model extension's own and may be a belongsToMany.
+    const byHand = await renderControllerBase({ ...load('Author'), relationships: {} }, CONFIG);
+    expect(byHand).toContain("        $author->load([\n            'follows' => fn ($query) => $this->udoOwnRelated($query),\n        ]);");
+    // A relation the UDO declares as another kind keeps the one-line list.
+    const plain = await renderControllerBase({ ...load('Author'), relationships: { follows: { type: 'hasMany', model: 'Note' } } }, CONFIG);
     expect(plain).toContain("$author->load(['follows']);");
   });
 
@@ -282,6 +286,11 @@ describe('relation writes: Laravel', () => {
     );
     expect(through).toContain(
       "        $board->load([\n            'owner.notes' => fn ($query) => $this->udoOwnRelated($query),\n            'notes' => fn ($query) => $this->udoOwnRelated($query),\n            'notes.shelves' => fn ($query) => $this->udoOwnRelated($query),\n        ]);",
+    );
+    // A relation the model extension declares by hand may be a belongsToMany to an owned model.
+    const byHand = await renderControllerBase({ ...board, controller: { mode: 'auto', eagerLoad: ['favourites', 'notes'] } }, CONFIG);
+    expect(byHand).toContain(
+      "        $board->load([\n            'favourites' => fn ($query) => $this->udoOwnRelated($query),\n            'notes' => fn ($query) => $this->udoOwnRelated($query),\n        ]);",
     );
     // No belongsToMany and no dotted path: the one-line list as before.
     const plain = await renderControllerBase({ ...board, controller: { mode: 'auto', eagerLoad: ['owner'] }, relationships: { owner: { type: 'hasOne', model: 'Author' } } }, CONFIG);

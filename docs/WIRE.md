@@ -299,7 +299,8 @@ eager-loads the `notes` each user files on it from `PUT
 
 - the endpoint answers, and the show and index eager loads of every
   `belongsToMany` (each relation on a dotted `eagerLoad` path too, on the
-  backends that load one), carry only the authenticated user's related rows,
+  backends that load one, and on `laravel` one the model extension declares
+  by hand), carry only the authenticated user's related rows,
   and none for a guest;
 - a sync (`PUT`, or a payload key) replaces only the user's own links: the
   user's linked rows it does not list are detached and the rows it lists

@@ -81,6 +81,10 @@ export function existsRule(r: GoResource, w: GoPivotWrite): string {
  * The line that gives a handler or Rules method the current user, as a function the runtime
  * calls only for an owned related model (udogen.ExistsRelated, Sync, OwnRowsOf): a relation to a
  * model that is not owned never reads the user, so a project without authentication serves it.
+ * The guest check belongs in hooks.CurrentUser, not here: a hook may know the user some other
+ * way than Laravel Go's auth (a header, a token), and an `auth.ID(r) == ""` check here would
+ * make every such user a guest. A hooks.go scaffolded before the hook had the check is fixed
+ * by hand (README, "Upgrading").
  */
 export const userLine = '\tuser := func() (int64, bool) { return hooks.CurrentUser(r) }';
 

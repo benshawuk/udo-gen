@@ -251,6 +251,14 @@ columns of, or changes in a way udo gen cannot read, is left as it is. Reach for
 - Factories leave nullable `date` and `time` columns null, fill the first
   column of each exclusive group, and draw `unique` columns from the unique
   set.
+- laravel-go: an existing `udogen/hooks/hooks.go` is never rewritten, and one
+  scaffolded by an older udo-gen has a `CurrentUser` that calls
+  `models.CurrentUser(r)` straight away, which panics on a route no auth
+  middleware guards. Shared resources now call it when they eager-load or
+  write a relation to an `ownedBy` model, so without `routes.middleware` add
+  `if auth.ID(r) == "" { return 0, false }` at the top of `CurrentUser`, as a
+  new scaffold has it (keep your own check instead if the hook knows the user
+  some other way).
 - PUDO's `$controller` is a typed property (`protected string $controller`):
   a PUDO class that declares it untyped or with another type is now a PHP
   fatal error, so declare it `protected string $controller = 'custom';`.

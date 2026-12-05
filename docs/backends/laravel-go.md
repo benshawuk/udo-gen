@@ -338,7 +338,11 @@ authenticated, and to a guest on a route no guard runs on (no
 `routes.middleware`), where Laravel Go's `auth.User` would panic. The
 relation writes and eager loads call it only for a relation to an owned
 model (`udogen.OwnRowsOf`, `ExistsRelated`, `Sync` take it as a function),
-so a project without authentication serves every other relation. `CurrentTenant` defaults to none, so a tenant-scoped project
+so a project without authentication serves every other relation. The guest
+check lives in the hook, not the generated code, since a hook may know the
+user another way: a `hooks.go` scaffolded before it had the check calls
+`models.CurrentUser(r)` straight away, which panics on an unguarded route, so
+add `if auth.ID(r) == "" { return 0, false }` to it by hand. `CurrentTenant` defaults to none, so a tenant-scoped project
 fills it in. No `udo/config.json` key was needed: `tenant.key` and
 `tenant.parentValidation` work as for PHP, and `tenant.trait` is ignored.
 

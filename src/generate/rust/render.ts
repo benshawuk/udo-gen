@@ -1030,6 +1030,11 @@ export function renderHandlers(doc: RustResource['doc'], config?: ProjectConfig)
         : '    Ok(wire::page_envelope(&request, data, total, PER_PAGE, page))',
     '}',
   ];
+  // An unpaginated index with no search, scope, tenant, user or resource-field hook reads
+  // nothing of the request: name it `_request`, or rustc warns and clippy -D warnings fails.
+  if (!index.slice(2).some((line) => /(?<![\w])request\b/.test(line))) {
+    index[1] = index[1]!.replace('index(request: Request)', 'index(_request: Request)');
+  }
   const show = [
     `/// \`GET /api${r.path}/{${r.param}}\``,
     'pub async fn show(request: Request) -> laravel::Result<Json<Value>> {',

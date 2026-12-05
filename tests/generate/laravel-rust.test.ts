@@ -1124,3 +1124,18 @@ describe('laravel-rust: model types (resource fields, inResource, related form, 
     }
   });
 });
+
+describe('laravel-rust: an index that reads nothing of the request', () => {
+  it('names the request _request, so rustc does not warn and clippy -D warnings passes', () => {
+    const tag: UdoDocument = {
+      udoVersion: 1,
+      resource: 'Tag',
+      routeKey: 'slug',
+      fields: { name: { type: 'string', required: true }, slug: { type: 'string', required: true, unique: true } },
+      controller: { mode: 'auto', defaultSort: 'name', paginate: false },
+    };
+    expect(renderHandlers(tag)).toContain('pub async fn index(_request: Request) -> laravel::Result<Json<Value>> {');
+    // Paginated, the envelope reads the request.
+    expect(renderHandlers({ ...tag, controller: { mode: 'auto' } })).toContain('pub async fn index(request: Request) -> laravel::Result<Json<Value>> {');
+  });
+});

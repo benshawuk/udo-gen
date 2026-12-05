@@ -689,7 +689,9 @@ user's links to a shared parent stay, unseen; a guest sees none). That holds
 for every `belongsToMany` to an owned model, even one declared without
 `sync` on the side that only eager-loads it. From a resource outside
 tenancy, a related id of a tenant-scoped model must be in the current
-tenant, and its answers and eager loads carry only that tenant's rows. The
+tenant, its answers and eager loads carry only that tenant's rows, and a
+sync replaces only the links to them, keeping the links another tenant
+made. The
 user is read only for a relation to an owned model, so a project without
 auth middleware writes every other relation. Name the pivot keys with
 `foreignPivotKey` and `relatedPivotKey` when they are not the conventional
@@ -701,7 +703,8 @@ Upgrading: the ownership check reads a marker that the related model's
 generated code carries, so regenerate an `ownedBy` model before a UDO that
 writes or eager-loads a relation to it; `udo gen` refuses that UDO, naming
 the model to regenerate first, while the related model's generated file
-predates the marker. It reads whether the model is owned from its UDO as it
+predates the marker (a batch, `udo gen udo/`, that regenerates the model too
+is not refused). It reads whether the model is owned from its UDO as it
 stands (beside the UDO being generated, or in `udo/`), so an `ownedBy` added
 later is seen. A model related to itself through a pivot whose keys are not
 named (`"pivot": "friendships"`, both keys `user_id`) used to validate but

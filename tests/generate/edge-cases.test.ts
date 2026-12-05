@@ -320,11 +320,15 @@ describe('controller knobs', () => {
       udoVersion: 1,
       resource: 'X',
       fields: { name: { type: 'string', required: true } },
+      relationships: { author: { type: 'hasOne', model: 'Author' }, tags: { type: 'hasMany', model: 'Tag' } },
       controller: { mode: 'auto', eagerLoad: ['author', 'tags'] },
     };
     const { renderControllerBase } = await import('../../src/generate/controller-base.js');
     const output = await renderControllerBase(doc);
     expect(output).toContain("with(['author', 'tags'])");
+    // Relations the model extension declares by hand load through udoOwnRelated (WIRE 5.4).
+    const byHand = await renderControllerBase({ ...doc, relationships: {} });
+    expect(byHand).toContain("'author' => fn ($query) => $this->udoOwnRelated($query),");
   });
 });
 

@@ -580,6 +580,7 @@ All verified live on PostgreSQL 17 and MariaDB 11.8.2 unless marked unit.
 | WIRE-54 | passed | relation-write replay (tests/support/pivot-replay.ts) on PostgreSQL and MariaDB: `pivot: a note's user files it on a shared shelf from the note's side, and only they see it there`, `pivot: index loads only the user's own notes through a relation the resource does not write`, `pivot: outside tenancy another tenant's shelf is invalid, and is not linked` |
 | WIRE-55 | passed | `forcedRetry` (tests/support/pivot-replay.ts) on PostgreSQL and MariaDB: a trigger fails the first pivot insert of an update as a deadlock does; the retry renames the board and links its author, and the trigger fired twice |
 | WIRE-56 | passed | relation-write replay (tests/support/pivot-replay.ts) on PostgreSQL and MariaDB: `pivot: outside tenancy a relation write's answer and the eager load hold only the current tenant's shelves` |
+| WIRE-57 | passed | relation-write replay (tests/support/pivot-replay.ts) on PostgreSQL and MariaDB, the pivot table read back through the database's own client: `pivot: outside tenancy a sync replaces only the current tenant's shelves, and keeps the link another tenant made` |
 | WIRE-27 | passed | `tests/backends/go/urpc-smoke.ts`: the generated `Project.urpc.ts`, with only `configureUrpc` (base URL, `data` unwrapped), completes `list`, `listPage`, `listAll`, `get`, `create`, `update` and `remove` against the served app, and every body has `DayString`, `InstantString` and decimal-string values |
 
 ## Tests

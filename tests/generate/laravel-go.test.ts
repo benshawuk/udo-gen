@@ -655,6 +655,17 @@ describe('laravel-go backend: review fixes, relations, handlers and routes', () 
     expect(read(root, 'handlers/companies/companies_udo.go')).not.toContain('udoWith');
   });
 
+  it('leaves out a dotted eagerLoad as unsupported on laravel-go, not as a missing relation', async () => {
+    const root = skeleton();
+    await gen(load(join(corpusDir, 'Comment.udo.json')), root);
+    const company: UdoDocument = { ...load(join(corpusDir, 'Company.udo.json')), controller: { mode: 'auto', eagerLoad: ['comments.author'] } };
+    const warning = (await gen(company, root)).find((a) => a.artifact === 'go-model')!.warning!;
+    expect(warning).toContain(
+      "Company: eagerLoad 'comments.author' is a dotted (nested) eager load, which laravel-go does not support yet (laravel does); eager-load 'comments' and read 'author' from the related resource's own API. Index and show answer without it.",
+    );
+    expect(warning).not.toContain('declares no relation');
+  });
+
   it('keeps building when writes change after the first run, and names a missing append method (finding 6)', async () => {
     const root = skeleton();
     const open = load(wireUdo);

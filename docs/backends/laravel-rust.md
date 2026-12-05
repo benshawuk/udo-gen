@@ -54,7 +54,8 @@ for the skeleton's `User`), and, for the related form the types promise, a
 
 Before it writes anything, the first artifact (`rust-preflight`) checks what would stop the run
 part-way and fails with a message instead: an unsupported `cast`, a tenant key or `ownedBy`
-column that is not an integer, an `eagerLoad` the model cannot carry, a missing
+column that is not an integer, an `eagerLoad` the model cannot carry (a dotted, nested entry such as
+`members.badges` is not supported yet: load `members` and read `badges` from its own API), a missing
 `src/routes/api.rs`, a udo-gen module block whose end marker is gone, and a module the app already
 declares for something else (the skeleton's `User`, below).
 

@@ -21,6 +21,7 @@ import { routeWildcard } from '../../utils/laravel-singular.js';
 import { attribute, fieldIdent } from './syntax.js';
 import { pivotSpec, pivotTypeName, type PivotSpec } from '../../utils/pivot.js';
 import { relatedTenantKey, syncTenantKey } from '../pivot-writes.js';
+import { dottedEagerLoadMessage } from '../../utils/eager-load.js';
 
 /**
  * Everything the laravel-rust renderers need to know about one UDO, worked out once: Rust names
@@ -610,6 +611,7 @@ export function describe(doc: UdoDocument, config?: ProjectConfig): RustResource
     ? { column: fieldIdent(sortSpec.replace(/^-/, '')), descending: sortSpec.startsWith('-') }
     : null;
   const eagerLoad = (options.eagerLoad ?? []).map((name: string) => {
+    if (name.includes('.')) throw new Error(dottedEagerLoadMessage(doc.resource, name, 'laravel-rust'));
     const found = relations.find((r) => r.key === snakeToCamel(name) || r.field === relationField(name));
     if (!found) {
       throw new Error(

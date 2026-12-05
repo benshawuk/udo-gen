@@ -254,6 +254,19 @@ describe('laravel-rust backend: every corpus UDO renders', () => {
     expect(handlers).toContain('writes: "readonly"');
   });
 
+  it('refuses a dotted eagerLoad as unsupported on laravel-rust, not as a missing relation', () => {
+    const team: UdoDocument = {
+      udoVersion: 1,
+      resource: 'Team',
+      fields: { name: { type: 'string' } },
+      relationships: { members: { type: 'hasMany', model: 'Member' } },
+      controller: { mode: 'auto', eagerLoad: ['members.badges'] },
+    };
+    expect(() => describeResource(team)).toThrow(
+      "Team: eagerLoad 'members.badges' is a dotted (nested) eager load, which laravel-rust does not support yet (laravel does); eager-load 'members' and read 'badges' from the related resource's own API.",
+    );
+  });
+
   it('notes the morph relations it cannot generate instead of failing', () => {
     const image = corpus.find(([f]) => f === 'Image.udo.json')![1];
     expect(describeResource(image).skippedRelations.map((s) => s.name)).toEqual(['imageable']);

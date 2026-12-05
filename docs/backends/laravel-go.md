@@ -278,6 +278,9 @@ a relation to a model that is not in `models/` would not compile.
   `morph_many` without one). udo gen never writes `morph_to`, so for a
   generated child the relation is left out with a warning, and naming it in
   `eagerLoad` warns too.
+- A dotted (nested) `eagerLoad` entry (`members.badges`) is not supported
+  yet: it is left out with a warning that says so. Load `members` and read
+  `badges` from the related resource's own API.
 - Related rows are filtered as the related model's PHP global scopes filter
   them. A soft-deleting udo-gen model declares a `WithoutTrashed` scope
   method, and every relation to it carries `scope=WithoutTrashed`, so a

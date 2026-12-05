@@ -6,6 +6,7 @@ import { NO_MIDDLEWARE_WARNING as GO_NO_MIDDLEWARE } from './generate/go/routes.
 import { NO_MIDDLEWARE_WARNING as LARAVEL_NO_MIDDLEWARE } from './generate/routes.js';
 import { parseUdoFile } from './parse.js';
 import { documentWarnings } from './authoring/result.js';
+import { dottedEagerLoadWarnings } from './utils/eager-load.js';
 import { loadProjectConfig, publicApiWarning, resolveFrontendSettings, type ProjectConfig } from './config.js';
 import { createEmitHelpers, planAndGenerate, planMigration, planPivotMigrations, UdoDocumentError, type PlannedAction } from './generate/index.js';
 import {
@@ -183,6 +184,19 @@ function backendOrFail(out: Output, flag: string | undefined, config: ProjectCon
   }
 }
 
+/**
+ * The backend `udo validate` warns for: the flag, else udo/config.json's when it loads. A UDO is
+ * valid whatever the config says, so a config that does not load only leaves the default.
+ */
+function validateBackend(out: Output, flag: string | undefined, root: string): string {
+  if (flag !== undefined) return backendOrFail(out, flag, {}).name;
+  try {
+    return resolveBackendName(undefined, loadProjectConfig(root));
+  } catch {
+    return resolveBackendName(undefined);
+  }
+}
+
 /** Whether a list of paths is the classic single-file run (exactly one existing file). */
 function isSingleFile(paths: string[]): boolean {
   if (paths.length !== 1) return false;
@@ -227,9 +241,12 @@ program
     '-o, --out <dir>',
     'Project root, read for the create migrations that already exist (default: the UDO directory\'s parent when it holds database/ or udo/config.json, else cwd)',
   )
+  .option('--backend <name>', `${BACKEND_HELP()}; only warnings depend on it`)
   .option('--json', 'Print one JSON report on stdout instead of text', false)
-  .action((paths: string[], options: { json: boolean; out?: string }) => {
+  .action((paths: string[], options: { json: boolean; out?: string; backend?: string }) => {
     const out: Output = new Output(options.json, 'validate');
+    const root = options.out !== undefined ? resolve(options.out) : projectRootOf(paths);
+    const backend = validateBackend(out, options.backend, root);
     const loaded = loadUdos(paths);
     const docs: LoadedUdo[] = [];
     out.report.resources = [];
@@ -245,7 +262,9 @@ program
       const fieldCount = Object.keys(doc.fields).length;
       const relCount = Object.keys(doc.relationships ?? {}).length;
       out.log(`  ${kleur.dim(`${fieldCount} field(s), ${relCount} relationship(s)`)}`);
-      for (const warning of documentWarnings(doc)) out.warn(warning, { resource: doc.resource, ...(file ? { file } : {}) });
+      for (const warning of [...documentWarnings(doc), ...dottedEagerLoadWarnings(doc, backend)]) {
+        out.warn(warning, { resource: doc.resource, ...(file ? { file } : {}) });
+      }
       for (const note of notes ?? []) out.log(`  ${kleur.dim(note)}`);
     }
     const byFile = new Map<string, Diagnostic[]>();
@@ -257,7 +276,7 @@ program
     }
     if (docs.length > 1) {
       try {
-        dependencyOrder(docs, { root: options.out !== undefined ? resolve(options.out) : projectRootOf(paths) });
+        dependencyOrder(docs, { root });
       } catch (e) {
         if (!(e instanceof DependencyCycleError)) throw e;
         out.errors([plainDiagnostic('order', e.message)], `${kleur.red('✗')} ${kleur.bold('Cannot be generated in one run')}:`);

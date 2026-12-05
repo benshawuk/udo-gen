@@ -85,3 +85,47 @@ describe('cli notes on the controller and writes pair', () => {
     expect(`${result.stdout}${result.stderr}`).not.toContain('/writes:');
   });
 });
+
+// A dotted eagerLoad loads on laravel only: validate warns for the backend udo/config.json or
+// --backend names, and stays quiet for laravel.
+describe('cli validate: dotted eagerLoad', () => {
+  const project = (backend?: string) => {
+    const out = mkdtempSync(join(tmpdir(), 'udo-cli-dotted-'));
+    mkdirSync(join(out, 'udo'));
+    if (backend) writeFileSync(join(out, 'udo', 'config.json'), JSON.stringify({ backend }));
+    const file = join(out, 'udo', 'Team.udo.json');
+    writeFileSync(
+      file,
+      JSON.stringify({
+        udoVersion: 1,
+        resource: 'Team',
+        fields: { name: { type: 'string' } },
+        relationships: { members: { type: 'hasMany', model: 'Member' } },
+        controller: { mode: 'auto', eagerLoad: ['members.badges'] },
+      }),
+    );
+    return { out, file };
+  };
+  const WARNING = "Team: eagerLoad 'members.badges' is a dotted (nested) eager load, which laravel-go does not support yet";
+
+  it('warns for the backend in udo/config.json and exits 0', () => {
+    const { out, file } = project('laravel-go');
+    const result = run(['validate', file], out);
+    expect(result.status).toBe(0);
+    expect(`${result.stdout}${result.stderr}`).toContain(WARNING);
+  });
+
+  it('warns for --backend laravel-rust', () => {
+    const { out, file } = project();
+    const result = run(['validate', file, '--backend', 'laravel-rust'], out);
+    expect(result.status).toBe(0);
+    expect(`${result.stdout}${result.stderr}`).toContain('which laravel-rust does not support yet');
+  });
+
+  it('stays quiet on laravel', () => {
+    const { out, file } = project();
+    const result = run(['validate', file], out);
+    expect(result.status).toBe(0);
+    expect(`${result.stdout}${result.stderr}`).not.toContain('dotted (nested)');
+  });
+}, 30_000);

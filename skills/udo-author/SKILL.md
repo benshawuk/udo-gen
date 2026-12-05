@@ -545,6 +545,7 @@ line, stage, message, hint }] }` (`init` gives each file `what` instead of `reas
 | `X.rel writes Y, whose resource is private to each user ... has no udoOwnedBy()` (`UdoOwnedBy()`, `OWNED`, `TENANTED`) | Y's generated code is older than relation writes: `udo gen` Y first, or both together (`udo gen udo/`) |
 | `X.rel: pivot t adds c, but this is not migrated: Y declares the table too and writes its alters` (migrate) | make the same change in Y's UDO and `udo migrate udo/` (one run does both sides); or declare the columns on one side only |
 | `the pivot's table or keys changed ... write that migration by hand` (migrate) | udo migrate does not rename a pivot table or its keys: write that migration yourself |
+| `eagerLoad 'a.b' is a dotted (nested) eager load, which laravel-go does not support yet` (or laravel-rust; `udo validate` warns too) | only `laravel` loads a dotted path: eager-load `a` and read `b` from the related resource's own API |
 | `X.rel: no relation writes until its relation is declared` (Go) | generate the related UDO too (`udo gen udo/`) |
 | `/routeKey: 'x' must be unique: true` (or required, not nullable) | fix that field |
 | `needs a fixed prefix: add "reference": { "prefix": "..." }` | add it, or make the resource tenant-scoped |

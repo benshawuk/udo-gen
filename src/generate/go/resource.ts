@@ -12,6 +12,7 @@ import {
 } from '../../utils/doc.js';
 import { deriveBelongsTo, pascalToSnake, snakeToCamel, snakeToPascal, singularize } from '../../utils/naming.js';
 import { pivotSpec, pivotTypeName } from '../../utils/pivot.js';
+import { dottedEagerLoadMessage } from '../../utils/eager-load.js';
 import { readTenantKey, relatedTenantKey, syncTenantKey } from '../pivot-writes.js';
 import { goName, goNameFromCamel, goSnake, handlerPackage, modelFile, routeParam, routePath, tableOf, type ModelInfo } from './names.js';
 import { goType, goValue, modelPointer, STRING_TYPES, type GoType, type GoValueStruct } from './types.js';
@@ -422,6 +423,10 @@ export function buildGoResource(
   const warnings: string[] = [];
   for (const sk of skippedRelations) warnings.push(`${doc.resource}: relation ${sk.key} left out: ${sk.reason}.`);
   for (const entry of skippedEagerLoad) {
+    if (entry.includes('.')) {
+      warnings.push(`${dottedEagerLoadMessage(doc.resource, entry, 'laravel-go')} Index and show answer without it.`);
+      continue;
+    }
     const why = skippedRelations.find((sk) => sk.key === entry || sk.key === snakeToCamel(entry));
     warnings.push(
       `${doc.resource}: eagerLoad '${entry}' left out, so index and show answer without it` +

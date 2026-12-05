@@ -300,7 +300,12 @@ a pivot table that has run with `udo migrate` (section 8), like any table.
 - `"auto"`: a stock RESTful controller base plus a scaffold-once extension.
 - `"custom"`: no controller files and no route line; the project writes both.
 - `{ mode: "auto", ... }`: `auto` plus knobs:
-  - `eagerLoad` - relations passed to `with()` on index.
+  - `eagerLoad` - relations passed to `with()` on index. A dotted (nested)
+    entry (`members.badges`) loads on `laravel` only: `laravel-go` leaves it
+    out with a warning and `laravel-rust` refuses it, each saying it is not
+    supported there yet; `udo validate` warns when the project's backend (or
+    `--backend`) is one of them. On those backends load the first segment
+    and read the rest from the related resource's own API.
   - `defaultSort` - column, `-` prefix for descending.
   - `pageSize` - 1 to 200, default 25. The cap stays: a page of more than
     200 rows almost always means the whole set is wanted, which `paginate:
